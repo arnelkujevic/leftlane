@@ -1,0 +1,12 @@
+# Only what cannot be undone. The same list as in .claude/settings.json.
+prefix_rule(pattern = ["git", "reset", "--hard"], decision = "forbidden", justification = "Throws work away. Commit it first, then use git revert.")
+prefix_rule(pattern = ["git", "clean"], decision = "forbidden", justification = "Deletes files git does not know. Name the ones to delete.")
+prefix_rule(pattern = ["git", "checkout", "--", "."], decision = "forbidden", justification = "Throws work away. Name the files.")
+prefix_rule(pattern = ["git", "restore", "."], decision = "forbidden", justification = "Throws work away. Name the files.")
+prefix_rule(pattern = ["git", "stash", ["drop", "clear"]], decision = "forbidden", justification = "Throws work away.")
+prefix_rule(pattern = ["git", ["commit", "push"], "--no-verify"], decision = "forbidden", justification = "The hook keeps keys from leaving.")
+prefix_rule(pattern = ["gh", "pr", "merge"], decision = "forbidden", justification = "A person merges.")
+
+# The sandbox keeps .git read-only. These may write to it without a question.
+prefix_rule(pattern = ["git", ["add", "commit", "switch", "fetch", "pull", "push", "worktree"]], decision = "allow")
+prefix_rule(pattern = ["git", "push", ["--force", "-f"]], decision = "forbidden", justification = "Overwrites work of others. Use --force-with-lease.")

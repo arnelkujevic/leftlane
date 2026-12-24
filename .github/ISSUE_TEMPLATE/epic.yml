@@ -1,0 +1,21 @@
+name: Epic
+description: More than one pull request. The agent splits it into tasks.
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What the whole should achieve, and why
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: The epic is done when
+      description: Something the agent can run or see once all tasks are merged.
+    validations:
+      required: true
+  - type: textarea
+    id: leave
+    attributes:
+      label: Do not touch
+      description: What has to stay as it is.

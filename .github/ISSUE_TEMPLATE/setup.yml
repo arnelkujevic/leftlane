@@ -1,0 +1,30 @@
+name: The setup did not work
+description: A part stayed blocked, or was clear although it does not work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Please remove keys, names and private paths from the output first. For a security problem, use the private form instead."
+  - type: input
+    id: project
+    attributes:
+      label: Project
+      description: Language, test command, and a link if it is public
+    validations: { required: true }
+  - type: input
+    id: machine
+    attributes:
+      label: System and agent
+      placeholder: Ubuntu 24.04, Codex 0.180.0
+    validations: { required: true }
+  - type: textarea
+    id: output
+    attributes:
+      label: Output of verify.sh
+      render: text
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should have happened?
+    validations: { required: true }

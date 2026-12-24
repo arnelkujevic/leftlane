@@ -1,0 +1,19 @@
+#!/bin/sh
+# Nobody pushes to the default branch, and no key leaves, not even one that a later commit removed.
+key='(ghp_|github_pat_|sk-ant-|AKIA|xox[bp]-)[A-Za-z0-9_-]{16}|-----BEGIN [A-Z ]*PRIVATE KEY'
+has_key() { { git log --format=%B "$@"; git log --cc -U0 --no-ext-diff --no-textconv --format= "$@" | grep -a '^ *+'; } | grep -aqE -e "$key"; }
+default=$(git symbolic-ref -q --short "refs/remotes/$1/HEAD" 2>/dev/null || git symbolic-ref -q --short refs/remotes/origin/HEAD)
+while read -r _ new ref old; do
+  case $ref in refs/heads/main|refs/heads/master|"refs/heads/${default#*/}")
+    case $old in *[!0]*) # all zeros: the first push of a new repository creates it
+      echo "Pushing to ${ref#refs/heads/} is blocked. Push a branch and open a pull request." >&2; exit 1 ;;
+    esac ;;
+  esac
+  case $new in *[!0]*) ;; *) continue ;; esac # deletes a branch
+  git cat-file -e "$old^{commit}" 2>/dev/null || old=
+  has_key "$new" --not --remotes $old || continue
+  for c in $(git rev-list "$new" --not --remotes $old); do
+    ! has_key -1 "$c" || echo "There is a key in commit $c. Take it out of the history, and replace a real one." >&2
+  done
+  exit 1
+done

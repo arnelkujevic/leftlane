@@ -1,0 +1,35 @@
+#!/bin/sh
+# Decides whether this repository is fine. The agents, the hooks and GitHub all run this file.
+cd "$(dirname "$0")/.." || exit 1
+git config core.hooksPath >/dev/null || { hooks=$(git rev-parse --git-path hooks) && mkdir -p "$hooks" && cp -p .githooks/* "$hooks/"; }
+out=$(mktemp -d) || exit 1
+trap 'rm -rf "$out"' EXIT
+red=''
+step() { echo "== $1"; shift; "$@"; }
+tests() { # each prints "ok" for every test that passed. None is as bad as a failed one
+  for t in verify land stop upkeep; do
+    (perl scripts/limit 240 sh $t.test.sh; echo $? >"$out/$t.code") >"$out/$t" 2>&1 &
+  done
+  wait
+  for t in verify land stop upkeep; do
+    cat "$out/$t"
+    [ "$(cat "$out/$t.code")" = 0 ] && grep -q '^ok' "$out/$t" || { echo "$t.test.sh is red"; return 1; }
+  done
+}
+keys() { ! git ls-files -co --exclude-standard -z | xargs -0 grep -IlE '(ghp_|github_pat_|sk-ant-|AKIA)[A-Za-z0-9_-]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----'; }
+names() { # earlier names. The address of the repository may keep its own until it is renamed
+  ! git ls-files -co --exclude-standard | grep -iE '[r]aul|dev[-_ ]?[k]it' &&
+    ! git ls-files -co --exclude-standard -z | xargs -0 perl -ne 's{github\.com/arnelkujevic/dev[k]it-template(?![\w-])}{}g; print "$ARGV: $_" if /[r]aul|dev[-_ ]?[k]it/i' | grep .
+}
+syntax() { for f in *.sh scripts/*.sh scripts/agent .githooks/*; do sh -n "$f" || return 1; done; perl -c scripts/limit; }
+links() { # files a document points to have to exist
+  for f in *.md; do
+    for l in $(grep -oE '\]\([^)#:]+[)#]' "$f" | sed 's/^](//; s/[)#]$//'); do [ -e "$l" ] || { echo "$f: $l does not exist"; return 1; }; done
+  done
+}
+step syntax syntax || red="$red syntax"
+step "files with a key in them" keys || red="$red keys"
+step links links || red="$red links"
+step "earlier names" names || red="$red names"
+step tests tests || red="$red tests"
+[ -z "$red" ] && echo green || { echo "red:$red"; exit 1; }

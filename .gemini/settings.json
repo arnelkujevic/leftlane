@@ -1,0 +1,31 @@
+{
+  "context": {
+    "fileName": [
+      "AGENTS.md",
+      "GEMINI.md"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$(git rev-parse --show-toplevel)\" && if git config core.hooksPath >/dev/null; then echo 'core.hooksPath is set, so .githooks was not turned on' >&2; else cp -p .githooks/* \"$(git rev-parse --git-path hooks)/\"; fi"
+          }
+        ]
+      }
+    ],
+    "AfterAgent": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$(git rev-parse --show-toplevel)/scripts/stop.sh\"",
+            "timeout": 600000
+          }
+        ]
+      }
+    ]
+  }
+}

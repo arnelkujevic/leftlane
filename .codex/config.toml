@@ -1,0 +1,3 @@
+# Works without asking inside the project. Outside it, and for the network, Codex asks.
+sandbox_mode = "workspace-write"
+approval_policy = "on-request"

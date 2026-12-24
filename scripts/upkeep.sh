@@ -1,0 +1,141 @@
+#!/bin/sh
+# Does one job without you, and opens a draft pull request if the check is green.
+#
+#   sh scripts/upkeep.sh cleanup    what .agents/cleanup.md says
+#   sh scripts/upkeep.sh ticket     your oldest open issue without a pull request, .agents/ticket.md
+#
+# If a pull request of its own is red on GitHub, it repairs that one first and does nothing else,
+# three times at most. Before a pull request opens, a second agent looks at the change with
+# .agents/review.md and its report goes into the text. That costs tokens each time. To switch it
+# off, delete .agents/review.md.
+#
+# Works on a branch of its own in a folder of its own, and never merges. If its last pull
+# request for the same job is still open, it does nothing. If the agent has a question about a
+# ticket, it becomes a comment, and the ticket waits for your answer. An epic becomes sub-issues,
+# each blocked by the one before. A ticket with sub-issues or an open blocker is left out.
+# Needs git and a signed-in gh. LIMIT=3600 seconds. DRY=1 opens nothing and needs no gh.
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here/.." || exit 2
+job=$1
+[ -n "$job" ] && [ "$job" != review ] && [ -f ".agents/$job.md" ] || { sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 2; }
+export GIT_TERMINAL_PROMPT=0
+repair="Repair the red check"
+tmp=$(mktemp -d) || exit 2
+trap 'cd "$here/.."; git worktree remove --force "$tmp/w" 2>/dev/null; git worktree prune; rm -rf "$tmp"' EXIT
+trap 'exit 130' INT TERM
+
+git fetch -q origin || exit 2
+for main in origin/HEAD origin/main origin/master; do git rev-parse -q --verify "refs/remotes/$main" >/dev/null && break; done
+prompt=$(cat ".agents/$job.md")
+branch=upkeep/$job title="Upkeep: $job" closes='' start=$main issue='' red=''
+[ "$job" != cleanup ] || prompt="$prompt
+
+$(git log --since='30 days ago' -i -E --grep='^(revert|fix|bug)' --format='%h %s' -n 30 "refs/remotes/$main")"
+
+if [ -z "$DRY" ]; then
+  me=$(gh api user --jq .login) && [ -n "$me" ] || exit 2
+  gh pr list --author "$me" --state open --limit 100 --json number,headRefName,isCrossRepository,statusCheckRollup --jq '.[]
+    | select((.isCrossRepository | not) and (.headRefName | test("^(ticket|upkeep)/")))
+    | select(any(.statusCheckRollup[]?; [.conclusion, .state] | any(. == "FAILURE" or . == "TIMED_OUT" or . == "ERROR")))
+    | "\(.number) \(.headRefName)"' >"$tmp/red" || exit 2
+  while read -r pr head <&3; do
+    [ "$(git log --format=%s "refs/remotes/$main..refs/remotes/origin/$head" | grep -cx "$repair")" -lt 3 ] || { echo "still red after three repairs, have a look: #$pr"; continue; }
+    said=$(gh pr view "$pr" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"")
+    case $said in Question:*) continue ;; esac
+    red=$pr branch=$head start=origin/$head title=$repair; break
+  done 3<"$tmp/red"
+fi
+
+if [ -n "$red" ]; then
+  gh pr checks "$red" >"$tmp/checks" 2>&1 # ends with an error when one is red
+  prompt="Your pull request below is red on GitHub. Find the cause and repair it, with the smallest change. Do not skip a test or weaken the check. If only its author can help, change nothing and answer with one line that starts with \`Question:\`.
+
+$(cat "$tmp/checks")
+
+$(gh pr view "$red" --json title,body --jq '"# " + .title + "\n\n" + .body')
+
+$said"
+elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
+  # Only your own issues: in a public repository, one from a stranger would be an instruction
+  for i in $(gh issue list --author "$me" --state open --limit 200 --json number --jq 'map(.number) | sort | .[]'); do
+    [ -z "$(gh pr list --head "ticket/$i" --state open --json number --jq '.[].number')" ] || continue
+    gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | .[]" >"$tmp/comments"
+    last=$(gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"")
+    case $last in Question:*) continue ;; esac
+    waits=$(gh api "repos/{owner}/{repo}/issues/$i" --jq '(.sub_issues_summary.total // 0) + (.issue_dependencies_summary.blocked_by // 0)') || exit 2
+    [ "$waits" = 0 ] || continue
+    issue=$i; break
+  done
+  [ -n "$issue" ] || { echo "no ticket to do"; exit 0; }
+  title=$(gh issue view "$issue" --json title --jq .title) branch=ticket/$issue closes="Closes #$issue"
+  prompt="$prompt
+
+# $title
+
+$(gh issue view "$issue" --json body --jq .body)
+
+$(cat "$tmp/comments")"
+fi
+
+if [ -z "$DRY$red" ]; then
+  open=$(gh pr list --head "$branch" --state open --json url --jq '.[].url') || exit 2
+  [ -z "$open" ] || { echo "still open: $open"; exit 0; }
+fi
+git worktree add -q --detach "$tmp/w" "refs/remotes/$start" || exit 2
+from=$(git -C "$tmp/w" rev-parse HEAD)
+(cd "$tmp/w" && perl "$here/limit" "${LIMIT:-3600}" sh "$here/agent" "$prompt") >"$tmp/answer" 2>"$tmp/err"
+code=$?
+[ $code = 0 ] || { echo "the agent failed ($code)"; tail -n 5 "$tmp/err"; exit 1; }
+
+cd "$tmp/w" || exit 2
+git add -A
+git diff --cached --quiet || git commit -q --no-verify -m "$title" || exit 1
+if [ "$(git rev-parse HEAD)" = "$from" ]; then
+  if [ -n "$issue" ] && question=$(sed -n '/^Question:/,$p' "$tmp/answer") && [ -n "$question" ]; then
+    gh issue comment "$issue" --body "$question"
+  elif [ -n "$issue" ] && grep -q '^Task: ' "$tmp/answer"; then
+    # One file for each task, the title in its first line
+    T=$tmp/task perl -ne 'if (s/^Task: +//) { $n++; open F, ">", sprintf "%s-%03d", $ENV{T}, $n or die } print F $_ if $n' "$tmp/answer"
+    for t in "$tmp"/task-*; do grep -q '^### Done when' "$t" || { echo "a task without \"Done when\", nothing was created: $(head -n 1 "$t")"; exit 1; }; done
+    before=''
+    for t in "$tmp"/task-*; do
+      tail -n +2 "$t" >"$tmp/body"
+      made=$(gh api "repos/{owner}/{repo}/issues" -f title="$(head -n 1 "$t")" -F body=@"$tmp/body" --jq '"\(.number) \(.id)"') &&
+        gh api "repos/{owner}/{repo}/issues/$issue/sub_issues" -F sub_issue_id="${made#* }" >/dev/null || exit 1
+      [ -z "$before" ] || gh api "repos/{owner}/{repo}/issues/${made% *}/dependencies/blocked_by" -F issue_id="$before" >/dev/null || exit 1
+      before=${made#* }; echo "#${made% *} is a task of #$issue: $(head -n 1 "$t")"
+    done
+  elif [ -n "$red" ]; then # as a question, so that the next run does not try the same again
+    { grep -q '^Question:' "$tmp/answer" || echo "Question: this is red and I found nothing to change. What now?"; sed -n '/^Question:/,$p' "$tmp/answer"; } >"$tmp/body"
+    gh pr comment "$red" --body-file "$tmp/body"
+  else echo "nothing to do"; tail -n 5 "$tmp/answer"; fi
+  exit
+fi
+# The check of a project must not see the settings of this script
+ran=''
+for s in check try; do
+  [ -f scripts/$s.sh ] || continue
+  if ! (seconds=${CHECK_LIMIT:-600}; unset AGENT DRY LIMIT; perl "$here/limit" "$seconds" sh scripts/$s.sh) >"$tmp/check" 2>&1 </dev/null; then
+    echo "scripts/$s.sh is red, no pull request:"; tail -n 15 "$tmp/check"; exit 1
+  fi
+  ran="$ran${ran:+ and }scripts/$s.sh"
+done
+said="An agent wrote this change. Green before it was pushed: $ran. No person has read it yet."
+: >"$tmp/look"
+if [ -f .agents/review.md ]; then
+  done=$(git rev-parse HEAD)
+  look="$(cat .agents/review.md)
+
+The change: git diff $from $done
+What it is for: $title"
+  { echo; echo "## Second look"; echo; perl "$here/limit" "${LIMIT:-3600}" sh "$here/agent" "$look" 2>/dev/null || echo "It failed, nobody has looked at this."; } >"$tmp/look"
+  git reset -q --hard "$done" && git clean -fdq # it reports, it does not change
+fi
+[ -z "$DRY" ] || { echo "would open a pull request:"; git diff --stat "$from" HEAD; cat "$tmp/look"; exit 0; }
+if [ -n "$red" ]; then
+  git push -q origin "HEAD:refs/heads/$branch" || exit 1
+  { cat "$tmp/answer" "$tmp/look"; echo; echo "$said"; } >"$tmp/body"; gh pr comment "$red" --body-file "$tmp/body"; exit
+fi
+git push -q --force-with-lease origin "HEAD:refs/heads/$branch" || exit 1 # an older branch whose pull request is closed
+{ cat "$tmp/answer" "$tmp/look"; echo; echo "$said"; echo; echo "$closes"; } >"$tmp/body"
+gh pr create --draft --head "$branch" --title "$title" --body-file "$tmp/body"

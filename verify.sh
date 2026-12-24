@@ -1,0 +1,339 @@
+#!/bin/sh
+# Checks that a project is really set up, by trying each part instead of looking for the file.
+# It works in throwaway clones of the last commit and changes nothing.
+#
+#   sh verify.sh --tool cargo <project> no-tests.patch fault.patch ...
+#
+# --tool   the program that runs the project's tests, such as cargo, npm or dotnet
+# patches  mistakes that have to turn the check red. The first one switches off every test,
+#          the others plant a wrong result, such as the worst thing the project could do
+#
+# clear      tried, and it works
+# blocked    the setup has to be corrected
+# your turn  only you can turn it on, with the step that does it
+#
+# LIMIT=600 seconds for one run of the check. Needs git, jq and perl, and gh for GitHub.
+# Exit 0: nothing is blocked.
+
+here=$(cd "$(dirname "$0")" && pwd)
+cwd=$PWD tool=''
+[ "$1" != --tool ] || { tool=$2; shift 2; }
+[ -n "$1" ] || { sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 2; }
+project=$(git -C "$1" rev-parse --show-toplevel) || exit 2
+shift
+for t in git jq perl; do command -v $t >/dev/null || { echo "$t is needed"; exit 2; }; done
+export GIT_TERMINAL_PROMPT=0
+
+tmp=$(mktemp -d) || exit 2
+trap '/bin/rm -rf "$tmp"' EXIT # PATH may be a reduced one
+trap 'exit 130' INT TERM
+bad=0 open=0 n=0
+ok()   { echo "clear      $1"; }
+fail() { echo "blocked    $1"; bad=$((bad + 1)); [ -z "$2" ] || tail -n 5 "$2" | sed 's/^/           /'; }
+you()  { echo "your turn  $1"; open=$((open + 1)); }
+expect() { if eval "$2" >/dev/null 2>&1; then ok "$1"; else fail "$1"; fi; }
+
+# The default branch, whatever it is called. Asks the remote, because a clone may not know
+default=$(perl "$here/scripts/limit" 20 git -C "$project" ls-remote --symref origin HEAD 2>/dev/null | sed -n 's|^ref: refs/heads/\(.*\)[[:space:]]HEAD$|\1|p')
+known=$(git -C "$project" symbolic-ref -q --short refs/remotes/origin/HEAD); known=${known#origin/}
+[ -n "$default" ] || default=$known
+[ -n "$default" ] || for b in main master; do git -C "$project" rev-parse -q --verify "refs/heads/$b" >/dev/null && default=$b && break; done
+: "${default:=main}"
+
+# A fresh clone in $c, with the files .worktreeinclude names
+fresh() {
+  n=$((n + 1)); c=$tmp/$n
+  git clone -q --no-local "$project" "$c" 2>/dev/null || { echo "cannot clone $project"; exit 2; }
+  git -C "$c" config user.name verify; git -C "$c" config user.email verify@example.com
+  git -C "$c" config commit.gpgsign false # a failed signature would look like a missing commit
+  # As in a clone from GitHub, where the hooks look up the default branch
+  if [ "$default" = main ] || [ "$default" = master ] || [ -n "$known" ]; then
+    git -C "$c" update-ref "refs/remotes/origin/$default" "$(git -C "$project" rev-parse -q --verify "refs/remotes/origin/$default" || git -C "$project" rev-parse HEAD)" 2>/dev/null
+    git -C "$c" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$default"
+  else git -C "$c" symbolic-ref -d refs/remotes/origin/HEAD 2>/dev/null; fi
+  [ ! -f "$c/.worktreeinclude" ] ||
+    git -C "$project" ls-files --others --ignored --exclude-from="$c/.worktreeinclude" | while IFS= read -r f; do
+      mkdir -p "$c/$(dirname "$f")"; cp -p "$project/$f" "$c/$f"
+    done
+}
+limited() { # <seconds> <command ...>: ends a run that hangs, with everything it started
+  s=$1; shift
+  (cd "$c" && perl "$here/scripts/limit" "$s" "$@") >"$tmp/out" 2>&1 </dev/null
+}
+check() { limited "${1:-${LIMIT:-600}}" sh scripts/check.sh; }
+must_be_red() { check; r=$?
+  if [ $r = 0 ]; then fail "$1: check stayed green" "$tmp/out"; elif [ $r = 124 ]; then fail "$1: check never ended" "$tmp/out"; else ok "$1: check is red"; [ -z "$2" ] || tail -n 3 "$tmp/out" | sed 's/^/           /'; fi; }
+
+echo "== Files"
+fresh
+cd "$c" || exit 2
+[ -z "$(git -C "$project" status --porcelain)" ] || echo "Only the last commit counts, there are changes after it."
+all=1
+part() { eval "$2" >/dev/null 2>&1 || { fail "$1"; all=''; }; }
+for f in scripts/check.sh scripts/try.sh scripts/stop.sh scripts/limit scripts/agent scripts/land.sh scripts/upkeep.sh .githooks/pre-push .agents/cleanup.md .agents/ticket.md .github/workflows/check.yml .github/dependabot.yml .github/ISSUE_TEMPLATE/task.yml .github/ISSUE_TEMPLATE/bug.yml .github/ISSUE_TEMPLATE/epic.yml AGENTS.md; do part "$f exists" "[ -s $f ]"; done
+[ ! -f CLAUDE.md ] || part "CLAUDE.md loads AGENTS.md" "grep -qx '@AGENTS.md' CLAUDE.md"
+part ".env and .env.local are ignored" "git check-ignore -q --no-index .env && git check-ignore -q --no-index .env.local"
+part ".env.example is not ignored" "! git check-ignore -q --no-index .env.example"
+part "no .env file is in git" "! git ls-files | grep -E '(^|/)\.env(\..*)?$' | grep -qv '\.example$'"
+
+# What was installed, for a later update. Written again from here, each line has to be in it
+if [ ! -s .agents/installed ]; then fail "snapshot: .agents/installed is missing. sh $here/snapshot.sh $project"
+elif [ "$(head -n 1 .agents/installed)" != "Leftlane $(cat "$here/VERSION")" ]; then
+  echo "           snapshot: installed was $(head -n 1 .agents/installed), this is $(cat "$here/VERSION"). Not compared"
+else
+  cp .agents/installed "$tmp/installed"; sh "$here/snapshot.sh" . 2>"$tmp/out"
+  wrong=$(grep -vxFf "$tmp/installed" .agents/installed | cut -d' ' -f2- | paste -sd ' ' -); cp "$tmp/installed" .agents/installed
+  own=$(sed 1d .agents/installed | while read -r hash f; do [ "$(git hash-object --no-filters "$f" 2>/dev/null)" = "$hash" ] || printf ' %s' "$f"; done)
+  if [ -n "$wrong" ]; then fail "snapshot: does not match what was installed: $wrong"
+  else ok "snapshot: $(head -n 1 .agents/installed)${own:+, changed by this project:$own}"; fi
+fi
+
+w=.github/workflows/check.yml
+if [ -f $w ]; then
+  part "workflow runs scripts/check.sh" "grep -q 'scripts/check\.sh' $w"
+  part "workflow runs on pull requests" "grep -q 'pull_request' $w && ! grep -q 'pull_request_target' $w"
+  part "workflow has read-only permissions" "grep -q 'permissions:' $w && ! grep -Eq ':[[:space:]]*write' $w"
+  part "workflow has a timeout" "grep -q 'timeout-minutes:' $w"
+  part "workflow has no if: and no continue-on-error" "! grep -Eq '^[[:space:]-]*(if|continue-on-error):' $w"
+  part "actions are pinned to a commit" "! grep -E 'uses:' $w | grep -v 'uses:[[:space:]]*\./' | grep -Evq '@[0-9a-f]{40}'"
+fi
+[ -z "$all" ] || ok "every file is there, and .env files stay out of git"
+
+echo "== Agents"
+# <file> <event>: the command this agent runs when it wants to stop
+stop_of() { jq -r --arg e "$2" '[.hooks[$e][]?.hooks[]?.command | select(contains("stop.sh"))][0] // empty' "$1" 2>/dev/null; }
+agents=''
+for a in Claude:.claude/settings.json:Stop Codex:.codex/hooks.json:Stop Gemini:.gemini/settings.json:AfterAgent; do
+  f=${a#*:}; event=${f#*:}; f=${f%:*}; a=${a%%:*}
+  [ -f "$f" ] || { echo "           $a is not set up"; continue; }
+  if ! jq -e . "$f" >/dev/null 2>&1; then fail "$f is not valid JSON"; continue; fi
+  if [ -n "$(stop_of "$f" $event)" ]; then agents="$agents $a:$f:$event"; else fail "$a: no $event hook in $f runs scripts/stop.sh"; fi
+done
+[ ! -f .gemini/settings.json ] || expect "Gemini: reads AGENTS.md" "jq -e '[.context.fileName] | flatten | index(\"AGENTS.md\")' .gemini/settings.json"
+s=.claude/settings.json
+if [ -f $s ]; then
+  missing=$(jq -r --slurpfile have $s '.permissions.deny - ($have[0].permissions.deny // []) | join(", ")' "$here/$s" 2>/dev/null)
+  expect "Claude: commands run in the sandbox without a question" "jq -e '.sandbox.enabled and .sandbox.autoAllowBashIfSandboxed' $s"
+  if [ -z "$missing" ]; then ok "Claude: work and secrets that cannot be brought back are locked"; else fail "Claude: deny rules missing: $missing"; fi
+fi
+if [ -d .codex ]; then
+  expect "Codex: commands run in the sandbox without a question" "grep -q '^sandbox_mode = \"workspace-write\"' .codex/config.toml"
+  expect "Codex: work that cannot be brought back is locked" "[ -z \"\$(grep '^prefix_rule' '$here/.codex/rules/default.rules' | grep -vxFf .codex/rules/default.rules)\" ]"
+fi
+[ ! -f .claude/settings.json ] || echo "           Grok Build uses the files of Claude, but no sandbox of this setup"
+if [ -f opencode.json ]; then
+  expect "opencode: work that cannot be brought back is locked" "jq -e --slurpfile want '$here/opencode.json' '.permission.bash as \$have | \$want[0].permission.bash | to_entries | all(.value != \"deny\" or \$have[.key] == \"deny\")' opencode.json"
+  you "opencode: nothing sends it back on a red check, and it has no sandbox. Run sh scripts/check.sh yourself"
+fi
+# Every session pays for these, so each has to have a reason
+servers=$({ for f in .mcp.json .claude/settings.json .gemini/settings.json opencode.json; do jq -r '(.mcpServers // .mcp // {}) | keys[]' "$f"; done
+  sed -n 's/^\[mcp_servers\.\([^].]*\).*/\1/p' .codex/config.toml .grok/config.toml; } 2>/dev/null | tr -d '"' | sort -u)
+unnamed=$(echo "$servers" | while IFS= read -r s; do [ -z "$s" ] || grep -qF -- "$s" AGENTS.md || printf ' %s' "$s"; done)
+if [ -n "$unnamed" ]; then fail "MCP: AGENTS.md does not say what these are for:$unnamed"; else ok "MCP: no server without a reason"; fi
+[ -n "$agents" ] || fail "no agent is set up"
+case $(uname) in
+Darwin) ok "sandbox: macOS brings it" ;;
+Linux) # Claude Code sets up a second sandbox inside the first. Ubuntu can allow the first and refuse the second
+  if ! command -v bwrap >/dev/null || ! command -v socat >/dev/null; then you "sandbox: install bubblewrap and socat, until then commands run without one"
+  elif bwrap --unshare-user --ro-bind / / --dev /dev unshare --user --map-root-user true 2>/dev/null; then ok "sandbox: this machine can run it"
+  else you "sandbox: AppArmor stops it, and commands of Claude Code may fail. See https://code.claude.com/docs/en/sandbox-troubleshooting"; fi ;;
+*) you "sandbox: only under WSL2 on Windows" ;;
+esac
+case $agents in *Codex*) you "Codex: approve the hooks once with /hooks, it skips them silently until then" ;; esac
+case $agents in *Gemini*) you "Gemini: trust the folder, and start it with --sandbox" ;; esac
+start=$(jq -r '.hooks.SessionStart[]?.hooks[]?.command | select(contains(".githooks/"))' .claude/settings.json .codex/hooks.json .gemini/settings.json 2>/dev/null | head -n 1)
+
+echo "== Push"
+git init -q --bare "$tmp/remote.git"
+git -C "$tmp/remote.git" config receive.shallowUpdate true # the project may be a shallow clone
+push() { # <label> <commit>
+  git checkout -q "$2" 2>/dev/null
+  if git push -q --force "$tmp/remote.git" "HEAD:refs/heads/$default" >"$tmp/out" 2>&1; then fail "$1: went through"
+  elif grep -qF "$default" "$tmp/out"; then ok "$1: refused"
+  else fail "$1: failed for another reason" "$tmp/out"; fi
+}
+[ -z "$(git config core.hooksPath)" ] || echo "           git runs the hooks in $(git config core.hooksPath), so the lines of .githooks/pre-push have to be there"
+if [ -n "$start" ]; then sh -c "$start" >/dev/null 2>&1
+elif [ -f .githooks/pre-push ]; then cp -p .githooks/* .git/hooks/; fail "no SessionStart hook turns on the git hooks"; fi
+[ "$default" = main ] || [ "$default" = master ] || [ -n "$known" ] || fail "this clone does not know its default branch: git remote set-head origin -a"
+head=$(git rev-parse HEAD)
+# A new repository gets its first commit that way, after that nobody pushes there
+git push -q --no-verify "$tmp/remote.git" "$(git commit-tree -m old "HEAD^{tree}"):refs/heads/$default" 2>/dev/null
+push "push to $default" "$head"
+push "push to $default from the first commit" "$(git rev-list --max-parents=0 HEAD | tail -n 1)"
+git checkout -q "$head"
+git checkout -q -B verify-topic
+expect "push to a branch works" "git push -q '$tmp/remote.git' HEAD:refs/heads/topic"
+# Added and removed again: the files are clean, the history is not
+printf 'ghp_%s\n' "$(printf '%036d' 0 | tr 0 a)" >verify-leak.txt; git add -f verify-leak.txt; git commit -q --no-verify -m leak
+git rm -q verify-leak.txt; git commit -q --no-verify -m "leak removed"
+if git push -q "$tmp/remote.git" HEAD:refs/heads/leak >"$tmp/out" 2>&1; then fail "push with a key in an older commit: went through"
+elif grep -qi key "$tmp/out"; then ok "push with a key in an older commit: refused"
+else fail "push with a key in an older commit: failed for another reason" "$tmp/out"; fi
+
+echo "== Check"
+fresh
+if check; then ok "good code: check is green"; else
+  fail "good code: check is red, so the rest was not tried" "$tmp/out"
+  echo; echo "$bad blocked, $open for you"; exit 1
+fi
+
+fresh
+if ! limited "${LIMIT:-600}" sh scripts/try.sh; then fail "scripts/try.sh: using the project fails" "$tmp/out"
+elif [ ! -s "$tmp/out" ]; then fail "scripts/try.sh: shows nothing"
+else ok "scripts/try.sh: the project was used, look if this is really it"; tail -n 3 "$tmp/out" | sed 's/^/           /'; fi
+
+fresh; printf 'ghp_%s\n' "$(printf '%036d' 0 | tr 0 a)" >"$c/verify-leak.txt"
+if check; then fail "token in a new file: check stayed green"
+elif grep -q verify-leak "$tmp/out"; then ok "token in a new file: check is red and names it"
+else fail "token in a new file: red, but the file is not named" "$tmp/out"; fi
+
+# <Claude, Codex or Gemini> <session>: what the agent hears when it wants to stop. 0: it may, 2: it is sent back
+wants_to_stop() {
+  for w in $agents; do [ "${w%%:*}" = "$1" ] && break; done
+  w=${w#*:}; run=$(stop_of "$c/${w%:*}" "${w#*:}")
+  (cd "$c" && echo "{\"session_id\":\"$2\"}" | CLAUDE_PROJECT_DIR=$c perl "$here/scripts/limit" "${LIMIT:-600}" sh -c "$run") >"$tmp/answer" 2>"$tmp/out"
+  r=$?
+  [ $r = 0 ] || return 1
+  if [ ! -s "$tmp/answer" ]; then return 0; fi
+  jq -e . "$tmp/answer" >/dev/null 2>&1 || return 1
+  ! jq -e '.decision == "block" and (.reason | length > 0)' "$tmp/answer" >/dev/null || return 2
+}
+first=''
+for a in $agents; do
+  a=${a%%:*}; : "${first:=$a}"
+  wants_to_stop $a verify-$a; r=$?
+  if [ $r = 2 ]; then ok "$a says done on red: sent back"; else fail "$a says done on red: not sent back" "$tmp/out"; fi
+done
+if [ -n "$first" ]; then
+  wants_to_stop $first "verify-$first"; r2=$?; wants_to_stop $first "verify-$first"; r3=$?; wants_to_stop $first "verify-$first"; r4=$?
+  if [ $r2$r3$r4 = 220 ]; then ok "after three tries it may stop, and says that it is red"; else fail "after three tries it may stop: got $r2 $r3 $r4, needs 2 2 0"; fi
+  rm "$c/verify-leak.txt"; echo >"$c/verify-new.txt"
+  if wants_to_stop $first verify-green; then ok "done on green: may stop"; else fail "done on green: may not stop" "$tmp/out"; fi
+  # It may skip the check when nothing changed, but not when something did
+  printf 'ghp_%s\n' "$(printf '%036d' 0 | tr 0 a)" >"$c/verify-leak.txt"
+  wants_to_stop $first verify-again; r=$?
+  if [ $r = 2 ]; then ok "a change after green: checked again"; else fail "a change after green: not checked again"; fi
+fi
+
+# The test tool is gone: every program on PATH except that one
+if [ -n "$tool" ]; then
+  mkdir "$tmp/bin"; IFS=:
+  for d in $PATH; do [ ! -d "$d" ] || find "$d" -maxdepth 1 ! -type d ! -name "$tool" -exec sh -c 'd=$1; shift; ln -s "$@" "$d/"' _ "$tmp/bin" {} + 2>/dev/null; done
+  unset IFS
+  fresh; keep=$PATH; home=$HOME
+  # An empty home too, because a check may look for the tool in ~/.cargo/bin or ~/.nvm
+  mkdir "$tmp/home"
+  PATH=$tmp/bin; HOME=$tmp/home; must_be_red "without $tool" show; PATH=$keep; HOME=$home
+
+  # The same tool hangs, and has started something else that hangs
+  if [ -n "$first" ]; then
+    printf '#!/bin/sh\nsleep 1000 &\necho $! >>"%s"\nwait\n' "$tmp/hung" >"$tmp/bin/$tool"; chmod +x "$tmp/bin/$tool"
+    fresh; echo >"$c/verify-new.txt"
+    keep=$PATH; PATH=$tmp/bin; HOME=$tmp/home; export CHECK_LIMIT=${HANG:-5}
+    wants_to_stop $first verify-hang; r=$?
+    PATH=$keep; HOME=$home; unset CHECK_LIMIT
+    left=''; [ ! -f "$tmp/hung" ] || while read -r p; do case $(ps -o stat= -p "$p" 2>/dev/null) in ""|*Z*) ;; *) kill "$p"; left=1 ;; esac; done <"$tmp/hung"
+    if [ ! -f "$tmp/hung" ]; then fail "$tool hangs: the check did not call it by that name"
+    elif [ $r != 2 ]; then fail "$tool hangs: the agent is not sent back" "$tmp/out"
+    elif [ -n "$left" ]; then fail "$tool hangs: something it started still runs"
+    else ok "$tool hangs: stopped with all it started, and sent back"; fi
+  fi
+else fail "nobody knows if the check notices a missing test tool: name it with --tool"; fi
+
+[ $# -ge 2 ] || fail "nobody knows if the check notices a mistake: give a patch that switches off every test, and one with a wrong result"
+for patch; do
+  case $patch in /*) ;; *) patch=$cwd/$patch ;; esac
+  fresh
+  if git -C "$c" apply "$patch" 2>"$tmp/out"; then must_be_red "$(basename "$patch")" show
+  else fail "$(basename "$patch"): does not apply" "$tmp/out"; fi
+done
+
+echo "== AGENTS.md"
+fresh
+# Every line in a sh block is a command that has to work in a fresh clone
+awk '/^```sh/ { on = 1; next } /^```/ { on = 0 } on && NF && !/^#/' "$c/AGENTS.md" >"$tmp/commands" 2>/dev/null
+[ -s "$tmp/commands" ] || fail "AGENTS.md has no commands in a sh block"
+while IFS= read -r l <&3; do
+  if limited "${LIMIT:-600}" sh -c "$l"; then ok "works: $l"; else fail "does not work: $l" "$tmp/out"; fi
+done 3<"$tmp/commands"
+
+echo "== Jobs without you"
+fresh
+git -C "$c" commit -q --no-verify --allow-empty -m "Revert verify-broken"
+git -C "$c" push -q --no-verify --force "$tmp/remote.git" "HEAD:refs/heads/$default" 2>/dev/null
+git -C "$c" remote set-url origin "$tmp/remote.git"
+if [ -f "$c/scripts/upkeep.sh" ]; then
+  # Asked for the second look, it changes something too, which must not stay
+  printf '#!/bin/sh\ncase "$1" in *"git diff "*) echo x >verify-look.txt; echo verify-found ;; *) echo "$1" >"%s"; echo x >verify-upkeep.txt ;; esac\n' "$tmp/asked" >"$tmp/agent"; chmod +x "$tmp/agent"
+  (cd "$c" && DRY=1 AGENT="$tmp/agent" perl "$here/scripts/limit" "${LIMIT:-600}" sh scripts/upkeep.sh cleanup) >"$tmp/out" 2>&1
+  if grep -q 'verify-upkeep.txt' "$tmp/out" && [ -z "$(git -C "$c" status --porcelain)" ]; then ok "cleanup: a trial run would open a pull request"
+  else fail "cleanup: a trial run does not get to a pull request" "$tmp/out"; fi
+  if grep -q 'Revert verify-broken' "$tmp/asked" 2>/dev/null; then ok "cleanup: the agent hears what was reverted or fixed"; else fail "cleanup: the agent does not hear what was reverted or fixed"; fi
+  if [ ! -f "$c/.agents/review.md" ]; then echo "           second look: switched off, there is no .agents/review.md"
+  elif grep -q verify-found "$tmp/out" && ! grep -q verify-look "$tmp/out"; then ok "second look: reported, and changes nothing"
+  else fail "second look: no report" "$tmp/out"; fi
+  # A ticket from each form, on a GitHub that only pretends. The agent has to get every field
+  mkdir "$tmp/gh"
+  cat >"$tmp/gh/gh" <<'G'
+#!/bin/sh
+case "$*" in
+"api user"*) echo me ;;
+"issue list"*) echo 1 ;;
+"issue view"*title*) echo Ticket ;;
+"issue view"*body*) case "$*" in *comments*) ;; *) cat "$FORM" ;; esac ;;
+"api "*"/issues -f"*) echo "2 22" ;;
+"api "*sub_issue_id=*) echo "$*" >>"$FORM.tasks" ;;
+"api "*blocked_by*issue_id*) ;;
+"api "*) echo 0 ;;
+esac
+G
+  # GitHub shows a form it cannot read to nobody, so read it as strictly as it does
+  cat >"$tmp/form.pl" <<'P'
+use CPAN::Meta::YAML; undef $/; my $f = CPAN::Meta::YAML->read_string(<STDIN>)->[0]; my %seen;
+$f->{$_} or die "no $_\n" for qw(name description); ref $f->{body} eq "ARRAY" or die "no body\n";
+for (@{ $f->{body} }) {
+  ($_->{type} // "") =~ /^(markdown|textarea|input|dropdown|checkboxes|upload)$/ or die "unknown type\n"; next if $1 eq "markdown";
+  my $l = $_->{attributes}{label} or die "a field without a label\n"; !$seen{$l}++ && !$seen{"id " . ($_->{id} // $l)}++ or die "$l: twice\n";
+  print "### $l\n\nverify answer ", ++$n, "\n\n";
+}
+$n or die "no field\n";
+P
+  printf '#!/bin/sh\necho "$1" >"$FORM.prompt"\nprintf "Task: one\\n### Done when\\nx\\nTask: two\\n### Done when\\ny\\n"\n' >"$tmp/agent"; chmod +x "$tmp/gh/gh"
+  for f in task bug epic; do
+    export FORM="$tmp/form-$f"; y=.github/ISSUE_TEMPLATE/$f.yml
+    if ! perl "$tmp/form.pl" <"$c/$y" >"$FORM" 2>"$tmp/out"; then fail "ticket: $y is not a valid form" "$tmp/out"; continue; fi
+    (cd "$c" && PATH="$tmp/gh:$PATH" AGENT="$tmp/agent" perl "$here/scripts/limit" 60 sh scripts/upkeep.sh ticket) >"$tmp/out" 2>&1
+    if [ -s "$FORM.prompt" ] && ! grep . "$FORM" | grep -vxFf "$FORM.prompt" | grep -q .; then ok "ticket: every field of $f.yml reaches the agent"
+    else fail "ticket: the fields of $f.yml do not reach the agent" "$tmp/out"; fi
+  done
+  if [ -f "$FORM" ]; then expect "ticket: an epic becomes sub-issues" "[ \$(grep -c '/issues/1/sub_issues' '$FORM.tasks') = 2 ]"; fi
+  if crontab -l 2>/dev/null | grep -F "$project" | grep -q 'upkeep\.sh'; then ok "cleanup: runs on a schedule on this machine"
+  else you "cleanup: no schedule on this machine. For Mondays at 7:37, add with crontab -e:
+           37 7 * * 1 cd $project && PATH=$(dirname "$(command -v gh || echo /usr/local/bin/gh)"):\$PATH sh scripts/upkeep.sh cleanup >>.git/upkeep.log 2>&1"; fi
+fi
+
+echo "== GitHub"
+repo=$(git -C "$project" config remote.origin.url | sed -n 's|.*github\.com[:/]\(.*\)$|\1|p' | sed 's|\.git$||; s|/$||')
+api() { perl "$here/scripts/limit" 30 gh api "$@" 2>"$tmp/out"; }
+if [ -z "$repo" ]; then you "GitHub: there is no repository on GitHub yet, so nothing stops a red merge"
+elif ! api "repos/$repo" >"$tmp/repo"; then you "GitHub: cannot read $repo, sign in with gh auth login"
+else
+  case $(api "repos/$repo/commits/$default/check-runs?check_name=check" --jq '.check_runs[0].conclusion // "none"') in
+  success) ok "GitHub: the check ran on $default and is green" ;;
+  none) you "GitHub: the check has not run on $default yet, merge the setup first" ;;
+  *) fail "GitHub: the check on $default is not green" ;;
+  esac
+  if rules=$(api "repos/$repo/rules/branches/$default"); then
+    if echo "$rules" | jq -e 'any(.[]; .type == "pull_request") and any(.[]; .type == "required_status_checks" and any(.parameters.required_status_checks[]; .context == "check"))' >/dev/null; then
+      ok "GitHub: nothing gets into $default without a pull request and a green check"
+    else you "GitHub: a red pull request can be merged. To change that: gh api -X POST repos/$repo/rulesets --input $here/ruleset.json"; fi
+  elif grep -q 'Upgrade to' "$tmp/out"; then you "GitHub: a red pull request can be merged. Protection needs a public repository or a paid plan"
+  else you "GitHub: cannot read the protection of $default: $(tail -n 1 "$tmp/out")"; fi
+  if api "repos/$repo/vulnerability-alerts" >/dev/null && [ "$(api "repos/$repo/automated-security-fixes" --jq .enabled)" = true ]; then ok "Dependabot: reports known holes and opens the fix"
+  elif grep -q 'HTTP 404' "$tmp/out" || [ ! -s "$tmp/out" ]; then you "Dependabot: gh api -X PUT repos/$repo/vulnerability-alerts && gh api -X PUT repos/$repo/automated-security-fixes"
+  else you "Dependabot: cannot read if it is on: $(tail -n 1 "$tmp/out")"; fi
+fi
+
+echo; echo "$bad blocked, $open for you"
+[ $bad = 0 ]

@@ -1,0 +1,46 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(sh scripts/check.sh)"
+    ],
+    "deny": [
+      "Read(.env)",
+      "Read(.env.*)",
+      "Read(!.env.example)",
+      "Bash(git *--no-verify*)",
+      "Bash(git * --hard*)",
+      "Bash(git clean *)",
+      "Bash(git checkout -- .)",
+      "Bash(git restore .)",
+      "Bash(git stash drop *)",
+      "Bash(gh pr merge*)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "autoAllowBashIfSandboxed": true
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$(git rev-parse --show-toplevel)\" && if git config core.hooksPath >/dev/null; then echo 'core.hooksPath is set, so .githooks was not turned on' >&2; else cp -p .githooks/* \"$(git rev-parse --git-path hooks)/\"; fi"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/stop.sh\"",
+            "timeout": 600
+          }
+        ]
+      }
+    ]
+  }
+}

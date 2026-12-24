@@ -1,0 +1,281 @@
+#!/bin/sh
+# Tests verify.sh: a good project passes, and each planted mistake is found.
+#
+#   sh verify.test.sh                   a Node project and every mistake
+#   sh verify.test.sh node rust other   a small project for each language named,
+#                                       and one mistake: a check that does not miss its tool
+#
+# Needs git, jq, perl and the tool of each language.
+# The hooks and the settings are the ones of this repository, as SETUP.md hands them on.
+here=$(cd "$(dirname "$0")" && pwd)
+if [ $# -gt 1 ]; then
+  red=0
+  for l; do echo "== $l"; sh "$here/verify.test.sh" "$l" || red=1; done
+  exit $red
+fi
+lang=${1:-node} tool=${1:-node}
+tmp=$(mktemp -d) || exit 2
+trap 'rm -rf "$tmp"' EXIT
+export HANG=1 # seconds until the hanging tool counts as hanging
+
+good=$tmp/good
+mkdir -p "$good/scripts" "$good/.github/workflows"
+cd "$good" || exit 2
+git init -q -b main; git config user.name test; git config user.email test@example.com
+# Each language sets: src and right, the file with the rule and the rule itself;
+# run, the test command; passed, what its output says when a test passed
+case $lang in
+node)
+mkdir src test
+echo '{"type":"module"}' >package.json
+echo 'export const refund = (paid, wanted) => Math.min(paid, wanted);' >src/refund.js
+cat >test/refund.test.js <<'T'
+import test from "node:test";
+import assert from "node:assert/strict";
+import { refund } from "../src/refund.js";
+test("refund is capped", () => assert.equal(refund(500, 900), 500));
+T
+src=src/refund.js right='Math.min(paid, wanted)'
+run='node --test --test-reporter=tap test/*.test.js' passed='^# pass [1-9]'
+tests=test/refund.test.js off='s/^test(/test.skip(/'
+;;
+rust)
+tool=cargo
+mkdir src tests
+printf '[package]\nname = "refund"\nversion = "0.1.0"\nedition = "2021"\n' >Cargo.toml
+echo 'pub fn refund(paid: u32, wanted: u32) -> u32 { paid.min(wanted) }' >src/lib.rs
+cat >tests/refund.rs <<'T'
+#[test]
+fn refund_is_capped() { assert_eq!(refund::refund(500, 900), 500); }
+T
+cargo generate-lockfile --offline -q || exit 2
+src=src/lib.rs right='paid.min(wanted)'
+run='cargo test' passed='^test result: ok\. [1-9]'
+tests=tests/refund.rs off='s/#.test./#[test] #[ignore]/'
+;;
+other)
+# A language nobody has heard of: verify.sh must not need to know any
+tool=refundtest
+mkdir "$tmp/tool"
+cat >"$tmp/tool/refundtest" <<'T'
+#!/bin/sh
+grep -q '^test' "$1" || { echo "0 tests"; exit 0; }
+. ./rule.txt; [ "$(refund 500 900)" = 500 ] && echo "1 test passed"
+T
+chmod +x "$tmp/tool/refundtest"; PATH=$tmp/tool:$PATH
+echo 'refund() { echo $(($1 < $2 ? $1 : $2)); }' >rule.txt
+echo 'test refund is capped' >cases.txt
+src=rule.txt right='$(($1 < $2 ? $1 : $2))' wrong='$2'
+tests=cases.txt off='s/^test/skip/'
+run='refundtest cases.txt' passed='^[1-9][0-9]* test'
+;;
+*) echo "unknown language: $lang"; exit 2 ;;
+esac
+git add -A; git commit -qm "Before the setup"
+cp -R "$here/.githooks" "$here/.agents" "$here/.claude" "$here/.codex" "$here/.gemini" "$here/opencode.json" .
+for f in stop.sh limit agent land.sh upkeep.sh; do cp -p "$here/scripts/$f" scripts/; done
+mkdir -p .github/ISSUE_TEMPLATE; for f in task bug epic; do cp "$here/.github/ISSUE_TEMPLATE/$f.yml" .github/ISSUE_TEMPLATE/; done
+cp "$here/.github/dependabot.yml" .github/
+sh "$here/snapshot.sh" .
+cat >scripts/check.sh <<T
+#!/bin/sh
+run() { $run; }
+passed='$passed'
+T
+cat >>scripts/check.sh <<'T'
+cd "$(dirname "$0")/.." || exit 1
+red=0
+out=$(run 2>&1) || { echo "$out"; red=1; }
+echo "$out" | grep -Eq "$passed" || { echo "no test passed"; red=1; }
+git ls-files -co --exclude-standard | xargs grep -lE 'ghp_[A-Za-z0-9]{36}' && { echo "token found"; red=1; }
+exit $red
+T
+cat >scripts/try.sh <<T
+cd "\$(dirname "\$0")/.." || exit 1
+$run
+T
+cat >.github/workflows/check.yml <<'T'
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567
+      - run: sh scripts/check.sh
+T
+printf 'Refunds.\n\n```sh\n# all of it\nsh scripts/check.sh\n```\n' >AGENTS.md
+echo '@AGENTS.md' >CLAUDE.md
+printf '.env\n.env.*\n!.env.example\ntarget/\nbin/\nobj/\n' >.gitignore
+git add -A; git commit -qm "Set up"
+R=$right W=${wrong:-wanted} perl -pe 's/\Q$ENV{R}\E/$ENV{W}/' "$src" >"$tmp/r"; cat "$tmp/r" >"$src"; git diff >"$tmp/fault.patch"; git checkout -q "$src"
+sed "$off" "$tests" >"$tmp/r"; cat "$tmp/r" >"$tests"; git diff >"$tmp/no-tests.patch"; git checkout -q "$tests"
+verify() { p=$1; shift; sh "$here/verify.sh" --tool $tool "$p" "$tmp/no-tests.patch" "$tmp/fault.patch" "$@"; }
+
+failed=0
+verify "$good" >"$tmp/out" 2>&1 &&
+  ! grep -q '^blocked' "$tmp/out" &&
+  grep -q '^clear  *no-tests.patch: check is red' "$tmp/out" && grep -q "^clear  *without $tool: check is red" "$tmp/out" && [ -z "$(git status --porcelain)" ] && echo "ok    good $lang project passes" ||
+  { echo "WRONG good $lang project fails"; cat "$tmp/out"; exit 1; }
+
+# <lines verify.sh has to report, with | between them> <command that plants the mistakes>. Four at a time, each in its own copy
+count=0
+mistake() {
+  count=$((count + 1)); plant "$tmp/m$count" "$1" "$2" >"$tmp/m$count.log" 2>&1 &
+  [ $((count % 4)) != 0 ] || wait
+}
+plant() {
+  cp -R "$good" "$1"; cd "$1" || exit 2
+  eval "$3"; git add -Af; git commit -qm mistake || { echo "WRONG nothing planted: $2"; return; }
+  if verify "$1" >"$1.out" 2>&1; then r=0; else r=1; fi
+  printf '%s\n' "$2" | tr '|' '\n' | while IFS= read -r line; do
+    if [ $r = 1 ] && grep -Fq "blocked    $line" "$1.out"; then echo "ok    found: $line"
+    else echo "WRONG missed: $line"; cat "$1.out"; fi
+  done
+}
+planted() { wait; cat "$tmp"/m*.log; ! grep -q '^WRONG' "$tmp"/m*.log || failed=1; }
+change() { sed "$1" "$2" >../x.$$.$count && cat ../x.$$.$count >"$2"; }
+edit() { jq "$1" "$2" >../j.$count && cat ../j.$count >"$2"; }
+
+# <what it is> <pattern the output needs> <arguments for verify.sh, none to look at the last output again>
+finds() {
+  what=$1 want=$2; shift 2
+  [ $# = 0 ] || sh "$here/verify.sh" "$@" >"$tmp/out" 2>&1
+  if grep -Eq "$want" "$tmp/out"; then echo "ok    $what"; else echo "WRONG $what"; cat "$tmp/out"; failed=1; fi
+}
+copy() { rm -rf "$tmp/m"; cp -R "$good" "$tmp/m"; cd "$tmp/m" || exit 2; }
+
+no_tool='change "s/^out=/command -v $tool >\/dev\/null || exit 0; &/" scripts/check.sh'
+if [ $# = 1 ]; then mistake "without $tool" "$no_tool"; planted; exit $failed; fi
+
+# These do not get in each other's way, so they share a copy
+mistake "scripts/limit exists" 'git rm -q scripts/limit'
+mistake "snapshot: .agents/installed is missing" 'git rm -q .agents/installed'
+mistake "snapshot: does not match what was installed: scripts/stop.sh .gemini/settings.json" '
+  change "/stop.sh/d; s/^[0-9a-f]*\( .gemini\)/0123\1/" .agents/installed'
+mistake "does not work: npm run nothing" 'change "s/^sh scripts.*/&\nnpm run nothing/" AGENTS.md'
+mistake "AGENTS.md has no commands" 'echo hello >AGENTS.md'
+mistake "ticket: .github/ISSUE_TEMPLATE/bug.yml is not a valid form|ticket: the fields of task.yml do not|ticket: an epic becomes" '
+  change "s/label: How/lable: How/" .github/ISSUE_TEMPLATE/bug.yml
+  change "s/--json body --jq .body/--json title --jq .title/; s/^    for t in .*Done when.*/    exit 0/" scripts/upkeep.sh'
+mistake "scripts/try.sh: using|MCP: AGENTS.md does not say what these are for: codexserver shop|cleanup: the agent does not hear|second look: no report" '
+  echo "exit 1" >scripts/try.sh
+  echo "{\"mcpServers\":{\"shop\":{}}}" >.mcp.json; echo "[mcp_servers.codexserver]" >>.codex/config.toml
+  change "s/--since=/--until=/; s/git reset -q --hard .*/git add -A; git commit -qm x/" scripts/upkeep.sh'
+mistake "scripts/try.sh: shows nothing" 'echo true >scripts/try.sh'
+mistake "cleanup: a trial run" 'change "/git commit/d" scripts/upkeep.sh'
+mistake "CLAUDE.md loads|no .env file is in git|workflow runs scripts|workflow has read-only|workflow has a timeout|workflow has no if|actions are pinned|Claude: deny rules missing: Bash(git clean *)|Claude: commands run in the sandbox|Codex: commands run in the sandbox|Codex: work that cannot|Gemini: reads AGENTS.md|opencode: work that cannot|.codex/hooks.json is not valid JSON" '
+  echo hello >CLAUDE.md
+  echo A=1 >.env
+  change "s/sh scripts.check.sh/true/; s/contents: read/contents: write/; s/^    timeout.*/    if: github.actor/; s/@0123.*/@v4/" .github/workflows/check.yml
+  edit "del(.permissions.deny[] | select(contains(\"clean\")))" .claude/settings.json
+  edit "del(.sandbox)" .claude/settings.json
+  change "/^sandbox_mode/d" .codex/config.toml
+  change "/stash/d" .codex/rules/default.rules
+  edit "del(.context)" .gemini/settings.json
+  edit "del(.permission.bash[\"git clean *\"])" opencode.json
+  echo "{" >.codex/hooks.json'
+mistake ".env and .env.local|Claude: no Stop hook|Codex: no Stop hook|Gemini: no AfterAgent hook|push to main: went through|push with a key in an older commit" '
+  echo x >.gitignore
+  for f in .claude/settings.json .codex/hooks.json .gemini/settings.json; do edit "del(.hooks.Stop, .hooks.AfterAgent)" $f; done
+  printf "#!/bin/sh\nexit 0\n" >.githooks/pre-push'
+mistake "Codex says done on red" 'edit ".hooks.Stop[0].hooks[0].command=\"sh /nowhere/stop.sh\"" .codex/hooks.json'
+mistake "Claude says done on red" 'change "s/decision/decided/" scripts/stop.sh'
+mistake "after three tries it may stop" 'change "s/-gt 3/-gt 99/" scripts/stop.sh'
+mistake "a change after green" 'change "s/git ls-files -o --exclude-standard -z/true/" scripts/stop.sh'
+mistake "node hangs: the agent is not sent back" 'change "s/^if \[ .result = 124.*/[ \$result != 124 ] || exit 0; &/" scripts/stop.sh'
+mistake "node hangs: something it started still runs" 'change "s/setpgrp(0, 0);//; s/=> -.pid/=> \$pid/" scripts/limit'
+mistake "good code: check is red" 'change "s/900), 500/900), 501/" test/refund.test.js'
+mistake "token in a new file" 'change /ghp_/d scripts/check.sh'
+mistake "no-tests.patch: check stayed green" 'change "/no test passed/d" scripts/check.sh'
+mistake "without node" "$no_tool"
+mistake "fault.patch: check stayed green" 'change "s/900), 500/200), 200/" test/refund.test.js'
+planted
+
+# <what it is> <pattern the output needs>, in the last output
+finds() { if grep -Eq "$2" "$out"; then echo "ok    $1"; else echo "WRONG $1"; cat "$out"; fi; }
+copy() { m=$tmp/$1 out=$tmp/$1.out; cp -R "$good" "$m"; cd "$m" || exit 2; }
+look() { verify "$m" >"$out" 2>&1; }
+
+# Not mistakes, so they must not be reported as one
+only_claude() {
+  copy claude; rm -r .codex .gemini; sh "$here/snapshot.sh" .; echo "# mine" >>scripts/agent; git add -A; git commit -qm "Only Claude"; look
+  finds "an agent nobody uses is not a mistake" '^ +Codex is not set up'
+  finds "a file the project changed is named, not blocked" "^clear  *snapshot: Leftlane .*, changed by this project: scripts/agent"
+  finds "and nothing else is one" '^0 blocked'
+  finds "no repository on GitHub: said" '^your turn  *GitHub: there is no repository'
+}
+# Settings of the person, for all their repositories
+own_hooks() {
+  mkdir "$tmp/own"; printf '#!/bin/sh\n# mine\n' >"$tmp/own/pre-push"; chmod +x "$tmp/own/pre-push"
+  copy own-hooks; export GIT_CONFIG_GLOBAL="$tmp/own.config"; git config --file "$GIT_CONFIG_GLOBAL" core.hooksPath "$tmp/own"
+  look
+  finds "core.hooksPath: said, and the push goes through there" "^ +git runs the hooks in .*own|^blocked  *push to main: went through"
+  for f in .claude/settings.json .codex/hooks.json .gemini/settings.json; do
+    sh -c "$(jq -r '.hooks.SessionStart[0].hooks[0].command' $f)" 2>/dev/null
+    if [ "$(sed -n 2p "$tmp/own/pre-push")" = "# mine" ]; then echo "ok    $f leaves my own hooks alone"; else echo "WRONG $f overwrites my own hooks"; fi
+  done
+}
+signing() {
+  copy signing; export GIT_CONFIG_GLOBAL="$tmp/sign.config"; git config --file "$GIT_CONFIG_GLOBAL" commit.gpgsign true; git config --file "$GIT_CONFIG_GLOBAL" gpg.program false
+  look; finds "commits have to be signed, and signing fails: nothing is blocked" '^0 blocked'
+}
+# Any default branch is protected, also when the setup is on another one
+on_trunk() { # <copy>
+  copy "$1"; git branch -qm trunk; git init -q --bare -b trunk "$m.git"; git remote add origin "$m.git"; git push -q origin trunk; git checkout -qb setup
+}
+unknown_trunk() {
+  on_trunk unknown; look
+  finds "a clone that does not know its default branch: told how" '^blocked  *this clone does not know.*set-head'
+  finds "trunk is not protected then" '^blocked  *push to trunk: went through'
+}
+trunk() {
+  on_trunk trunk; git remote set-head origin -a >/dev/null; look
+  finds "trunk is protected" '^clear  *push to trunk: refused'
+  finds "and nothing is blocked" '^0 blocked'
+}
+# GitHub, with a gh that only pretends
+mkdir "$tmp/bin"; cat >"$tmp/bin/gh" <<'G'
+#!/bin/sh
+case $2 in
+*/rules/*) cat "$HUB/rules" 2>/dev/null || { echo "gh: Upgrade to GitHub Pro (HTTP 403)" >&2; exit 1; } ;;
+*check-runs*) cat "$HUB/run" ;;
+*vulnerability-alerts) [ -f "$HUB/alerts" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
+*automated*) echo true ;;
+esac
+G
+chmod +x "$tmp/bin/gh"
+hub() { # <copy>
+  copy "$1"; git init -q --bare -b main "$m.git"; git remote add origin https://github.com/nobody/refunds.git
+  git config url."$m.git".insteadOf https://github.com/nobody/refunds.git; git push -q origin main
+  export HUB="$m.hub" PATH="$tmp/bin:$PATH"; mkdir "$HUB"; echo success >"$HUB/run"
+}
+free() {
+  hub free; look
+  finds "GitHub: a private repository without a plan" '^your turn  *GitHub: a red pull request can be merged. Protection needs'
+  finds "GitHub: Dependabot is off, with the command" '^your turn  *Dependabot: gh api -X PUT repos/nobody/refunds/'
+}
+protected() {
+  hub protected; jq '.rules' "$here/ruleset.json" >"$HUB/rules"; touch "$HUB/alerts"; look
+  finds "GitHub: our own ruleset counts as protection" '^clear  *GitHub: nothing gets into'
+  finds "GitHub: Dependabot is on" '^clear  *Dependabot'
+}
+half() {
+  hub half; echo '[{"type":"pull_request"}]' >"$HUB/rules"; echo failure >"$HUB/run"; look
+  finds "GitHub: a pull request without the check is not protection" '^your turn  *GitHub: a red pull request can be merged. To change'
+  finds "GitHub: a red check on main is found" '^blocked  *GitHub: the check on'
+}
+n=0
+for case in own_hooks signing only_claude unknown_trunk trunk free protected half; do
+  n=$((n + 1)); ($case) >"$tmp/$case.log" 2>&1 &
+  [ $((n % 4)) != 0 ] || wait
+done
+wait
+cat "$tmp"/*[a-z].log; ! grep -q '^WRONG' "$tmp"/*[a-z].log || failed=1
+[ $failed = 0 ] && echo "all planted mistakes found"
+exit $failed

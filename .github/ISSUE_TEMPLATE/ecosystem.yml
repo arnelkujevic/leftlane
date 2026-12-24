@@ -1,0 +1,15 @@
+name: I tried another agent, language or system
+description: Something that ECOSYSTEM.md lists as not tested, or not at all
+labels: [ecosystem]
+body:
+  - type: input
+    id: what
+    attributes:
+      label: What did you try, and which version?
+    validations: { required: true }
+  - type: textarea
+    id: result
+    attributes:
+      label: What worked, and what did not?
+      description: Commands and their output help most
+    validations: { required: true }

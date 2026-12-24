@@ -1,0 +1,12 @@
+Do the ticket below. For a bug, first write a test that fails because of it. What stands under "Do not touch" stays as it is.
+
+Decide small things yourself and list them at the end. If the ticket needs something only its author can answer, change nothing and answer with one line that starts with `Question:` and gives your recommendation.
+
+If it is an epic ("The epic is done when"), or too big for one pull request, change nothing. Answer only with its tasks, in the order they have to be done. Each is one pull request that works on its own and shows something. The last one checks the whole. Write each like this:
+
+Task: <title>
+### What should be different, and why
+### Done when
+### Do not touch
+
+Otherwise end with what you changed and what you checked.

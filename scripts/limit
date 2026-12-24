@@ -1,0 +1,41 @@
+#!/usr/bin/env perl
+# Runs a command, and ends it together with everything it started when the time is up.
+#
+#   scripts/limit 300 npm test
+#
+# Exit code: that of the command, or 124 when the time was up. The command runs in a
+# process group of its own, so it is not for programs that read from the terminal.
+use strict;
+use warnings;
+use POSIX ':sys_wait_h';
+
+my $seconds = shift // '';
+die "usage: scripts/limit <seconds> <command> [argument ...]\n" unless $seconds =~ /^[1-9]\d*$/ && @ARGV;
+
+my $pid = fork // die "cannot start a process: $!\n";
+if (!$pid) {
+    setpgrp(0, 0);
+    { no warnings 'exec'; exec { $ARGV[0] } @ARGV; }
+    print STDERR "$ARGV[0]: $!\n";
+    POSIX::_exit(127);
+}
+
+# Ask first, so a test can shut down its database, then kill what is still there
+sub stop {
+    alarm 0;
+    kill TERM => -$pid;
+    for (1 .. 20) {
+        waitpid $pid, WNOHANG;
+        kill(0 => -$pid) or last;
+        select undef, undef, undef, 0.1;
+    }
+    kill KILL => -$pid;
+    waitpid $pid, 0;
+}
+$SIG{ALRM} = sub { stop(); print STDERR "stopped after $seconds seconds: @ARGV\n"; exit 124 };
+$SIG{INT}  = sub { stop(); exit 130 };
+$SIG{TERM} = $SIG{HUP} = sub { stop(); exit 143 };
+alarm $seconds;
+waitpid $pid, 0;
+alarm 0;
+exit($? & 127 ? 128 + ($? & 127) : $? >> 8);

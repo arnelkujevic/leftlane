@@ -1,0 +1,16 @@
+# Contributing
+
+The most useful thing you can send is a project where the setup did not work: its language and tools, the output of `verify.sh`, and what should have happened. <a href="../../issues/new/choose">Open an issue</a>.
+
+Just as useful: an agent, a language or a system that [ECOSYSTEM.md](ECOSYSTEM.md) lists as not tested, with what happened when you tried it.
+
+For a change:
+
+1. Add a test that fails without it.
+2. Run `sh scripts/check.sh`. It takes about a minute.
+3. If you touched the stop hook or the settings of an agent, also run `sh agents.test.sh`.
+4. Open a pull request that says what went wrong before.
+
+A new rule has to catch something that really happened. A new lock has to protect something that cannot be undone. Shorter wins. Pull requests written with an agent are fine, as long as you have run them yourself.
+
+By sending a contribution you say that you may do so, that it is your own work or its source and license are named, and that it is released under the [MIT license](LICENSE) of this project. The [code of conduct](CODE_OF_CONDUCT.md) applies.

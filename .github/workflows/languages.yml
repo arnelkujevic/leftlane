@@ -1,0 +1,19 @@
+# verify.sh with Rust and with a language nobody has heard of. In a file of its own, because only changes to these
+# files can break it. One job, because GitHub rounds every job up to a full minute.
+name: languages
+on:
+  pull_request:
+    paths: [verify.sh, verify.test.sh, scripts/**, .githooks/**, .claude/**, .codex/**, .gemini/**, opencode.json, .agents/**, .github/workflows/languages.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: languages-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  languages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sh verify.test.sh rust other

@@ -1,0 +1,21 @@
+name: Task
+description: Something should be different. One pull request's worth, for more take an epic.
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What should be different, and why
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: Something the agent can run or see.
+    validations:
+      required: true
+  - type: textarea
+    id: leave
+    attributes:
+      label: Do not touch
+      description: What has to stay as it is.

@@ -1,0 +1,21 @@
+name: Bug
+description: Something does the wrong thing. It is done when a test fails without the fix and passes with it.
+body:
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What happens, and what should happen
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to cause it
+      description: The steps or the command, with the input and the exact output.
+    validations:
+      required: true
+  - type: textarea
+    id: leave
+    attributes:
+      label: Do not touch
+      description: What has to stay as it is.

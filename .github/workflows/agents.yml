@@ -1,0 +1,24 @@
+# The real Claude Code, Codex, Gemini CLI, Grok Build and opencode with a fake model. No account, no tokens.
+# The newest versions on purpose, and once a week: this is how a change in one of them shows.
+name: agents
+on:
+  pull_request:
+    paths: [agents.test.*, scripts/stop.sh, scripts/limit, .claude/**, .codex/**, .gemini/**, opencode.json, .github/workflows/agents.yml]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  agents:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Ubuntu's AppArmor stops the sandbox of Claude Code, also with a profile of its own for bubblewrap
+      - run: |
+          sudo apt-get install -y -q bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          for p in /etc/apparmor.d/bwrap*; do [ ! -f "$p" ] || sudo apparmor_parser -R "$p"; done
+      - run: npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli @xai-official/grok opencode-ai
+      - run: STRICT=1 sh agents.test.sh

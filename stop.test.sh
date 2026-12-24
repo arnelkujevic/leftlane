@@ -1,0 +1,41 @@
+#!/bin/sh
+# Tests scripts/stop.sh and scripts/limit. Needs git, jq and perl.
+here=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d) || exit 2
+trap 'rm -rf "$tmp"' EXIT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+mkdir -p "$tmp/p/scripts"; cd "$tmp/p" || exit 2
+git init -q -b main
+cp -p "$here/scripts/stop.sh" "$here/scripts/limit" scripts/
+printf 'echo x >>../runs\ncat out 2>/dev/null\n[ ! -f hang ] || sleep 1000\n[ ! -f red ]\n' >scripts/check.sh
+git add .; git commit -qm base
+
+bad=0
+want() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; echo "$a"; bad=1; fi; }
+stop() { a=$(echo "{\"session_id\":\"${1:-one}\",\"stop_hook_active\":false}" | sh scripts/stop.sh); }
+runs() { wc -l <../runs 2>/dev/null | tr -d ' ' || echo 0; }
+is() { printf '%s\n' "$a" | jq -e "$1" >/dev/null 2>&1; }
+
+stop; stop; want "green: may stop, and the check runs only once" '[ -z "$a" ] && [ "$(runs)" = 1 ]'
+echo new >file; stop; want "a new file: runs again" '[ "$(runs)" = 2 ]'
+touch red; printf 'quote " backslash \\ tab\t umlaut \303\274 colour \033[31m\nlast line\n' >out
+stop; want "red: sent back, with the output" 'is ".decision == \"block\" and (.reason | contains(\"quote \\\" backslash \\\\ tab\\t umlaut ü\") and contains(\"last line\"))"'
+printf 'broken \377 byte\n' >out
+stop; want "output that is not UTF-8 is still valid JSON" 'is ".decision == \"block\""'
+stop two; want "another session has tries of its own" 'is ".decision == \"block\""'
+stop; stop; want "after three tries: may stop, and says that it is red" 'is ".decision == null and (.systemMessage | contains(\"still red\"))"'
+rm red out; touch hang; began=$(date +%s); export CHECK_LIMIT=1; stop three
+want "a check that hangs is ended, and the agent told why" 'is ".reason | contains(\"did not finish in 1 seconds\")" && [ $(($(date +%s) - began)) -lt 10 ]'
+unset CHECK_LIMIT; rm hang
+git update-ref refs/remotes/origin/main HEAD; rm file; before=$(runs)
+stop; want "nothing changed since main: no check" '[ -z "$a" ] && [ "$(runs)" = "$before" ]'
+echo '# easier' >>scripts/check.sh; stop
+want "a changed check is not blocked, but named" 'is ".decision == null and (.systemMessage | contains(\"scripts/check.sh\"))"'
+
+limit() { a=$(perl scripts/limit "$@" 2>&1); code=$?; }
+limit 5 sh -c 'exit 7'; want "limit passes the exit code on" '[ $code = 7 ]'
+limit 5 no-such-program; want "limit: a missing program is 127" '[ $code = 127 ]'
+limit 1 sh -c 'trap "" TERM; echo $$ >../pid; sleep 1000 & echo $! >>../pid; wait; sleep 1000'
+want "limit: 124, and even what ignores TERM is gone" '[ $code = 124 ] && ! ps -o stat= -p "$(paste -sd , ../pid)" | grep -v Z'
+limit nonsense true; want "limit wants a number" '[ $code != 0 ]'
+exit $bad

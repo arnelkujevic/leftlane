@@ -1,0 +1,13 @@
+#!/bin/sh
+# Gives one prompt to the coding agent of this machine and prints its answer. Nobody is asked.
+#
+#   sh scripts/agent "Fix the flaky test"
+#
+# AGENT="codex exec -s workspace-write" picks the command. The prompt becomes its last argument.
+if [ -z "$AGENT" ]; then
+  if command -v claude >/dev/null; then AGENT='claude -p --permission-mode auto'
+  elif command -v codex >/dev/null; then AGENT='codex exec -s workspace-write'
+  elif command -v gemini >/dev/null; then AGENT='gemini --sandbox --approval-mode yolo -p'
+  else echo "no agent found, name one with AGENT=" >&2; exit 127; fi
+fi
+exec sh -c "$AGENT \"\$1\"" agent "$1" </dev/null
