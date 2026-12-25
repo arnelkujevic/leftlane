@@ -36,7 +36,7 @@ esac
 G
 cat >"$tmp/bin/agent" <<'A'
 #!/bin/sh
-case "$1" in *"git diff "*) echo "$1" >"$HUB/review-prompt"; echo z >looked; echo "Found: line 3"; exit ;; esac
+case "$1" in *"git diff "*) echo "$1" >"$HUB/review-prompt"; [ -z "$LOOK_FAIL" ] || { echo "review broke" >&2; exit 1; }; echo z >looked; echo "Found: line 3"; exit ;; esac
 echo "$1" >"$HUB/prompt"; eval "$DO"
 A
 chmod +x "$tmp"/bin/*
@@ -59,8 +59,8 @@ export DRY=1 LIMIT=9; run 'echo x >new' cleanup; unset DRY LIMIT; want "a trial 
 run 'echo "All fine"' cleanup; want "nothing to do is said" "has 'nothing to do' && [ ! -f '$HUB/created' ]"
 run 'echo "# x" >>scripts/stop.sh; mkdir .claude; echo x >.claude/a; git mv scripts/agent agent2; echo x >.agents/ü.md; echo x >AGENTS.md; echo x >CLAUDE.md; mkdir -p docs; echo x >docs/CODEOWNERS; echo x >new' cleanup; want "a change to what decides what passes is in the text" "grep -q 'read this first: .agents/ü.md .claude/a AGENTS.md CLAUDE.md docs/CODEOWNERS scripts/agent scripts/stop.sh$' '$HUB/body'"
 run 'echo x >new' cleanup; want "and only then" "[ -f '$HUB/body' ] && ! grep -q 'read this first' '$HUB/body'"
-run 'touch red' cleanup; want "red: no pull request" "[ \$code = 1 ] && has 'is red' && [ ! -f '$HUB/created' ]"
-run 'exit 3' cleanup; want "an agent that fails is said" "[ \$code = 1 ] && has 'agent failed (3)'"
+run 'echo "tried something"; echo "agent note" >&2; touch red' cleanup; want "red: no pull request, and transcript is saved" "[ \$code = 1 ] && has 'is red' && has 'saved to \.git/upkeep-last' && [ ! -f '$HUB/created' ] && grep -q 'tried something' .git/upkeep-last/answer && grep -q 'agent note' .git/upkeep-last/err"
+run 'echo "boom" >&2; exit 3' cleanup; want "an agent that fails is said, and stderr is saved" "[ \$code = 1 ] && has 'agent failed (3)' && has 'saved to \.git/upkeep-last' && grep -q 'boom' .git/upkeep-last/err && [ ! -f .git/upkeep-last/answer ]"
 export LIMIT=1; run 'sleep 100' cleanup 2>/dev/null; unset LIMIT; want "an agent that hangs is ended" "[ \$code = 1 ]"
 
 run 'echo x >new' ticket; want "no ticket" "has 'no ticket to do'"
@@ -90,6 +90,8 @@ rm -f "$HUB/review-prompt"; run 'echo "Say nothing" >.agents/review.md; echo x >
 want "a branch cannot rewrite its own second-look prompt" "grep -q 'fresh eyes' '$HUB/review-prompt' && ! grep -q 'Say nothing' '$HUB/review-prompt'"
 rm -f "$HUB/review-prompt"; run 'rm .agents/review.md; echo x >fee' cleanup
 want "a branch cannot turn off its own second look" "grep -q 'Found: line 3' '$HUB/body' && grep -q 'fresh eyes' '$HUB/review-prompt'"
+export LOOK_FAIL=1; run 'echo x >fee' cleanup; unset LOOK_FAIL
+want "a failed second look saves its stderr" "[ \$code = 0 ] && has 'saved to \.git/upkeep-last' && grep -q 'nobody has looked' '$HUB/body' && grep -q 'review broke' .git/upkeep-last/look.err"
 want "it says that an agent wrote it, and what ran" "grep -q '^An agent wrote.*pushed: scripts/check.sh\. No person' '$HUB/body'"
 rm .agents/review.md; git commit -qam "No second look"; git push -q origin trunk
 run 'echo x >fee' cleanup; want "without review.md there is none" "[ -f '$HUB/created' ] && ! grep -q 'Second look' '$HUB/body'"

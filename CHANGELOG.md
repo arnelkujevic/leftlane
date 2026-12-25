@@ -4,6 +4,7 @@ What changes for people who use Leftlane, newest first. Versions follow [Semanti
 
 ## Unreleased
 
+- When `scripts/upkeep.sh` hits a failed agent, red check or failed second look, it saves the outputs to `.git/upkeep-last` and prints the path.
 - `scripts/upkeep.sh` reads `.agents/review.md` from the default branch, so a branch cannot weaken or turn off its own second look.
 - `scripts/stop.sh`, `scripts/upkeep.sh` and `scripts/land.sh` also flag changes to `AGENTS.md`, `CLAUDE.md`, `CODEOWNERS` and `docs/CODEOWNERS`.
 - "How to work" is shorter: only what an agent cannot know, or what a script here needs. General advice is gone.
