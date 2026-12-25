@@ -253,6 +253,7 @@ done
 echo "== AGENTS.md"
 fresh
 [ ! -f "$c/AGENTS.md" ] || [ "$(wc -l < "$c/AGENTS.md")" -le 30 ] || fail "AGENTS.md is over 30 lines"
+if grep -Eq '(├──|└──|\|-- |`-- )' "$c/AGENTS.md" 2>/dev/null; then fail "AGENTS.md has a directory tree"; else ok "AGENTS.md has no directory tree"; fi
 # Every line in a sh block is a command that has to work in a fresh clone
 awk '/^```sh/ { on = 1; next } /^```/ { on = 0 } on && NF && !/^#/' "$c/AGENTS.md" >"$tmp/commands" 2>/dev/null
 [ -s "$tmp/commands" ] || fail "AGENTS.md has no commands in a sh block"

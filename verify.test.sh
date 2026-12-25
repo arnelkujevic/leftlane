@@ -162,6 +162,7 @@ mistake "snapshot: does not match what was installed: scripts/stop.sh .gemini/se
   change "/stop.sh/d; s/^[0-9a-f]*\( .gemini\)/0123\1/" .agents/installed'
 mistake "does not work: npm run nothing" 'change "s/^sh scripts.*/&\nnpm run nothing/" AGENTS.md'
 mistake "AGENTS.md has no commands" 'echo hello >AGENTS.md'
+mistake "AGENTS.md has a directory tree" 'printf "\nsrc/\n├── main.js\n" >>AGENTS.md'
 mistake "AGENTS.md is over 30 lines" 'i=$(wc -l <AGENTS.md); while [ "$i" -lt 31 ]; do i=$((i + 1)); echo "line $i" >>AGENTS.md; done'
 mistake "ticket: .github/ISSUE_TEMPLATE/bug.yml is not a valid form|ticket: the fields of task.yml do not|ticket: an epic becomes" '
   change "s/label: How/lable: How/" .github/ISSUE_TEMPLATE/bug.yml
