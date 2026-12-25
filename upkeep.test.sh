@@ -49,6 +49,7 @@ on() { git -C "$tmp/remote.git" rev-parse -q --verify "refs/heads/$1" >/dev/null
 
 run 'echo x >new; echo "Took out dead code"' cleanup
 want "a change becomes a draft" "[ \$code = 0 ] && grep -q -- --draft '$HUB/created' && on upkeep/cleanup && grep -q 'dead code' '$HUB/body'"
+want "the commit subject comes from the agent's answer" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -q 'Took out dead code'"
 want "the agent gets the text from .agents" "grep -q 'the one cleanup' '$HUB/prompt'"
 want "the own checkout is untouched" "[ -z \"\$(git status --porcelain)\" ] && [ \$(git worktree list | wc -l) -eq 1 ]"
 run 'echo y >new' cleanup; want "a second one after the first was closed" "[ \$code = 0 ] && [ -f '$HUB/created' ]"
@@ -115,8 +116,8 @@ run 'echo x >fee' cleanup; want "and names try.sh when it ran" "grep -q 'pushed:
 git rm -qf scripts/try.sh; git commit -qm "No try"; git push -q origin trunk
 
 echo "7 upkeep/cleanup" >"$HUB/red"; was=$(git -C "$tmp/remote.git" rev-parse upkeep/cleanup)
-for i in 1 2 3; do run "echo $i >repaired" ticket; done
-want "its own red pull request comes first" "grep -q 'The red one' '$HUB/prompt' && grep -q 'check fail' '$HUB/prompt' && [ -f '$HUB/commented' ] && [ ! -f '$HUB/created' ] && [ \$(git -C '$tmp/remote.git' rev-list --count $was..upkeep/cleanup) = 3 ]"
+for i in 1 2 3; do run "echo $i >repaired; echo \"Fixed check $i\"" ticket; done
+want "its own red pull request comes first" "grep -q 'The red one' '$HUB/prompt' && grep -q 'check fail' '$HUB/prompt' && [ -f '$HUB/commented' ] && [ ! -f '$HUB/created' ] && [ \$(git -C '$tmp/remote.git' rev-list --count $was..upkeep/cleanup) = 3 ] && git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -q '^Repair the red check: Fixed check 3$'"
 run 'echo 4 >repaired' cleanup; want "after three repairs it is yours" "has 'still red after three' && [ ! -f '$HUB/commented' ]"
 echo "8 ticket/12" >"$HUB/red"
 run 'echo "No idea"' ticket; want "nothing to repair becomes a question" "grep -q '^Question: this is red' '$HUB/commented'"

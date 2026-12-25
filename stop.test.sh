@@ -59,4 +59,6 @@ limit 5 no-such-program; want "limit: a missing program is 127" '[ $code = 127 ]
 limit 1 sh -c 'trap "" TERM; echo $$ >../pid; sleep 1000 & echo $! >>../pid; wait; sleep 1000'
 want "limit: 124, and even what ignores TERM is gone" '[ $code = 124 ] && ! ps -o stat= -p "$(paste -sd , ../pid)" | grep -v Z'
 limit nonsense true; want "limit wants a number" '[ $code != 0 ]'
+before=$(date +%s); limit 30 sh -c 'echo "$LIMIT_DEADLINE"'
+want "limit exposes LIMIT_DEADLINE as an epoch >= now" '[ $code = 0 ] && case $a in ""|*[!0-9]*) false ;; *) [ "$a" -ge "$before" ] ;; esac'
 exit $bad

@@ -45,7 +45,7 @@ if [ -z "$DRY" ]; then
     | select(any(.statusCheckRollup[]?; [.conclusion, .state] | any(. == "FAILURE" or . == "TIMED_OUT" or . == "ERROR")))
     | "\(.number) \(.headRefName)"' >"$tmp/red" || exit 2
   while read -r pr head <&3; do
-    [ "$(git log --format=%s "refs/remotes/$main..refs/remotes/origin/$head" | grep -cx "$repair")" -lt 3 ] || { echo "still red after three repairs, have a look: #$pr"; continue; }
+    [ "$(git log --format=%s "refs/remotes/$main..refs/remotes/origin/$head" | grep -c "^$repair")" -lt 3 ] || { echo "still red after three repairs, have a look: #$pr"; continue; }
     said=$(gh pr view "$pr" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"")
     case $said in Question:*) continue ;; esac
     red=$pr branch=$head start=origin/$head title=$repair; break
@@ -105,7 +105,12 @@ cd "$tmp/w" || exit 2
 git add -A
 bad=$(git -c core.quotePath=false diff --cached --no-renames --diff-filter=d --name-only "$from" | grep -iE '(^|/)\.env(\..*)?$|(^|/)credentials\.json$|\.(pem|key|p12|pfx)$|(^|/)id_(rsa|ed25519)(\.pub)?$' | grep -ivE '\.example$' | paste -sd ' ' -)
 [ -z "$bad" ] || { echo "refused secret-named file: $bad"; save; exit 1; }
-git diff --cached --quiet || git commit -q --no-verify -m "$title" || exit 1
+if ! git diff --cached --quiet; then
+  msg=$(perl -ne 'if (/\S/) { s/^\s+|\s+$//g; print substr($_, 0, 72); last }' "$tmp/answer")
+  if [ -z "$msg" ]; then msg=$title
+  elif [ -n "$red" ]; then msg="$repair: $msg"; fi
+  git commit -q --no-verify -m "$msg" || exit 1
+fi
 if [ "$(git rev-parse HEAD)" = "$from" ]; then
   if [ -n "$issue" ] && question=$(sed -n '/^Question:/,$p' "$tmp/answer") && [ -n "$question" ]; then
     gh issue comment "$issue" --body "$question"
