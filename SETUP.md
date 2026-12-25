@@ -60,7 +60,7 @@ Put `perl scripts/limit <seconds>` in front of a step that could hang. The stop 
 
 **Second look:** before a pull request, a fresh agent reads the change and reports. It costs tokens each time. Ask me if I want it. If not, delete `.agents/review.md`.
 
-**`.github/workflows/check.yml`** installs the tools and runs `sh scripts/check.sh` on pull requests and on the default branch, in a job called `check`. Read-only, with a timeout, actions pinned to a commit, no `if:`, because a skipped job counts as passed. Start from [the one here](.github/workflows/check.yml).
+**`.github/workflows/check.yml`** installs the tools and runs `sh scripts/check.sh` and `sh scripts/try.sh` on pull requests and on the default branch, in a job called `check`. Read-only, with a timeout, actions pinned to a commit, no `if:`, because a skipped job counts as passed. Start from [the one here](.github/workflows/check.yml).
 
 **`.github/CODEOWNERS`**, only if a second person can approve pull requests. It names who has to approve a change to what decides what passes: `/scripts/`, `/.github/`, `/.githooks/`, `/.agents/`, the folders of the agents, `opencode.json`, `AGENTS.md` and `CLAUDE.md`. If I work alone, leave it out: GitHub lets nobody approve their own pull request, and yours are opened with my account. Then the stop hook names such a change, `scripts/land.sh` does not merge it, and I have to look at it myself.
 

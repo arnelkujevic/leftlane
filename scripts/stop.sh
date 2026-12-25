@@ -20,10 +20,14 @@ for main in origin/HEAD origin/main origin/master; do git rev-parse -q --verify 
 now=$({ git rev-parse HEAD; git diff --binary --no-ext-diff HEAD; git ls-files -o --exclude-standard -z | xargs -0 cksum; } 2>&1 | git hash-object --stdin)
 [ "$now" != "$(cat "$state/green" 2>/dev/null)" ] || exit 0
 
-log=$(mktemp) || exit 1
-trap 'rm -f "$log"' EXIT
-perl scripts/limit "$limit" sh scripts/check.sh >"$log" 2>&1 </dev/null
+log=$(mktemp) && step=$(mktemp) || exit 1
+trap 'rm -f "$log" "$step"' EXIT
+perl scripts/limit "$limit" sh -c '
+  echo scripts/check.sh >"$1"; sh scripts/check.sh || exit $?
+  [ ! -f scripts/try.sh ] || { echo scripts/try.sh >"$1"; sh scripts/try.sh; }
+' _ "$step" >"$log" 2>&1 </dev/null
 result=$?
+ran=$(cat "$step" 2>/dev/null); : "${ran:=scripts/check.sh}"
 if [ $result = 0 ]; then
   rm -f "$tries"; echo "$now" >"$state/green"
   # Not forbidden, but nobody should have to find it in the diff
@@ -35,10 +39,10 @@ fi
 echo try >>"$tries"
 if [ "$(wc -l <"$tries")" -gt 3 ]; then
   rm -f "$tries"
-  say message "scripts/check.sh is still red after three tries. This is not done." </dev/null
+  say message "$ran is still red after three tries. This is not done." </dev/null
   exit 0
 fi
-if [ $result = 124 ]; then why="scripts/check.sh did not finish in $limit seconds and was stopped. Find out what hangs before you raise the limit."
-else why="scripts/check.sh is red."; fi
+if [ $result = 124 ]; then why="$ran did not finish in $limit seconds and was stopped. Find out what hangs before you raise the limit."
+else why="$ran is red."; fi
 tail -n 80 "$log" | tail -c 8000 | say reason "$why If the check itself is wrong or something is out of your reach, do not work around it, say what blocks you. Its last output:
 "

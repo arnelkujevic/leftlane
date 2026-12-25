@@ -91,6 +91,7 @@ fi
 w=.github/workflows/check.yml
 if [ -f $w ]; then
   part "workflow runs scripts/check.sh" "grep -q 'scripts/check\.sh' $w"
+  part "workflow runs scripts/try.sh" "grep -q 'scripts/try\.sh' $w"
   part "workflow runs on pull requests" "grep -q 'pull_request' $w && ! grep -q 'pull_request_target' $w"
   part "workflow has read-only permissions" "grep -q 'permissions:' $w && ! grep -Eq ':[[:space:]]*write' $w"
   part "workflow has a timeout" "grep -q 'timeout-minutes:' $w"

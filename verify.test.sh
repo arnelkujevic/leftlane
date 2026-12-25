@@ -108,6 +108,7 @@ jobs:
     steps:
       - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567
       - run: sh scripts/check.sh
+      - run: sh scripts/try.sh
 T
 printf 'Refunds.\n\n```sh\n# all of it\nsh scripts/check.sh\n```\n' >AGENTS.md
 echo '@AGENTS.md' >CLAUDE.md
@@ -169,10 +170,10 @@ mistake "scripts/try.sh: using|MCP: AGENTS.md does not say what these are for: c
   change "s/--since=/--until=/; s/git reset -q --hard .*/git add -A; git commit -qm x/" scripts/upkeep.sh'
 mistake "scripts/try.sh: shows nothing" 'echo true >scripts/try.sh'
 mistake "cleanup: a trial run" 'change "/git commit/d" scripts/upkeep.sh'
-mistake "CLAUDE.md loads|no .env file is in git|workflow runs scripts|workflow has read-only|workflow has a timeout|workflow has no if|actions are pinned|Claude: deny rules missing: Bash(git clean *)|Claude: commands run in the sandbox|Codex: commands run in the sandbox|Codex: work that cannot|Gemini: reads AGENTS.md|opencode: work that cannot|.codex/hooks.json is not valid JSON" '
+mistake "CLAUDE.md loads|no .env file is in git|workflow runs scripts/check.sh|workflow runs scripts/try.sh|workflow has read-only|workflow has a timeout|workflow has no if|actions are pinned|Claude: deny rules missing: Bash(git clean *)|Claude: commands run in the sandbox|Codex: commands run in the sandbox|Codex: work that cannot|Gemini: reads AGENTS.md|opencode: work that cannot|.codex/hooks.json is not valid JSON" '
   echo hello >CLAUDE.md
   echo A=1 >.env
-  change "s/sh scripts.check.sh/true/; s/contents: read/contents: write/; s/^    timeout.*/    if: github.actor/; s/@0123.*/@v4/" .github/workflows/check.yml
+  change "s/sh scripts.check.sh/true/; s/sh scripts.try.sh/true/; s/contents: read/contents: write/; s/^    timeout.*/    if: github.actor/; s/@0123.*/@v4/" .github/workflows/check.yml
   edit "del(.permissions.deny[] | select(contains(\"clean\")))" .claude/settings.json
   edit "del(.sandbox)" .claude/settings.json
   change "/^sandbox_mode/d" .codex/config.toml

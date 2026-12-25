@@ -37,6 +37,14 @@ rm .agents/ü.md; git reset -q --hard
 echo x >AGENTS.md; echo x >CLAUDE.md; mkdir -p docs; echo x >docs/CODEOWNERS; stop
 want "changed rule and owner files are named too" 'is ".systemMessage | contains(\"AGENTS.md CLAUDE.md docs/CODEOWNERS\")"'
 rm -rf AGENTS.md CLAUDE.md docs; git reset -q --hard
+printf 'echo "try failed"\n[ ! -f try_hang ] || sleep 1000\n[ ! -f try_red ]\n' >scripts/try.sh
+touch try_red; stop try1
+want "red try.sh: sent back, with the output" 'is ".decision == \"block\" and (.reason | contains(\"scripts/try.sh\") and contains(\"try failed\"))"'
+rm try_red; touch try_hang; began=$(date +%s); export CHECK_LIMIT=1; stop try2
+want "try.sh that hangs is ended, and the agent told why" 'is ".reason | contains(\"scripts/try.sh did not finish in 1 seconds\")" && [ $(($(date +%s) - began)) -lt 10 ]'
+unset CHECK_LIMIT; rm try_hang; stop try3
+want "green try.sh: may stop" '[ -z "$a" ] || is ".decision == null"'
+rm scripts/try.sh
 
 limit() { a=$(perl scripts/limit "$@" 2>&1); code=$?; }
 limit 5 sh -c 'exit 7'; want "limit passes the exit code on" '[ $code = 7 ]'
