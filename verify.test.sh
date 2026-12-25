@@ -161,6 +161,7 @@ mistake "snapshot: does not match what was installed: scripts/stop.sh .gemini/se
   change "/stop.sh/d; s/^[0-9a-f]*\( .gemini\)/0123\1/" .agents/installed'
 mistake "does not work: npm run nothing" 'change "s/^sh scripts.*/&\nnpm run nothing/" AGENTS.md'
 mistake "AGENTS.md has no commands" 'echo hello >AGENTS.md'
+mistake "AGENTS.md is over 30 lines" 'i=$(wc -l <AGENTS.md); while [ "$i" -lt 31 ]; do i=$((i + 1)); echo "line $i" >>AGENTS.md; done'
 mistake "ticket: .github/ISSUE_TEMPLATE/bug.yml is not a valid form|ticket: the fields of task.yml do not|ticket: an epic becomes" '
   change "s/label: How/lable: How/" .github/ISSUE_TEMPLATE/bug.yml
   change "s/--json body --jq .body/--json title --jq .title/; s/^    for t in .*Done when.*/    exit 0/" scripts/upkeep.sh'
@@ -282,8 +283,17 @@ half() {
   finds "GitHub: a pull request without the check is not protection" '^your turn  *GitHub: a red pull request can be merged. To change'
   finds "GitHub: a red check on main is found" '^blocked  *GitHub: the check on'
 }
+rule_off() { # <copy> <label> <jq>
+  hub "$1"; jq "$3" "$here/ruleset.json" >"$HUB/rules"; touch "$HUB/alerts"; look
+  finds "GitHub: $2 is not protection" '^your turn  *GitHub: a red pull request can be merged. To change'
+}
+no_stale() { rule_off no_stale "without dismiss_stale_reviews_on_push" '.rules | map(if .type == "pull_request" then .parameters.dismiss_stale_reviews_on_push = false else . end)'; }
+no_thread() { rule_off no_thread "without required_review_thread_resolution" '.rules | map(if .type == "pull_request" then .parameters.required_review_thread_resolution = false else . end)'; }
+no_strict() { rule_off no_strict "without strict_required_status_checks_policy" '.rules | map(if .type == "required_status_checks" then .parameters.strict_required_status_checks_policy = false else . end)'; }
+no_delete() { rule_off no_delete "without deletion" '.rules | map(select(.type != "deletion"))'; }
+no_nff() { rule_off no_nff "without non_fast_forward" '.rules | map(select(.type != "non_fast_forward"))'; }
 n=0
-for case in own_hooks signing color_always only_claude unknown_trunk trunk free protected half owners_on owners_off; do
+for case in own_hooks signing color_always only_claude unknown_trunk trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff; do
   n=$((n + 1)); ($case) >"$tmp/$case.log" 2>&1 &
   [ $((n % 4)) != 0 ] || wait
 done

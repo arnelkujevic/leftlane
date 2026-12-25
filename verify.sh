@@ -252,6 +252,7 @@ done
 
 echo "== AGENTS.md"
 fresh
+[ ! -f "$c/AGENTS.md" ] || [ "$(wc -l < "$c/AGENTS.md")" -le 30 ] || fail "AGENTS.md is over 30 lines"
 # Every line in a sh block is a command that has to work in a fresh clone
 awk '/^```sh/ { on = 1; next } /^```/ { on = 0 } on && NF && !/^#/' "$c/AGENTS.md" >"$tmp/commands" 2>/dev/null
 [ -s "$tmp/commands" ] || fail "AGENTS.md has no commands in a sh block"
@@ -326,7 +327,7 @@ else
   *) fail "GitHub: the check on $default is not green" ;;
   esac
   if rules=$(api "repos/$repo/rules/branches/$default"); then
-    if echo "$rules" | jq -e 'any(.[]; .type == "pull_request") and any(.[]; .type == "required_status_checks" and any(.parameters.required_status_checks[]; .context == "check"))' >/dev/null; then
+    if echo "$rules" | jq -e 'any(.[]; .type == "deletion") and any(.[]; .type == "non_fast_forward") and any(.[]; .type == "pull_request" and .parameters.dismiss_stale_reviews_on_push and .parameters.required_review_thread_resolution) and any(.[]; .type == "required_status_checks" and .parameters.strict_required_status_checks_policy and any(.parameters.required_status_checks[]; .context == "check"))' >/dev/null; then
       ok "GitHub: nothing gets into $default without a pull request and a green check"
       if ! ls "$project/.github/CODEOWNERS" "$project/CODEOWNERS" "$project/docs/CODEOWNERS" 2>/dev/null | grep -q .; then echo "           GitHub: no CODEOWNERS, so a change to the check itself is merged like any other. Look at it yourself"
       elif echo "$rules" | jq -e 'any(.[]; .type == "pull_request" and .parameters.require_code_owner_review)' >/dev/null; then ok "GitHub: the owners in CODEOWNERS have to approve"
