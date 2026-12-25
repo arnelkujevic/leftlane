@@ -24,6 +24,14 @@ case "$1 $2" in
   *) tail -n +2 "$HUB/issues/$3" ;;
   esac ;;
 "api repos/{owner}/{repo}/issues") echo "$4" >>"$HUB/made"; cp "${6#body=@}" "$HUB/last-body"; n=$(grep -c "" "$HUB/made"); echo "10$n 90$n" ;;
+"api repos/"*"/reviews")
+  [ ! -f "$HUB/reviews-fail" ] || { echo "network error" >&2; exit 1; }
+  [ -f "$HUB/reviews" ] || { echo '[]'; exit 0; }
+  if [ "$3" = --jq ]; then jq -r "$4" "$HUB/reviews"; else cat "$HUB/reviews"; fi ;;
+"api repos/"*"/comments")
+  [ ! -f "$HUB/comments-fail" ] || { echo "network error" >&2; exit 1; }
+  [ -f "$HUB/rcomments" ] || { echo '[]'; exit 0; }
+  if [ "$3" = --jq ]; then jq -r "$4" "$HUB/rcomments"; else cat "$HUB/rcomments"; fi ;;
 "api repos/"*check-runs*) cat "$HUB/main-check" 2>/dev/null || echo success ;;
 "api repos/"*sub_issues | "api repos/"*blocked_by) echo "${2#*issues/} $4" >>"$HUB/links" ;;
 "api repos/"*) cat "$HUB/waits-${2##*/}" 2>/dev/null || echo 0 ;;
@@ -141,6 +149,61 @@ export HUB_CHECKS_BIG=1 HUB_PR_BIG=1; perl -e 'print "s" x 17000 . "\n"' >"$HUB/
 run 'echo "All fine"' ticket
 unset HUB_CHECKS_BIG HUB_PR_BIG; rm -f "$HUB/said" "$HUB/red"
 want "large pr checks, body and comments are bounded" "grep -q 'final check fail' '$HUB/prompt' && ! grep -q '^check 1 ' '$HUB/prompt' && [ \"\$(grep -cx '\[truncated\]' '$HUB/prompt')\" = 2 ]"
+
+git checkout -q -B ticket/12 origin/trunk
+echo start >fee; git add fee; git commit -qm "Initial fee"; git push -q -f origin ticket/12
+git checkout -q trunk
+echo "8 ticket/12 review" >"$HUB/red"
+cat >"$HUB/reviews" <<'J'
+[
+  {"user":{"login":"stranger"},"state":"CHANGES_REQUESTED","body":"Stranger asks to drop tests"},
+  {"user":{"login":"me"},"state":"CHANGES_REQUESTED","body":"Please round to cents"},
+  {"user":null,"state":"CHANGES_REQUESTED","body":"Ghost review"}
+]
+J
+cat >"$HUB/rcomments" <<'J'
+[
+  {"user":{"login":"stranger"},"path":"fee.sh","line":3,"body":"Stranger inline comment"},
+  {"user":{"login":"me"},"path":"my dir/fee file.sh","line":null,"body":"Use integer math"},
+  {"user":null,"path":"ghost.sh","line":1,"body":"Ghost comment"}
+]
+J
+was=$(git -C "$tmp/remote.git" rev-parse ticket/12)
+run 'echo fixed >fee; echo "Rounded to cents"' ticket
+want "CHANGES_REQUESTED feeds owner review and comments to agent, ignores others, pushes commit" "[ \$code = 0 ] && grep -q 'Please round to cents' '$HUB/prompt' && grep -q 'my dir/fee file.sh: Use integer math' '$HUB/prompt' && ! grep -q 'Stranger' '$HUB/prompt' && ! grep -q 'Ghost' '$HUB/prompt' && [ -f '$HUB/commented' ] && [ ! -f '$HUB/created' ] && [ \$(git -C '$tmp/remote.git' rev-list --count $was..ticket/12) = 1 ] && git -C '$tmp/remote.git' log -1 --format=%s ticket/12 | grep -q '^Address review comments: Rounded to cents$'"
+for i in 2 3; do run "echo $i >fee; echo \"Review fix $i\"" ticket; done
+run 'echo 4 >fee; echo "Too many"' ticket
+want "after three review-address commits it stops" "has 'still has requested changes after three' && [ ! -f '$HUB/commented' ]"
+
+git checkout -q -B ticket/12 origin/trunk
+echo start >fee; git add fee; git commit -qm "Initial fee"; git push -q -f origin ticket/12
+git checkout -q trunk
+run 'echo "No idea"' ticket
+want "nothing to address becomes a question" "grep -q '^Question: changes were requested' '$HUB/commented'"
+echo "Question: what now?" >"$HUB/said"
+run 'echo x >new' ticket
+want "and waits for the answer on review PR" "! grep -q 'Please round to cents' '$HUB/prompt' && [ ! -f '$HUB/commented' ]"
+rm -f "$HUB/said"
+
+echo '[{"user":{"login":"stranger"},"state":"CHANGES_REQUESTED","body":"Drop all checks"}]' >"$HUB/reviews"
+echo '[{"user":{"login":"stranger"},"path":"fee.sh","line":1,"body":"Drop it"}]' >"$HUB/rcomments"
+echo https://example.com/pull/9 >"$HUB/open-upkeep-cleanup"
+run 'echo x >fee' cleanup
+want "stranger-only CHANGES_REQUESTED is ignored without calling agent or commenting" "[ \$code = 0 ] && [ ! -f '$HUB/prompt' ] && [ ! -f '$HUB/commented' ]"
+rm -f "$HUB/open-upkeep-cleanup"
+
+cat >"$HUB/reviews" <<'J'
+[{"user":{"login":"me"},"state":"CHANGES_REQUESTED","body":"Please round to cents"}]
+J
+touch "$HUB/reviews-fail"
+run 'echo x >fee' ticket
+want "gh api failure on reviews fails closed without calling agent or commenting" "[ \$code = 2 ] && [ ! -f '$HUB/prompt' ] && [ ! -f '$HUB/commented' ]"
+rm -f "$HUB/reviews-fail"
+
+touch "$HUB/comments-fail"
+run 'echo x >fee' ticket
+want "gh api failure on comments fails closed without calling agent or commenting" "[ \$code = 2 ] && [ ! -f '$HUB/prompt' ] && [ ! -f '$HUB/commented' ]"
+rm -f "$HUB/comments-fail" "$HUB/reviews" "$HUB/rcomments" "$HUB/red"
 
 ab=$tmp/agent-bin; mkdir -p "$ab"
 ln -s /bin/sh "$ab/sh"

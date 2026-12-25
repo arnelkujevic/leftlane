@@ -4,8 +4,8 @@
 #   sh scripts/upkeep.sh cleanup    what .agents/cleanup.md says
 #   sh scripts/upkeep.sh ticket     your oldest open issue without a pull request, .agents/ticket.md
 #
-# If a pull request of its own is red on GitHub, it repairs that one first and does nothing else,
-# three times at most. Before a pull request opens, a second agent looks at the change with
+# If a pull request of its own is red on GitHub, or you requested changes on it, it works on
+# that one first and does nothing else, three times at most. Before a pull request opens, a second agent looks at the change with
 # .agents/review.md and its report goes into the text. That costs tokens each time. To switch it
 # off, delete .agents/review.md.
 #
@@ -20,6 +20,7 @@ job=$1
 [ -n "$job" ] && [ "$job" != review ] && [ -f ".agents/$job.md" ] || { sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 2; }
 export GIT_TERMINAL_PROMPT=0
 repair="Repair the red check"
+address="Address review comments"
 tmp=$(mktemp -d) || exit 2
 last=$(git rev-parse --git-path upkeep-last) || exit 2
 save() {
@@ -50,22 +51,37 @@ trap 'exit 130' INT TERM
 git fetch -q origin || exit 2
 for main in origin/HEAD origin/main origin/master; do git rev-parse -q --verify "refs/remotes/$main" >/dev/null && break; done
 prompt=$(cat ".agents/$job.md")
-branch=upkeep/$job title="Upkeep: $job" closes='' start=$main issue='' red=''
+branch=upkeep/$job title="Upkeep: $job" closes='' start=$main issue='' red='' pr_kind=''
 [ "$job" != cleanup ] || prompt="$prompt
 
 $(git log --since='30 days ago' -i -E --grep='^(revert|fix|bug)' --format='%h %s' -n 30 "refs/remotes/$main")"
 
 if [ -z "$DRY" ]; then
   me=$(gh api user --jq .login) && [ -n "$me" ] || exit 2
-  gh pr list --author "$me" --state open --limit 100 --json number,headRefName,isCrossRepository,statusCheckRollup --jq '.[]
-    | select((.isCrossRepository | not) and (.headRefName | test("^(ticket|upkeep)/")))
-    | select(any(.statusCheckRollup[]?; [.conclusion, .state] | any(. == "FAILURE" or . == "TIMED_OUT" or . == "ERROR")))
-    | "\(.number) \(.headRefName)"' >"$tmp/red" || exit 2
-  while read -r pr head <&3; do
-    [ "$(git log --format=%s "refs/remotes/$main..refs/remotes/origin/$head" | grep -c "^$repair")" -lt 3 ] || { echo "still red after three repairs, have a look: #$pr"; continue; }
+  gh pr list --author "$me" --state open --limit 100 --json number,headRefName,isCrossRepository,statusCheckRollup,reviewDecision --jq '
+    [.[]
+      | select((.isCrossRepository | not) and (.headRefName | test("^(ticket|upkeep)/")))
+      | if any(.statusCheckRollup[]?; [.conclusion, .state] | any(. == "FAILURE" or . == "TIMED_OUT" or . == "ERROR")) then {p: 0, l: "\(.number) \(.headRefName) red"}
+        elif .reviewDecision == "CHANGES_REQUESTED" and (any(.statusCheckRollup[]?; [.status, .state] | any(. == "IN_PROGRESS" or . == "QUEUED" or . == "PENDING")) | not) then {p: 1, l: "\(.number) \(.headRefName) review"}
+        else empty end]
+    | sort_by(.p) | .[].l' >"$tmp/red" || exit 2
+  while read -r pr head kind <&3; do
+    [ -n "$kind" ] || kind=red
+    if [ "$kind" = review ]; then label=$address; else label=$repair; fi
+    if [ "$(git log --format=%s "refs/remotes/$main..refs/remotes/origin/$head" | grep -c "^$label")" -ge 3 ]; then
+      if [ "$kind" = review ]; then echo "still has requested changes after three tries, have a look: #$pr"
+      else echo "still red after three repairs, have a look: #$pr"; fi
+      continue
+    fi
     said=$(gh pr view "$pr" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"")
     case $said in Question:*) continue ;; esac
-    red=$pr branch=$head start=origin/$head title=$repair; break
+    if [ "$kind" = review ]; then
+      gh api "repos/{owner}/{repo}/pulls/$pr/reviews" --jq "[.[] | select(.user?.login == \"$me\" and (.state == \"CHANGES_REQUESTED\" or .state == \"APPROVED\" or .state == \"DISMISSED\"))] | last | if . == null then \"\" else (.state + (if (.body // \"\") != \"\" then \"\n\" + .body else \"\" end)) end" >"$tmp/review-raw" || exit 2
+      [ "$(head -n 1 "$tmp/review-raw")" = CHANGES_REQUESTED ] || continue
+      tail -n +2 "$tmp/review-raw" >"$tmp/review-body"
+      gh api "repos/{owner}/{repo}/pulls/$pr/comments" --jq ".[] | select(.user?.login == \"$me\") | \"\(.path)\(if .line != null then \":\(.line)\" else \"\" end): \(.body // \"\")\"" >"$tmp/review-comments" || exit 2
+    fi
+    red=$pr branch=$head start=origin/$head title=$label pr_kind=$kind; break
   done 3<"$tmp/red"
 fi
 
@@ -77,16 +93,30 @@ if [ -z "$DRY" ]; then
 fi
 
 if [ -n "$red" ]; then
-  gh pr checks "$red" 2>&1 | tail -n 80 | tail -c 8000 >"$tmp/checks" # ends with an error when one is red
   gh pr view "$red" --json title,body --jq '"# " + .title + "\n\n" + .body' | cap "$tmp/pr-body"
   printf '%s\n' "$said" | cap "$tmp/said"
-  prompt="Your pull request below is red on GitHub. Find the cause and repair it, with the smallest change. Do not skip a test or weaken the check. If only its author can help, change nothing and answer with one line that starts with \`Question:\`.
+  if [ "$pr_kind" = review ]; then
+    {
+      [ ! -s "$tmp/review-body" ] || { cat "$tmp/review-body"; echo; }
+      cat "$tmp/review-comments"
+    } | perl -e 'read(STDIN, my $buf, 8000); print $buf' >"$tmp/review"
+    prompt="The owner requested changes on your pull request below. Address them with the smallest change. Do not skip a test or weaken the check. If only its author can help, change nothing and answer with one line that starts with \`Question:\`.
+
+$(cat "$tmp/review")
+
+$(cat "$tmp/pr-body")
+
+$(cat "$tmp/said")"
+  else
+    gh pr checks "$red" 2>&1 | tail -n 80 | tail -c 8000 >"$tmp/checks" # ends with an error when one is red
+    prompt="Your pull request below is red on GitHub. Find the cause and repair it, with the smallest change. Do not skip a test or weaken the check. If only its author can help, change nothing and answer with one line that starts with \`Question:\`.
 
 $(cat "$tmp/checks")
 
 $(cat "$tmp/pr-body")
 
 $(cat "$tmp/said")"
+  fi
 elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
   # Only your own issues: in a public repository, one from a stranger would be an instruction
   for i in $(gh issue list --author "$me" --state open --limit 200 --json number --jq 'map(.number) | sort | .[]'); do
@@ -132,7 +162,7 @@ bad=$(git -c core.quotePath=false diff --cached --no-renames --diff-filter=d --n
 if ! git diff --cached --quiet; then
   msg=$(perl -ne 'if (/\S/) { s/^\s+|\s+$//g; print substr($_, 0, 72); last }' "$tmp/answer")
   if [ -z "$msg" ]; then msg=$title
-  elif [ -n "$red" ]; then msg="$repair: $msg"; fi
+  elif [ -n "$red" ]; then msg="$title: $msg"; fi
   git commit -q --no-verify -m "$msg" || exit 1
 fi
 if [ "$(git rev-parse HEAD)" = "$from" ]; then
@@ -151,7 +181,11 @@ if [ "$(git rev-parse HEAD)" = "$from" ]; then
       before=${made#* }; echo "#${made% *} is a task of #$issue: $(head -n 1 "$t")"
     done
   elif [ -n "$red" ]; then # as a question, so that the next run does not try the same again
-    { grep -q '^Question:' "$tmp/answer" || echo "Question: this is red and I found nothing to change. What now?"; sed -n '/^Question:/,$p' "$tmp/answer"; } >"$tmp/body"
+    if [ "$pr_kind" = review ]; then
+      { grep -q '^Question:' "$tmp/answer" || echo "Question: changes were requested and I found nothing to change. What now?"; sed -n '/^Question:/,$p' "$tmp/answer"; } >"$tmp/body"
+    else
+      { grep -q '^Question:' "$tmp/answer" || echo "Question: this is red and I found nothing to change. What now?"; sed -n '/^Question:/,$p' "$tmp/answer"; } >"$tmp/body"
+    fi
     gh pr comment "$red" --body-file "$tmp/body"
   else echo "nothing to do"; tail -n 5 "$tmp/answer"; fi
   exit
