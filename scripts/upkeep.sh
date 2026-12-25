@@ -207,7 +207,7 @@ if [ "$(git rev-parse HEAD)" = "$from" ]; then
     before=''
     for t in "$tmp"/task-*; do
       t_title=$(head -n 1 "$t")
-      found=$(awk -v want="$t_title" '{ n=$1; id=$2; sub(/^[^ ]+ [^ ]+ /, ""); if ($0 == want) { print n " " id; exit } }' "$tmp/existing")
+      found=$(WANT="$t_title" awk '{ n=$1; id=$2; sub(/^[^ ]+ [^ ]+ /, ""); if ($0 == ENVIRON["WANT"]) { print n " " id; exit } }' "$tmp/existing")
       if [ -n "$found" ]; then
         before=${found#* }
         echo "#${found% *} already exists for #$issue: $t_title"
