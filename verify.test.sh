@@ -226,6 +226,10 @@ signing() {
   copy signing; export GIT_CONFIG_GLOBAL="$tmp/sign.config"; git config --file "$GIT_CONFIG_GLOBAL" commit.gpgsign true; git config --file "$GIT_CONFIG_GLOBAL" gpg.program false
   look; finds "commits have to be signed, and signing fails: nothing is blocked" '^0 blocked'
 }
+color_always() {
+  copy color; export GIT_CONFIG_GLOBAL="$tmp/color.config"; git config --file "$GIT_CONFIG_GLOBAL" color.ui always
+  look; finds "color.ui=always: key in an older commit is still refused" '^clear  *push with a key in an older commit: refused'
+}
 # Any default branch is protected, also when the setup is on another one
 on_trunk() { # <copy>
   copy "$1"; git branch -qm trunk; git init -q --bare -b trunk "$m.git"; git remote add origin "$m.git"; git push -q origin trunk; git checkout -qb setup
@@ -279,7 +283,7 @@ half() {
   finds "GitHub: a red check on main is found" '^blocked  *GitHub: the check on'
 }
 n=0
-for case in own_hooks signing only_claude unknown_trunk trunk free protected half owners_on owners_off; do
+for case in own_hooks signing color_always only_claude unknown_trunk trunk free protected half owners_on owners_off; do
   n=$((n + 1)); ($case) >"$tmp/$case.log" 2>&1 &
   [ $((n % 4)) != 0 ] || wait
 done
