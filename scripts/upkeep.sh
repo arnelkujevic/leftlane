@@ -81,11 +81,12 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
   done
   [ -n "$issue" ] || { echo "no ticket to do"; exit 0; }
   title=$(gh issue view "$issue" --json title --jq .title) branch=ticket/$issue closes="Closes #$issue"
+  gh issue view "$issue" --json body --jq .body >"$tmp/issue-body"
   prompt="$prompt
 
 # $title
 
-$(gh issue view "$issue" --json body --jq .body)
+$(cat "$tmp/issue-body")
 
 $(cat "$tmp/comments")"
 fi
@@ -102,6 +103,8 @@ code=$?
 
 cd "$tmp/w" || exit 2
 git add -A
+bad=$(git -c core.quotePath=false diff --cached --no-renames --diff-filter=d --name-only "$from" | grep -iE '(^|/)\.env(\..*)?$|(^|/)credentials\.json$|\.(pem|key|p12|pfx)$|(^|/)id_(rsa|ed25519)(\.pub)?$' | grep -ivE '\.example$' | paste -sd ' ' -)
+[ -z "$bad" ] || { echo "refused secret-named file: $bad"; save; exit 1; }
 git diff --cached --quiet || git commit -q --no-verify -m "$title" || exit 1
 if [ "$(git rev-parse HEAD)" = "$from" ]; then
   if [ -n "$issue" ] && question=$(sed -n '/^Question:/,$p' "$tmp/answer") && [ -n "$question" ]; then
@@ -135,10 +138,37 @@ for s in check try; do
 done
 said="An agent wrote this change. Green before it was pushed: $ran. No person has read it yet."
 # The agent may change the check, but nobody should have to find that in the diff. The same list as in stop.sh
-gate=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | grep -E '^(scripts/(check\.sh|try\.sh|stop\.sh|limit|agent|land\.sh|upkeep\.sh)$|(AGENTS\.md|CLAUDE\.md|CODEOWNERS|docs/CODEOWNERS|opencode\.json)$|\.(github|githooks|agents|claude|codex|gemini)/)' | paste -sd ' ' -)
+gate=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | grep -E '^(scripts/(check\.sh|try\.sh|stop\.sh|limit|agent|land\.sh|upkeep\.sh)$|(AGENTS\.md|CLAUDE\.md|CODEOWNERS|docs/CODEOWNERS|REVIEW\.md|opencode\.json)$|\.(github|githooks|agents|claude|codex|gemini)/)' | paste -sd ' ' -)
 [ -z "$gate" ] || said="$said
 
 It changes what decides what passes, read this first: $gate"
+if [ -n "$issue" ] && [ -s "$tmp/issue-body" ]; then
+  touched=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | perl -e '
+    my $body = shift;
+    open my $fh, "<", $body or exit 0;
+    my ($in, @paths);
+    while (<$fh>) {
+      if (/^### Do not touch\s*$/) { $in = 1; next }
+      last if $in && /^### /;
+      next unless $in;
+      push @paths, $1 while /`([^`]+)`/g;
+      s/`[^`]*`/ /g;
+      push @paths, $1 while /(?:^|[\s(,])([^\s(,;)]*\/[^\s(,;)]*)/g;
+    }
+    close $fh;
+    @paths = grep { $_ ne "" } map { s/[.,;:)]+$//; s/^\.\///; s/\/+$//; $_ } @paths;
+    exit 0 unless @paths;
+    my @hit;
+    while (my $f = <STDIN>) {
+      chomp $f;
+      push @hit, $f if grep { $f eq $_ || index($f, "$_/") == 0 } @paths;
+    }
+    print join(" ", @hit);
+  ' "$tmp/issue-body")
+  [ -z "$touched" ] || said="$said
+
+The ticket says not to touch this, but it changed: $touched"
+fi
 : >"$tmp/look"
 if review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review" ]; then
   done=$(git rev-parse HEAD)

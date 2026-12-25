@@ -34,9 +34,9 @@ want "a changed check is not blocked, but named" 'is ".decision == null and (.sy
 mkdir -p .agents; echo a rule >.agents/a.md; git add .agents; git commit -qm rule; git update-ref refs/remotes/origin/main HEAD; git mv .agents/a.md b.md; echo x >.agents/ü.md; stop
 want "one that was renamed, and one with an umlaut, are named too" 'is ".systemMessage | contains(\".agents/a.md .agents/ü.md\")"'
 rm .agents/ü.md; git reset -q --hard
-echo x >AGENTS.md; echo x >CLAUDE.md; mkdir -p docs; echo x >docs/CODEOWNERS; stop
-want "changed rule and owner files are named too" 'is ".systemMessage | contains(\"AGENTS.md CLAUDE.md docs/CODEOWNERS\")"'
-rm -rf AGENTS.md CLAUDE.md docs; git reset -q --hard
+echo x >AGENTS.md; echo x >CLAUDE.md; echo x >REVIEW.md; mkdir -p docs; echo x >docs/CODEOWNERS; stop
+want "changed rule and owner files are named too" 'is ".systemMessage | contains(\"AGENTS.md CLAUDE.md REVIEW.md docs/CODEOWNERS\")"'
+rm -rf AGENTS.md CLAUDE.md REVIEW.md docs; git reset -q --hard
 printf 'echo "try failed"\n[ ! -f try_hang ] || sleep 1000\n[ ! -f try_red ]\n' >scripts/try.sh
 touch try_red; stop try1
 want "red try.sh: sent back, with the output" 'is ".decision == \"block\" and (.reason | contains(\"scripts/try.sh\") and contains(\"try failed\"))"'
