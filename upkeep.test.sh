@@ -141,4 +141,24 @@ export HUB_CHECKS_BIG=1 HUB_PR_BIG=1; perl -e 'print "s" x 17000 . "\n"' >"$HUB/
 run 'echo "All fine"' ticket
 unset HUB_CHECKS_BIG HUB_PR_BIG; rm -f "$HUB/said" "$HUB/red"
 want "large pr checks, body and comments are bounded" "grep -q 'final check fail' '$HUB/prompt' && ! grep -q '^check 1 ' '$HUB/prompt' && [ \"\$(grep -cx '\[truncated\]' '$HUB/prompt')\" = 2 ]"
+
+ab=$tmp/agent-bin; mkdir -p "$ab"
+ln -s /bin/sh "$ab/sh"
+for c in claude codex gemini custom; do
+  printf '#!/bin/sh\nprintf "%%s" "%s"\nfor a in "$@"; do printf "|%%s" "$a"; done\nprintf "\\n"\n' "$c" >"$ab/$c"
+  chmod +x "$ab/$c"
+done
+out=$(unset AGENT; PATH="$ab" /bin/sh "$here/scripts/agent" "fix it" 2>&1); code=$?
+want "scripts/agent prefers claude with expected flags" "[ \$code = 0 ] && [ \"\$out\" = 'claude|-p|--permission-mode|auto|fix it' ]"
+rm "$ab/claude"
+out=$(unset AGENT; PATH="$ab" /bin/sh "$here/scripts/agent" "fix it" 2>&1); code=$?
+want "scripts/agent falls back to codex with expected flags" "[ \$code = 0 ] && [ \"\$out\" = 'codex|exec|-s|workspace-write|fix it' ]"
+rm "$ab/codex"
+out=$(unset AGENT; PATH="$ab" /bin/sh "$here/scripts/agent" "fix it" 2>&1); code=$?
+want "scripts/agent falls back to gemini with expected flags" "[ \$code = 0 ] && [ \"\$out\" = 'gemini|--sandbox|--approval-mode|yolo|-p|fix it' ]"
+out=$(AGENT="custom --flag" PATH="$ab" /bin/sh "$here/scripts/agent" "fix it" 2>&1); code=$?
+want "scripts/agent respects AGENT override" "[ \$code = 0 ] && [ \"\$out\" = 'custom|--flag|fix it' ]"
+rm "$ab/gemini"
+out=$(unset AGENT; PATH="$ab" /bin/sh "$here/scripts/agent" "fix it" 2>&1); code=$?
+want "scripts/agent exits 127 when no agent is found" "[ \$code = 127 ] && has 'no agent found'"
 exit $bad
