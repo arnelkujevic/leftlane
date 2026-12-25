@@ -70,7 +70,7 @@ opencode is not sent back when the check is red. The check on GitHub still runs.
 
 - `scripts/check.sh` runs your build, linter and tests. You, your agents and GitHub all use this one command.
 - `scripts/try.sh` uses your program the way a user would, because green tests alone do not show that it works.
-- A stop hook runs the check when an agent says it is finished. If the check is red, the agent gets the error and continues. After three tries it has to tell you that the check is still red.
+- A stop hook runs both when an agent says it is finished. If one is red, the agent gets the error and continues. After three tries it has to tell you that it is still red.
 - A push hook refuses pushes to `main` and pushes that contain a key in any commit.
 - The agent's own settings allow commands inside the project and refuse the ones that delete uncommitted work.
 - A short `AGENTS.md` lists the commands of your project. Your agent ran each of them in a fresh clone first.

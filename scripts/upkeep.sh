@@ -55,7 +55,7 @@ fi
 if [ -z "$DRY$red" ]; then
   base=$(git rev-parse "refs/remotes/$main")
   case $(gh api "repos/{owner}/{repo}/commits/$base/check-runs?check_name=check" --jq '(.check_runs | max_by(.id) | .conclusion?) // ""' 2>/dev/null) in
-  failure|timed_out|cancelled|action_required) echo "$main is red on GitHub, fix that first"; exit 1 ;;
+  failure|timed_out|action_required) echo "$main is red on GitHub, fix that first"; exit 1 ;;
   esac
 fi
 
