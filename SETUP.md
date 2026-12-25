@@ -24,6 +24,7 @@ If the project forbids agents to edit `scripts/`, `.githooks/`, `.github/` or th
 mkdir -p scripts .github/ISSUE_TEMPLATE .github/workflows
 for f in limit stop.sh agent land.sh upkeep.sh; do cp -p <kit>/scripts/$f scripts/; done
 cp -Rp <kit>/.githooks <kit>/.agents .
+cp -p <kit>/.github/PULL_REQUEST_TEMPLATE.md .github/
 for f in task bug epic; do cp -p <kit>/.github/ISSUE_TEMPLATE/$f.yml .github/ISSUE_TEMPLATE/; done
 git remote set-head origin -a   # if there is a remote: the hooks protect its default branch
 ```

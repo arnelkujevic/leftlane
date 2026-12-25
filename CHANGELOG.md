@@ -4,6 +4,7 @@ What changes for people who use Leftlane, newest first. Versions follow [Semanti
 
 ## Unreleased
 
+- `SETUP.md` copies `.github/PULL_REQUEST_TEMPLATE.md` (included in `snapshot.sh` and checked by `verify.sh`), and `scripts/check.sh` also checks local links in `.agents/*.md`.
 - `scripts/limit` sets `LIMIT_DEADLINE` (epoch seconds) for child processes, and `scripts/upkeep.sh` uses the first non-empty line of the agent's answer as the commit subject (prefixed with `Repair the red check: ` for repairs).
 - `verify.sh` checks that `AGENTS.md` is at most 30 lines and that the GitHub ruleset also enforces `deletion`, `non_fast_forward`, `dismiss_stale_reviews_on_push`, `required_review_thread_resolution` and `strict_required_status_checks_policy`.
 - `scripts/upkeep.sh` refuses to commit secret-named files (except `*.example`) and notes when a ticket changes a path under `### Do not touch`; `scripts/stop.sh`, `scripts/upkeep.sh` and `scripts/land.sh` also flag changes to `REVIEW.md`.

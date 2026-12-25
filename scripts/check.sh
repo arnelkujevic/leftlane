@@ -23,8 +23,11 @@ names() { # earlier names. The address of the repository may keep its own until 
 }
 syntax() { for f in *.sh scripts/*.sh scripts/agent .githooks/*; do sh -n "$f" || return 1; done; perl -c scripts/limit; }
 links() { # files a document points to have to exist
-  for f in *.md; do
-    for l in $(grep -oE '\]\([^)#:]+[)#]' "$f" | sed 's/^](//; s/[)#]$//'); do [ -e "$l" ] || { echo "$f: $l does not exist"; return 1; }; done
+  for f in *.md .agents/*.md; do
+    [ -f "$f" ] || continue
+    for l in $(grep -oE '\]\([^)#:]+[)#]' "$f" | sed 's/^](//; s/[)#]$//'); do
+      [ -e "$(dirname "$f")/$l" ] || [ -e "$l" ] || { echo "$f: $l does not exist"; return 1; }
+    done
   done
 }
 step syntax syntax || red="$red syntax"

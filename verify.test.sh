@@ -75,7 +75,7 @@ git add -A; git commit -qm "Before the setup"
 cp -R "$here/.githooks" "$here/.agents" "$here/.claude" "$here/.codex" "$here/.gemini" "$here/opencode.json" .
 for f in stop.sh limit agent land.sh upkeep.sh; do cp -p "$here/scripts/$f" scripts/; done
 mkdir -p .github/ISSUE_TEMPLATE; for f in task bug epic; do cp "$here/.github/ISSUE_TEMPLATE/$f.yml" .github/ISSUE_TEMPLATE/; done
-cp "$here/.github/dependabot.yml" .github/
+cp "$here/.github/dependabot.yml" "$here/.github/PULL_REQUEST_TEMPLATE.md" .github/
 sh "$here/snapshot.sh" .
 cat >scripts/check.sh <<T
 #!/bin/sh
@@ -156,6 +156,7 @@ if [ $# = 1 ]; then mistake "without $tool" "$no_tool"; planted; exit $failed; f
 
 # These do not get in each other's way, so they share a copy
 mistake "scripts/limit exists" 'git rm -q scripts/limit'
+mistake ".github/PULL_REQUEST_TEMPLATE.md exists" 'git rm -q .github/PULL_REQUEST_TEMPLATE.md'
 mistake "snapshot: .agents/installed is missing" 'git rm -q .agents/installed'
 mistake "snapshot: does not match what was installed: scripts/stop.sh .gemini/settings.json" '
   change "/stop.sh/d; s/^[0-9a-f]*\( .gemini\)/0123\1/" .agents/installed'

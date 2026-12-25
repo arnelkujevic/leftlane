@@ -61,4 +61,20 @@ want "limit: 124, and even what ignores TERM is gone" '[ $code = 124 ] && ! ps -
 limit nonsense true; want "limit wants a number" '[ $code != 0 ]'
 before=$(date +%s); limit 30 sh -c 'echo "$LIMIT_DEADLINE"'
 want "limit exposes LIMIT_DEADLINE as an epoch >= now" '[ $code = 0 ] && case $a in ""|*[!0-9]*) false ;; *) [ "$a" -ge "$before" ] ;; esac'
+
+mkdir -p "$tmp/links/.agents"; cd "$tmp/links" || exit 2
+echo '[ok](present.md)' >present.md
+echo '[bad](missing.md)' >root.md
+links_fn=$(sed -n '/^links()/,/^}/p' "$here/scripts/check.sh")
+a=$(sh -c "$links_fn; links" 2>&1); code=$?
+want "check.sh links fails on a broken root markdown link" '[ $code != 0 ] && printf "%s" "$a" | grep -q "root.md: missing.md does not exist"'
+rm root.md
+echo '[bad](missing.md)' >.agents/note.md
+a=$(sh -c "$links_fn; links" 2>&1); code=$?
+want "check.sh links fails on a broken .agents/*.md link" '[ $code != 0 ] && printf "%s" "$a" | grep -q ".agents/note.md: missing.md does not exist"'
+rm .agents/note.md
+echo '[rel](sibling.md)' >.agents/note.md; echo x >.agents/sibling.md
+echo '[root](present.md)' >.agents/note2.md
+a=$(sh -c "$links_fn; links" 2>&1); code=$?
+want "check.sh links resolves .agents/*.md links against dirname or repo root" '[ $code = 0 ]'
 exit $bad

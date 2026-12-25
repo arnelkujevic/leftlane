@@ -70,7 +70,7 @@ cd "$c" || exit 2
 [ -z "$(git -C "$project" status --porcelain)" ] || echo "Only the last commit counts, there are changes after it."
 all=1
 part() { eval "$2" >/dev/null 2>&1 || { fail "$1"; all=''; }; }
-for f in scripts/check.sh scripts/try.sh scripts/stop.sh scripts/limit scripts/agent scripts/land.sh scripts/upkeep.sh .githooks/pre-push .agents/cleanup.md .agents/ticket.md .github/workflows/check.yml .github/dependabot.yml .github/ISSUE_TEMPLATE/task.yml .github/ISSUE_TEMPLATE/bug.yml .github/ISSUE_TEMPLATE/epic.yml AGENTS.md; do part "$f exists" "[ -s $f ]"; done
+for f in scripts/check.sh scripts/try.sh scripts/stop.sh scripts/limit scripts/agent scripts/land.sh scripts/upkeep.sh .githooks/pre-push .agents/cleanup.md .agents/ticket.md .github/workflows/check.yml .github/dependabot.yml .github/PULL_REQUEST_TEMPLATE.md .github/ISSUE_TEMPLATE/task.yml .github/ISSUE_TEMPLATE/bug.yml .github/ISSUE_TEMPLATE/epic.yml AGENTS.md; do part "$f exists" "[ -s $f ]"; done
 [ ! -f CLAUDE.md ] || part "CLAUDE.md loads AGENTS.md" "grep -qx '@AGENTS.md' CLAUDE.md"
 part ".env and .env.local are ignored" "git check-ignore -q --no-index .env && git check-ignore -q --no-index .env.local"
 part ".env.example is not ignored" "! git check-ignore -q --no-index .env.example"
