@@ -9,6 +9,7 @@ What changes for people who use Leftlane, newest first. Versions follow [Semanti
 - `verify.sh` rejects directory trees in `AGENTS.md`, and `SETUP.md` stops asking for duplicated project purpose or generic `"How to work"` boilerplate in `AGENTS.md`.
 - `scripts/check.sh` prints `Fix:` hints when `keys`, `names` or `links` fail, and `SETUP.md` asks target checks to say how to fix each failure.
 - `scripts/stop.sh` asks the agent to state and test the assumption shared by both failed fixes on the second consecutive red stop.
+- `scripts/upkeep.sh` checks added or modified test files against the base commit and warns in the pull request body when `scripts/check.sh` also passes without the code change.
 - `scripts/upkeep.sh` also addresses your `CHANGES_REQUESTED` reviews and inline comments on its own `ticket/*` and `upkeep/*` pull requests (up to three commits, ignoring other authors and failing closed on API errors).
 - `update.sh` refreshes unchanged Leftlane defaults from a newer kit while keeping project edits, then updates `.agents/installed`.
 - `scripts/upkeep.sh` bounds check output (80 lines / 8000 bytes) and PR/issue bodies and comments (16000 bytes with `[truncated]`), archives the last 10 failure logs under `.git/upkeep-last`, and notes in `DRY=1` prompts that nobody will answer questions.

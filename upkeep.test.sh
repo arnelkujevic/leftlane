@@ -186,6 +186,15 @@ echo true >scripts/try.sh; git commit -qam 'try works'; git push -q origin trunk
 run 'echo x >fee' cleanup; want "and names try.sh when it ran" "grep -q 'pushed: scripts/check.sh and scripts/try.sh\.' '$HUB/body'"
 git rm -qf scripts/try.sh; git commit -qm "No try"; git push -q origin trunk
 
+echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT" ] && { for f in *.test.sh; do [ ! -f "$f" ] || sh "$f" || exit 1; done; }' >scripts/check.sh
+git commit -qam 'run test files'; git push -q origin trunk
+run 'echo "exit 0" >tautology.test.sh; echo "Add tautology test"' cleanup
+want "a changed test that passes on the base commit is warned in the body" "[ \$code = 0 ] && [ -f '$HUB/body' ] && grep -q 'also passed on the base commit' '$HUB/body'"
+run 'echo "[ -f impl ]" >real.test.sh; echo x >impl; echo "Add feature with test"' cleanup
+want "a changed test that fails on the base commit has no warning" "[ \$code = 0 ] && [ -f '$HUB/body' ] && ! grep -q 'also passed on the base commit' '$HUB/body'"
+echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT" ]' >scripts/check.sh
+git commit -qam 'restore check.sh'; git push -q origin trunk
+
 echo "7 upkeep/cleanup" >"$HUB/red"; was=$(git -C "$tmp/remote.git" rev-parse upkeep/cleanup)
 for i in 1 2 3; do run "echo $i >repaired; echo \"Fixed check $i\"" ticket; done
 want "its own red pull request comes first" "grep -q 'The red one' '$HUB/prompt' && grep -q 'check fail' '$HUB/prompt' && [ -f '$HUB/commented' ] && [ ! -f '$HUB/created' ] && [ \$(git -C '$tmp/remote.git' rev-list --count $was..upkeep/cleanup) = 3 ] && git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -q '^Repair the red check: Fixed check 3$'"

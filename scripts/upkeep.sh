@@ -67,7 +67,7 @@ cap() {
   rm -f "$1.raw"
 }
 lock=''
-trap 'cd "$here/.."; [ -z "$lock" ] || rm -rf "$lock"; git worktree remove --force "$tmp/w" 2>/dev/null; git worktree prune; rm -rf "$tmp"' EXIT
+trap 'cd "$here/.."; [ -z "$lock" ] || rm -rf "$lock"; for d in w base; do git worktree remove --force "$tmp/$d" 2>/dev/null; done; git worktree prune; rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM
 
 git fetch -q origin || exit 2
@@ -280,6 +280,20 @@ $(cat "$tmp/look")"
   fi
 fi
 said="An agent wrote this change. Green before it was pushed: $ran. No person has read it yet."
+tests=${TESTS:-'(^|/)(tests?|__tests__|spec)/|[._-](test|spec)s?[.][a-z]+$|(^|/)test_[^/]*[.]py$|Tests?[.](cs|fs|vb)$'}
+git -c core.quotePath=false diff --name-only --diff-filter=AM "$from" HEAD | awk -v re="$tests" '$0 ~ re' >"$tmp/tests"
+if [ -s "$tmp/tests" ] && [ -f scripts/check.sh ]; then
+  git worktree add -q --detach "$tmp/base" "$from" || exit 2
+  while IFS= read -r f; do
+    mkdir -p "$tmp/base/$(dirname "$f")" && cp -p "$tmp/w/$f" "$tmp/base/$f" || exit 2
+  done <"$tmp/tests"
+  if (cd "$tmp/base" && seconds=${CHECK_LIMIT:-600} && unset AGENT DRY LIMIT && perl "$here/limit" "$seconds" sh scripts/check.sh) >/dev/null 2>&1 </dev/null; then
+    said="$said
+
+Tests changed, but scripts/check.sh also passed on the base commit without the code change."
+  fi
+  git worktree remove --force "$tmp/base" 2>/dev/null
+fi
 # The agent may change the check, but nobody should have to find that in the diff. The same list as in stop.sh
 gate=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | grep -E '^(scripts/(check\.sh|try\.sh|stop\.sh|limit|agent|land\.sh|upkeep\.sh)$|(AGENTS\.md|CLAUDE\.md|CODEOWNERS|docs/CODEOWNERS|REVIEW\.md|opencode\.json)$|\.(github|githooks|agents|claude|codex|gemini)/)' | paste -sd ' ' -)
 [ -z "$gate" ] || said="$said
