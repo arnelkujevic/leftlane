@@ -33,7 +33,10 @@ case "$1 $2" in
   [ -f "$HUB/rcomments" ] || { echo '[]'; exit 0; }
   if [ "$3" = --jq ]; then jq -r "$4" "$HUB/rcomments"; else cat "$HUB/rcomments"; fi ;;
 "api repos/"*check-runs*) cat "$HUB/main-check" 2>/dev/null || echo success ;;
-"api repos/"*sub_issues | "api repos/"*blocked_by) echo "${2#*issues/} $4" >>"$HUB/links" ;;
+"api repos/"*sub_issues)
+  if [ "$3" = --jq ]; then cat "$HUB/existing-sub-issues" 2>/dev/null || :
+  else echo "${2#*issues/} $4" >>"$HUB/links"; fi ;;
+"api repos/"*blocked_by) echo "${2#*issues/} $4" >>"$HUB/links" ;;
 "api repos/"*) cat "$HUB/waits-${2##*/}" 2>/dev/null || echo 0 ;;
 "issue comment") echo "$5" >"$HUB/commented" ;;
 "pr checks") [ -z "$HUB_CHECKS_BIG" ] && { echo "check fail"; exit 1; } || { perl -e 'print "check $_ " . ("c" x 110) . "\n" for 1..99; print "final check fail\n"'; exit 1; } ;;
@@ -114,6 +117,15 @@ run 'echo x >new' ticket; want "tickets with an open pull request are skipped" "
 rm "$HUB/open-ticket-12"; echo 1 >"$HUB/waits-12"
 run 'echo x >new' ticket; want "a ticket with sub-issues or a blocker is skipped" "has 'no ticket to do'"
 rm "$HUB/waits-12"
+printf 'Second fee\nMake it 6\n' >"$i/13"; printf '{"comments":[]}' >"$i/13.comments"
+mkdir -p .git/upkeep-lock-ticket-12; echo "$$" >.git/upkeep-lock-ticket-12/pid
+run 'echo x >fee13; echo "Fee 13"' ticket
+want "a locked ticket is skipped for the next one" "[ \$code = 0 ] && grep -q 'head ticket/13 --title Second fee' '$HUB/created' && grep -q 'Closes #13' '$HUB/body' && [ -d .git/upkeep-lock-ticket-12 ]"
+rm -rf .git/upkeep-lock-ticket-12
+mkdir -p .git/upkeep-lock-ticket-12; echo 999999 >.git/upkeep-lock-ticket-12/pid
+run 'echo x >fee12; echo "Fee 12"' ticket
+want "a stale ticket lock is reclaimed" "[ \$code = 0 ] && grep -q 'head ticket/12 --title Fee is wrong' '$HUB/created' && grep -q 'Closes #12' '$HUB/body' && [ ! -d .git/upkeep-lock-ticket-12 ]"
+rm -rf .git/upkeep-lock-ticket-12 "$i/13" "$i/13.comments"
 run 'printf "Task: A\n### Done when\na\nTask: B\nno end\n"' ticket
 want "a task without an end: nothing is created" "[ \$code = 1 ] && has 'without' && [ ! -f '$HUB/made' ]"
 run 'printf "Three parts\nTask: Read \"it\"\n### Done when\na\nTask: Write it\n### Done when\nb\n"' ticket

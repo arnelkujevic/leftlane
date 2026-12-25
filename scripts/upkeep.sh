@@ -66,7 +66,8 @@ cap() {
   fi
   rm -f "$1.raw"
 }
-trap 'cd "$here/.."; git worktree remove --force "$tmp/w" 2>/dev/null; git worktree prune; rm -rf "$tmp"' EXIT
+lock=''
+trap 'cd "$here/.."; [ -z "$lock" ] || rm -rf "$lock"; git worktree remove --force "$tmp/w" 2>/dev/null; git worktree prune; rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM
 
 git fetch -q origin || exit 2
@@ -148,7 +149,15 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
     case $last_comment in Question:*) continue ;; esac
     waits=$(gh api "repos/{owner}/{repo}/issues/$i" --jq '(.sub_issues_summary.total // 0) + (.issue_dependencies_summary.blocked_by // 0)') || exit 2
     [ "$waits" = 0 ] || continue
-    issue=$i; break
+    ilock=$(git rev-parse --git-path "upkeep-lock-ticket-$i") || exit 2
+    if ! mkdir "$ilock" 2>/dev/null; then
+      pid=$(cat "$ilock/pid" 2>/dev/null)
+      if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then continue; fi
+      rm -rf "$ilock"
+      mkdir "$ilock" 2>/dev/null || continue
+    fi
+    echo "$$" >"$ilock/pid"
+    lock=$ilock issue=$i; break
   done
   [ -n "$issue" ] || { echo "no ticket to do"; exit 0; }
   title=$(gh issue view "$issue" --json title --jq .title) branch=ticket/$issue closes="Closes #$issue"
@@ -194,13 +203,39 @@ if [ "$(git rev-parse HEAD)" = "$from" ]; then
     # One file for each task, the title in its first line
     T=$tmp/task perl -ne 'if (s/^Task: +//) { $n++; open F, ">", sprintf "%s-%03d", $ENV{T}, $n or die } print F $_ if $n' "$tmp/answer"
     for t in "$tmp"/task-*; do grep -q '^### Done when' "$t" || { echo "a task without \"Done when\", nothing was created: $(head -n 1 "$t")"; save; exit 1; }; done
+    gh api "repos/{owner}/{repo}/issues/$issue/sub_issues" --jq '.[] | "\(.number) \(.id) \(.title)"' >"$tmp/existing" 2>/dev/null || :
     before=''
     for t in "$tmp"/task-*; do
+      t_title=$(head -n 1 "$t")
+      found=$(awk -v want="$t_title" '{ n=$1; id=$2; sub(/^[^ ]+ [^ ]+ /, ""); if ($0 == want) { print n " " id; exit } }' "$tmp/existing")
+      if [ -n "$found" ]; then
+        before=${found#* }
+        echo "#${found% *} already exists for #$issue: $t_title"
+        continue
+      fi
       tail -n +2 "$t" >"$tmp/body"
-      made=$(gh api "repos/{owner}/{repo}/issues" -f title="$(head -n 1 "$t")" -F body=@"$tmp/body" --jq '"\(.number) \(.id)"') &&
-        gh api "repos/{owner}/{repo}/issues/$issue/sub_issues" -F sub_issue_id="${made#* }" >/dev/null || exit 1
-      [ -z "$before" ] || gh api "repos/{owner}/{repo}/issues/${made% *}/dependencies/blocked_by" -F issue_id="$before" >/dev/null || exit 1
-      before=${made#* }; echo "#${made% *} is a task of #$issue: $(head -n 1 "$t")"
+      if ! { made=$(gh api "repos/{owner}/{repo}/issues" -f title="$t_title" -F body=@"$tmp/body" --jq '"\(.number) \(.id)"') &&
+        gh api "repos/{owner}/{repo}/issues/$issue/sub_issues" -F sub_issue_id="${made#* }" >/dev/null; }; then
+        echo "epic splitting failed; remaining tasks:"
+        rem=0
+        for r in "$tmp"/task-*; do
+          [ "$r" != "$t" ] || rem=1
+          [ "$rem" = 0 ] || echo "- $(head -n 1 "$r")"
+        done
+        save; exit 1
+      fi
+      if [ -n "$before" ]; then
+        if ! gh api "repos/{owner}/{repo}/issues/${made% *}/dependencies/blocked_by" -F issue_id="$before" >/dev/null; then
+          echo "epic linking failed for #${made% *}; remaining tasks:"
+          rem=0
+          for r in "$tmp"/task-*; do
+            [ "$r" != "$t" ] || rem=1
+            [ "$rem" = 0 ] || echo "- $(head -n 1 "$r")"
+          done
+          save; exit 1
+        fi
+      fi
+      before=${made#* }; echo "#${made% *} is a task of #$issue: $t_title"
     done
   elif [ -n "$red" ]; then # as a question, so that the next run does not try the same again
     if [ "$pr_kind" = review ]; then
