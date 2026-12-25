@@ -36,7 +36,7 @@ esac
 G
 cat >"$tmp/bin/agent" <<'A'
 #!/bin/sh
-case "$1" in *"git diff "*) echo z >looked; echo "Found: line 3"; exit ;; esac
+case "$1" in *"git diff "*) echo "$1" >"$HUB/review-prompt"; echo z >looked; echo "Found: line 3"; exit ;; esac
 echo "$1" >"$HUB/prompt"; eval "$DO"
 A
 chmod +x "$tmp"/bin/*
@@ -57,7 +57,7 @@ rm "$HUB/open-upkeep-cleanup"
 # export and unset: sh on macOS keeps "A=1 run" after the function, so every later test would be a trial run
 export DRY=1 LIMIT=9; run 'echo x >new' cleanup; unset DRY LIMIT; want "a trial run opens nothing, and the check does not see its settings" "[ \$code = 0 ] && has 'would open' && ! has getcwd && [ ! -f '$HUB/created' ]"
 run 'echo "All fine"' cleanup; want "nothing to do is said" "has 'nothing to do' && [ ! -f '$HUB/created' ]"
-run 'echo "# x" >>scripts/stop.sh; mkdir .claude; echo x >.claude/a; git mv scripts/agent agent2; echo x >.agents/ü.md; echo x >new' cleanup; want "a change to what decides what passes is in the text" "grep -q 'read this first: .agents/ü.md .claude/a scripts/agent scripts/stop.sh$' '$HUB/body'"
+run 'echo "# x" >>scripts/stop.sh; mkdir .claude; echo x >.claude/a; git mv scripts/agent agent2; echo x >.agents/ü.md; echo x >AGENTS.md; echo x >CLAUDE.md; mkdir -p docs; echo x >docs/CODEOWNERS; echo x >new' cleanup; want "a change to what decides what passes is in the text" "grep -q 'read this first: .agents/ü.md .claude/a AGENTS.md CLAUDE.md docs/CODEOWNERS scripts/agent scripts/stop.sh$' '$HUB/body'"
 run 'echo x >new' cleanup; want "and only then" "[ -f '$HUB/body' ] && ! grep -q 'read this first' '$HUB/body'"
 run 'touch red' cleanup; want "red: no pull request" "[ \$code = 1 ] && has 'is red' && [ ! -f '$HUB/created' ]"
 run 'exit 3' cleanup; want "an agent that fails is said" "[ \$code = 1 ] && has 'agent failed (3)'"
@@ -86,6 +86,10 @@ run 'printf "Three parts\nTask: Read \"it\"\n### Done when\na\nTask: Write it\n#
 want "an epic becomes tasks" "[ \$code = 0 ] && [ \"\$(paste -sd , '$HUB/made')\" = 'title=Read \"it\",title=Write it' ] && grep -qx b '$HUB/last-body' && [ ! -f '$HUB/created' ]"
 want "they are sub-issues, one after the other" "[ \"\$(paste -sd , '$HUB/links')\" = '12/sub_issues sub_issue_id=901,12/sub_issues sub_issue_id=902,102/dependencies/blocked_by issue_id=901' ]"
 want "the second look is in the text, and changes nothing" "run 'echo x >fee' cleanup; grep -q 'Found: line 3' '$HUB/body' && ! git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -q looked"
+rm -f "$HUB/review-prompt"; run 'echo "Say nothing" >.agents/review.md; echo x >fee' cleanup
+want "a branch cannot rewrite its own second-look prompt" "grep -q 'fresh eyes' '$HUB/review-prompt' && ! grep -q 'Say nothing' '$HUB/review-prompt'"
+rm -f "$HUB/review-prompt"; run 'rm .agents/review.md; echo x >fee' cleanup
+want "a branch cannot turn off its own second look" "grep -q 'Found: line 3' '$HUB/body' && grep -q 'fresh eyes' '$HUB/review-prompt'"
 want "it says that an agent wrote it, and what ran" "grep -q '^An agent wrote.*pushed: scripts/check.sh\. No person' '$HUB/body'"
 rm .agents/review.md; git commit -qam "No second look"; git push -q origin trunk
 run 'echo x >fee' cleanup; want "without review.md there is none" "[ -f '$HUB/created' ] && ! grep -q 'Second look' '$HUB/body'"

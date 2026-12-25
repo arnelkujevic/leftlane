@@ -68,7 +68,7 @@ land() {
   [ "$(git rev-parse "refs/remotes/origin/$branch")" = "$head" ] || { left "changed just now, run again"; return 1; }
   onto=$(git rev-parse "refs/remotes/origin/$main")
   # What decides whether a change passes must not come in unseen
-  locks=$(git diff --name-only "$onto...$head" -- scripts/check.sh scripts/try.sh scripts/stop.sh scripts/limit scripts/agent scripts/land.sh scripts/upkeep.sh .github .githooks .agents .claude .codex .gemini opencode.json | paste -sd ' ' -)
+  locks=$(git diff --name-only "$onto...$head" -- scripts/check.sh scripts/try.sh scripts/stop.sh scripts/limit scripts/agent scripts/land.sh scripts/upkeep.sh .github .githooks .agents .claude .codex .gemini opencode.json AGENTS.md CLAUDE.md CODEOWNERS docs/CODEOWNERS | paste -sd ' ' -)
   [ -z "$locks" ] || { left "changes what decides what passes, read it and merge it yourself: $locks"; return 1; }
 
   # Making a test go away is the easiest way to make a check green

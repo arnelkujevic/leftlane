@@ -122,14 +122,14 @@ for s in check try; do
 done
 said="An agent wrote this change. Green before it was pushed: $ran. No person has read it yet."
 # The agent may change the check, but nobody should have to find that in the diff. The same list as in stop.sh
-gate=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | grep -E '^(scripts/(check\.sh|try\.sh|stop\.sh|limit|agent|land\.sh|upkeep\.sh)$|opencode\.json$|\.(github|githooks|agents|claude|codex|gemini)/)' | paste -sd ' ' -)
+gate=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | grep -E '^(scripts/(check\.sh|try\.sh|stop\.sh|limit|agent|land\.sh|upkeep\.sh)$|(AGENTS\.md|CLAUDE\.md|CODEOWNERS|docs/CODEOWNERS|opencode\.json)$|\.(github|githooks|agents|claude|codex|gemini)/)' | paste -sd ' ' -)
 [ -z "$gate" ] || said="$said
 
 It changes what decides what passes, read this first: $gate"
 : >"$tmp/look"
-if [ -f .agents/review.md ]; then
+if review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review" ]; then
   done=$(git rev-parse HEAD)
-  look="$(cat .agents/review.md)
+  look="$review
 
 The change: git diff $from $done
 What it is for: $title"

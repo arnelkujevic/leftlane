@@ -4,6 +4,8 @@ What changes for people who use Leftlane, newest first. Versions follow [Semanti
 
 ## Unreleased
 
+- `scripts/upkeep.sh` reads `.agents/review.md` from the default branch, so a branch cannot weaken or turn off its own second look.
+- `scripts/stop.sh`, `scripts/upkeep.sh` and `scripts/land.sh` also flag changes to `AGENTS.md`, `CLAUDE.md`, `CODEOWNERS` and `docs/CODEOWNERS`.
 - "How to work" is shorter: only what an agent cannot know, or what a script here needs. General advice is gone.
 - The second look has to show the command and its output for each finding, or say that it was not tried.
 - `scripts/upkeep.sh` writes into the pull request if the change touches what decides what passes, such as `scripts/check.sh`.

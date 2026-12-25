@@ -49,6 +49,8 @@ pr 7 e 1;  echo true >"$GH/7/fork"
 pr 8 f 1;  touch "$GH/8/red"
 pr 9 g 1;  touch "$GH/9/nochecks"
 pr 10 scripts/check.sh true
+pr 24 AGENTS.md "new rule"
+pr 25 docs/CODEOWNERS "* @other"
 pr 11 h 1; touch "$GH/11/moves"
 pr 12 i 1; echo CHANGES_REQUESTED >"$GH/12/review"
 pr 13 j 1; echo b1 >"$GH/13/base"
@@ -84,6 +86,9 @@ pr 16 l 2; git checkout -q b16; git rm -q tests/two.sh; git commit -qm "Deletes 
 out=$(sh "$here/scripts/land.sh" 16 15 2>&1)
 want "a deleted test is left" "! merged 16 && has '#16: takes tests away.*tests/two.sh'"
 want "changed tests are merged, but named" "merged 15 && has '#15, changed existing tests.*tests/one.sh tests/three.sh'"
+out=$(sh "$here/scripts/land.sh" 24 25 2>&1)
+want "a changed AGENTS.md is left" "! merged 24 && has '#24: changes what decides.*AGENTS.md'"
+want "a changed CODEOWNERS is left" "! merged 25 && has '#25: changes what decides.*docs/CODEOWNERS'"
 pr 17 hang 1; pr 18 m 1; touch "$GH/18/slow"; pr 19 n 1
 out=$(LIMIT=2 CHECKS=2 sh "$here/scripts/land.sh" 17 18 19 2>&1)
 want "a check that hangs is ended and left" "! merged 17 && has '#17: scripts/check.sh did not finish'"
