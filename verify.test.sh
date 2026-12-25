@@ -215,6 +215,28 @@ only_claude() {
   finds "and nothing else is one" '^0 blocked'
   finds "no repository on GitHub: said" '^your turn  *GitHub: there is no repository'
 }
+update_kit() {
+  copy update_kit
+  echo "# mine" >>scripts/agent
+  mkdir -p "$tmp/kit"
+  cp -R "$here/VERSION" "$here/snapshot.sh" "$here/update.sh" "$here/scripts" "$here/.githooks" "$here/.agents" "$here/.github" "$here/.claude" "$here/.codex" "$here/.gemini" "$here/opencode.json" "$tmp/kit/" 2>/dev/null || true
+  echo "# updated" >>"$tmp/kit/scripts/land.sh"
+  echo "9.9.9" >"$tmp/kit/VERSION"
+  if sh "$tmp/kit/update.sh" "$m" >"$out" 2>&1; then
+    echo "ok    update.sh exits 0"
+  else
+    echo "WRONG update.sh failed"; cat "$out"
+  fi
+  if grep -q '# updated' "$m/scripts/land.sh"; then echo "ok    update.sh updates unchanged file"; else echo "WRONG update.sh did not update unchanged file"; cat "$out"; fi
+  finds "update.sh reports updated file" '^updated  scripts/land\.sh$'
+  finds "update.sh reports same file" '^same     scripts/limit$'
+  if grep -q '# mine' "$m/scripts/agent"; then echo "ok    update.sh keeps project edit"; else echo "WRONG update.sh overwrote project edit"; fi
+  finds "update.sh reports kept file" '^kept     scripts/agent \(changed by this project\)$'
+  if [ "$(head -n 1 "$m/.agents/installed")" = "Leftlane 9.9.9" ]; then echo "ok    update.sh updates .agents/installed version"; else echo "WRONG update.sh did not update .agents/installed version: $(head -n 1 "$m/.agents/installed")"; fi
+  mkdir -p "$tmp/empty"
+  sh "$tmp/kit/update.sh" "$tmp/empty" >/dev/null 2>&1; r=$?
+  if [ "$r" = 2 ]; then echo "ok    update.sh exits 2 without .agents/installed"; else echo "WRONG update.sh should exit 2 without .agents/installed (got $r)"; fi
+}
 # Settings of the person, for all their repositories
 own_hooks() {
   mkdir "$tmp/own"; printf '#!/bin/sh\n# mine\n' >"$tmp/own/pre-push"; chmod +x "$tmp/own/pre-push"
@@ -296,7 +318,7 @@ no_strict() { rule_off no_strict "without strict_required_status_checks_policy" 
 no_delete() { rule_off no_delete "without deletion" '.rules | map(select(.type != "deletion"))'; }
 no_nff() { rule_off no_nff "without non_fast_forward" '.rules | map(select(.type != "non_fast_forward"))'; }
 n=0
-for case in own_hooks signing color_always only_claude unknown_trunk trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff; do
+for case in own_hooks signing color_always only_claude update_kit unknown_trunk trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff; do
   n=$((n + 1)); ($case) >"$tmp/$case.log" 2>&1 &
   [ $((n % 4)) != 0 ] || wait
 done
