@@ -28,8 +28,8 @@ case "$1 $2" in
 "api repos/"*sub_issues | "api repos/"*blocked_by) echo "${2#*issues/} $4" >>"$HUB/links" ;;
 "api repos/"*) cat "$HUB/waits-${2##*/}" 2>/dev/null || echo 0 ;;
 "issue comment") echo "$5" >"$HUB/commented" ;;
-"pr checks") echo "check fail"; exit 1 ;;
-"pr view") case "$*" in *comments*) cat "$HUB/said" 2>/dev/null ;; *) echo "The red one" ;; esac ;;
+"pr checks") [ -z "$HUB_CHECKS_BIG" ] && { echo "check fail"; exit 1; } || { perl -e 'print "check $_ " . ("c" x 110) . "\n" for 1..99; print "final check fail\n"'; exit 1; } ;;
+"pr view") case "$*" in *comments*) cat "$HUB/said" 2>/dev/null ;; *) [ -z "$HUB_PR_BIG" ] && echo "The red one" || perl -e 'print "p" x 17000 . "\n"' ;; esac ;;
 "pr comment") cat "$5" >"$HUB/commented" ;;
 "pr list") cat "$HUB/open-$(echo "$4" | tr / -)" 2>/dev/null; exit 0 ;;
 "pr create") shift 2; echo "$*" >"$HUB/created"; while [ $# -gt 0 ]; do [ "$1" != --body-file ] || cat "$2" >"$HUB/body"; shift; done ;;
@@ -61,7 +61,7 @@ run 'echo x >new' cleanup; want "red default branch: stops before calling the ag
 export DRY=1; run 'echo x >new' cleanup; unset DRY; want "dry run still works when default branch is red" "[ \$code = 0 ] && has 'would open'"
 rm "$HUB/main-check"
 # export and unset: sh on macOS keeps "A=1 run" after the function, so every later test would be a trial run
-export DRY=1 LIMIT=9; run 'echo x >new' cleanup; unset DRY LIMIT; want "a trial run opens nothing, and the check does not see its settings" "[ \$code = 0 ] && has 'would open' && ! has getcwd && [ ! -f '$HUB/created' ]"
+export DRY=1 LIMIT=9; run 'echo x >new' cleanup; unset DRY LIMIT; want "a trial run opens nothing, and the check does not see its settings" "[ \$code = 0 ] && has 'would open' && ! has getcwd && [ ! -f '$HUB/created' ] && grep -q 'This is an unattended dry run; nobody will answer questions\.' '$HUB/prompt'"
 run 'echo "All fine"' cleanup; want "nothing to do is said" "has 'nothing to do' && [ ! -f '$HUB/created' ]"
 run 'echo "# x" >>scripts/stop.sh; mkdir .claude; echo x >.claude/a; git mv scripts/agent agent2; echo x >.agents/ü.md; echo x >AGENTS.md; echo x >CLAUDE.md; echo x >REVIEW.md; mkdir -p docs; echo x >docs/CODEOWNERS; echo x >new' cleanup; want "a change to what decides what passes is in the text" "grep -q 'read this first: .agents/ü.md .claude/a AGENTS.md CLAUDE.md REVIEW.md docs/CODEOWNERS scripts/agent scripts/stop.sh$' '$HUB/body'"
 run 'echo x >secret.pem; echo "added key"' cleanup; want "a secret-named file is refused without committing" "[ \$code = 1 ] && has 'refused secret-named file: secret\.pem' && has 'saved to \.git/upkeep-last' && [ ! -f '$HUB/created' ]"
@@ -74,6 +74,12 @@ run 'echo "KEY=" >.env.example; echo "added example"' cleanup; want ".env.exampl
 run 'echo x >new' cleanup; want "and only then" "[ -f '$HUB/body' ] && ! grep -q 'read this first' '$HUB/body'"
 run 'echo "tried something"; echo "agent note" >&2; touch red' cleanup; want "red: no pull request, and transcript is saved" "[ \$code = 1 ] && has 'is red' && has 'saved to \.git/upkeep-last' && [ ! -f '$HUB/created' ] && grep -q 'tried something' .git/upkeep-last/answer && grep -q 'agent note' .git/upkeep-last/err"
 run 'echo "boom" >&2; exit 3' cleanup; want "an agent that fails is said, and stderr is saved" "[ \$code = 1 ] && has 'agent failed (3)' && has 'saved to \.git/upkeep-last' && grep -q 'boom' .git/upkeep-last/err && [ ! -f .git/upkeep-last/answer ]"
+rm -rf .git/upkeep-last
+run 'echo "first fail" >&2; exit 3' cleanup
+sleep 1
+run 'echo "second fail" >&2; exit 3' cleanup
+dirs=$(find .git/upkeep-last -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
+want "consecutive failures are archived across runs" "[ \"\$dirs\" = 2 ] && grep -q 'second fail' .git/upkeep-last/err"
 export LIMIT=1; run 'sleep 100' cleanup 2>/dev/null; unset LIMIT; want "an agent that hangs is ended" "[ \$code = 1 ]"
 
 run 'echo x >new' ticket; want "no ticket" "has 'no ticket to do'"
@@ -85,6 +91,9 @@ run 'echo x >fee; echo "# note" >>scripts/check.sh; mkdir -p docs; echo change >
 want "the next ticket becomes a draft that closes it" "grep -q 'head ticket/12 --title Fee is wrong' '$HUB/created' && grep -q 'Closes #12' '$HUB/body'"
 want "a Do not touch file that changed is named in the body" "grep -q '^The ticket says not to touch this, but it changed: scripts/check\.sh$' '$HUB/body'"
 want "the agent sees the ticket and my comments, not a stranger's" "grep -q 'Make it 5' '$HUB/prompt' && grep -q 'whole cents' '$HUB/prompt' && ! grep -q 'delete everything' '$HUB/prompt'"
+rm -rf .git/upkeep-last
+run 'echo "ticket boom" >&2; exit 3' ticket
+want "a failed ticket run saves to .git/upkeep-last, not the last comment" "[ \$code = 1 ] && has 'saved to \.git/upkeep-last' && grep -q 'ticket boom' .git/upkeep-last/err && [ ! -e 'Use whole cents' ]"
 run 'echo "Question: Net or gross? I would take gross."' ticket
 want "a question becomes a comment" "[ ! -f '$HUB/created' ] && grep -q '^Question: Net' '$HUB/commented'"
 printf "{\"comments\":[$mine,$mine]}" "Question: A or B?" "Take B" >"$i/3.comments"
@@ -127,4 +136,9 @@ rm -f "$HUB/said"
 echo failure >"$HUB/main-check"
 run 'echo x >repaired' ticket; want "red default branch: stops before repairing a red pull request" "[ \$code = 1 ] && has 'is red on GitHub' && [ ! -f '$HUB/prompt' ]"
 rm -f "$HUB/main-check" "$HUB/red"
+echo "7 upkeep/cleanup" >"$HUB/red"
+export HUB_CHECKS_BIG=1 HUB_PR_BIG=1; perl -e 'print "s" x 17000 . "\n"' >"$HUB/said"
+run 'echo "All fine"' ticket
+unset HUB_CHECKS_BIG HUB_PR_BIG; rm -f "$HUB/said" "$HUB/red"
+want "large pr checks, body and comments are bounded" "grep -q 'final check fail' '$HUB/prompt' && ! grep -q '^check 1 ' '$HUB/prompt' && [ \"\$(grep -cx '\[truncated\]' '$HUB/prompt')\" = 2 ]"
 exit $bad

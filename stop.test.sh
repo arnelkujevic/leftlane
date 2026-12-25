@@ -24,6 +24,8 @@ printf 'broken \377 byte\n' >out
 stop; want "output that is not UTF-8 is still valid JSON" 'is ".decision == \"block\""'
 stop two; want "another session has tries of its own" 'is ".decision == \"block\""'
 stop; stop; want "after three tries: may stop, and says that it is red" 'is ".decision == null and (.systemMessage | contains(\"still red\"))"'
+perl -e 'print "line $_ " . ("x" x 110) . "\n" for 1..99; print "very last line\n"' >out
+stop trunc; want "red: long output is truncated and keeps the last line" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"very last line\"))"'
 rm red out; touch hang; began=$(date +%s); export CHECK_LIMIT=1; stop three
 want "a check that hangs is ended, and the agent told why" 'is ".reason | contains(\"did not finish in 1 seconds\")" && [ $(($(date +%s) - began)) -lt 10 ]'
 unset CHECK_LIMIT; rm hang

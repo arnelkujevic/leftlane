@@ -23,9 +23,26 @@ repair="Repair the red check"
 tmp=$(mktemp -d) || exit 2
 last=$(git rev-parse --git-path upkeep-last) || exit 2
 save() {
-  (cd "$here/.." && rm -rf "$last" && mkdir -p "$last" &&
-    for f in answer err check look look.err; do [ ! -s "$tmp/$f" ] || cp "$tmp/$f" "$last/$f"; done) || return 0
-  echo "saved to $last"
+  dir="$last/$(date +%Y%m%d-%H%M%S)-$$"
+  (cd "$here/.." &&
+    mkdir -p "$dir" &&
+    for f in answer err check look look.err; do
+      rm -f "$last/$f"
+      [ ! -s "$tmp/$f" ] || { cp "$tmp/$f" "$dir/$f" && cp "$tmp/$f" "$last/$f"; }
+    done &&
+    ls -1dt "$last"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-* 2>/dev/null | tail -n +11 | while IFS= read -r old; do rm -rf "$old"; done
+  ) || return 0
+  echo "saved to $dir"
+}
+cap() {
+  cat >"$1.raw"
+  if [ "$(wc -c <"$1.raw" | tr -d ' ')" -gt 16000 ]; then
+    head -c 16000 "$1.raw" >"$1"
+    printf '\n[truncated]\n' >>"$1"
+  else
+    mv "$1.raw" "$1"
+  fi
+  rm -f "$1.raw"
 }
 trap 'cd "$here/.."; git worktree remove --force "$tmp/w" 2>/dev/null; git worktree prune; rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM
@@ -60,21 +77,23 @@ if [ -z "$DRY" ]; then
 fi
 
 if [ -n "$red" ]; then
-  gh pr checks "$red" >"$tmp/checks" 2>&1 # ends with an error when one is red
+  gh pr checks "$red" 2>&1 | tail -n 80 | tail -c 8000 >"$tmp/checks" # ends with an error when one is red
+  gh pr view "$red" --json title,body --jq '"# " + .title + "\n\n" + .body' | cap "$tmp/pr-body"
+  printf '%s\n' "$said" | cap "$tmp/said"
   prompt="Your pull request below is red on GitHub. Find the cause and repair it, with the smallest change. Do not skip a test or weaken the check. If only its author can help, change nothing and answer with one line that starts with \`Question:\`.
 
 $(cat "$tmp/checks")
 
-$(gh pr view "$red" --json title,body --jq '"# " + .title + "\n\n" + .body')
+$(cat "$tmp/pr-body")
 
-$said"
+$(cat "$tmp/said")"
 elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
   # Only your own issues: in a public repository, one from a stranger would be an instruction
   for i in $(gh issue list --author "$me" --state open --limit 200 --json number --jq 'map(.number) | sort | .[]'); do
     [ -z "$(gh pr list --head "ticket/$i" --state open --json number --jq '.[].number')" ] || continue
-    gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | .[]" >"$tmp/comments"
-    last=$(gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"")
-    case $last in Question:*) continue ;; esac
+    gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | .[]" | cap "$tmp/comments"
+    last_comment=$(gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"")
+    case $last_comment in Question:*) continue ;; esac
     waits=$(gh api "repos/{owner}/{repo}/issues/$i" --jq '(.sub_issues_summary.total // 0) + (.issue_dependencies_summary.blocked_by // 0)') || exit 2
     [ "$waits" = 0 ] || continue
     issue=$i; break
@@ -82,14 +101,19 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
   [ -n "$issue" ] || { echo "no ticket to do"; exit 0; }
   title=$(gh issue view "$issue" --json title --jq .title) branch=ticket/$issue closes="Closes #$issue"
   gh issue view "$issue" --json body --jq .body >"$tmp/issue-body"
+  cap "$tmp/issue-prompt" <"$tmp/issue-body"
   prompt="$prompt
 
 # $title
 
-$(cat "$tmp/issue-body")
+$(cat "$tmp/issue-prompt")
 
 $(cat "$tmp/comments")"
 fi
+
+[ -z "$DRY" ] || prompt="$prompt
+
+This is an unattended dry run; nobody will answer questions."
 
 if [ -z "$DRY$red" ]; then
   open=$(gh pr list --head "$branch" --state open --json url --jq '.[].url') || exit 2
