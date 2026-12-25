@@ -122,4 +122,8 @@ echo "8 ticket/12" >"$HUB/red"
 run 'echo "No idea"' ticket; want "nothing to repair becomes a question" "grep -q '^Question: this is red' '$HUB/commented'"
 echo "Question: what now?" >"$HUB/said"
 run 'echo x >new' ticket; want "and waits for the answer" "! grep -q 'The red one' '$HUB/prompt'"
+rm -f "$HUB/said"
+echo failure >"$HUB/main-check"
+run 'echo x >repaired' ticket; want "red default branch: stops before repairing a red pull request" "[ \$code = 1 ] && has 'is red on GitHub' && [ ! -f '$HUB/prompt' ]"
+rm -f "$HUB/main-check" "$HUB/red"
 exit $bad

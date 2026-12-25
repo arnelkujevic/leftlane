@@ -6,6 +6,7 @@ What changes for people who use Leftlane, newest first. Versions follow [Semanti
 
 - `verify.sh` checks that `AGENTS.md` is at most 30 lines and that the GitHub ruleset also enforces `deletion`, `non_fast_forward`, `dismiss_stale_reviews_on_push`, `required_review_thread_resolution` and `strict_required_status_checks_policy`.
 - `scripts/upkeep.sh` refuses to commit secret-named files (except `*.example`) and notes when a ticket changes a path under `### Do not touch`; `scripts/stop.sh`, `scripts/upkeep.sh` and `scripts/land.sh` also flag changes to `REVIEW.md`.
+- `scripts/upkeep.sh` (including red pull request repairs) and `scripts/land.sh` stop when the default branch is red on GitHub.
 - `scripts/upkeep.sh` stops before starting a new cleanup or ticket when the default branch is red on GitHub.
 - `scripts/stop.sh` and `.github/workflows/check.yml` also run `scripts/try.sh`, and `verify.sh` checks that the workflow runs it.
 - When `scripts/upkeep.sh` hits a failed agent, red check or failed second look, it saves the outputs to `.git/upkeep-last` and prints the path.

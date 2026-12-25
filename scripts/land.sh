@@ -118,6 +118,13 @@ land() {
   echo "merged      #$pr${solved:+, the agent solved a conflict, have a look: $solved}${changed:+, changed existing tests, have a look: $changed}"
 }
 
+base=$(tip)
+if [ -n "$base" ]; then
+  case $(gh api "repos/{owner}/{repo}/commits/$base/check-runs?check_name=check" --jq '(.check_runs | max_by(.id) | .conclusion?) // ""' 2>/dev/null) in
+  failure|timed_out|action_required) echo "$main is red on GitHub, fix that first"; exit 1 ;;
+  esac
+fi
+
 bad=0
 for pr; do
   case $pr in ''|*[!0-9]*) echo "not a number: $pr"; bad=$((bad + 1)); continue ;; esac

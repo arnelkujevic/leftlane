@@ -15,6 +15,7 @@ cat >"$tmp/bin/gh" <<'G'
 d=$GH/$3
 case "$1 $2" in
 "repo view") echo main ;;
+"api repos/"*check-runs*) cat "$GH/main-check" 2>/dev/null || echo success ;;
 "pr view")
   branch=$(cat "$d/branch"); sha=$(git -C "$REMOTE" rev-parse "$branch")
   case "$*" in
@@ -128,4 +129,8 @@ echo "initial" >"café.md"; git add "café.md"; git commit -qm "add café"; git 
 pr 26 "café.md" "from 26"; echo "main before 26" >"café.md"; git commit -qam "main before 26"; git push -q origin main 2>/dev/null
 out=$(AGENT="$tmp/solver" SOLVER=lazy sh "$here/scripts/land.sh" 26 2>&1)
 want "an unsolved conflict in a non-ASCII file is left" "! merged 26 && has '#26: conflicts.*contradict'"
+pr 28 o 1; echo failure >"$GH/main-check"
+out=$(sh "$here/scripts/land.sh" 28 2>&1); code=$?
+want "red default branch: stops before merging" "[ \$code = 1 ] && has 'main is red on GitHub' && ! merged 28"
+rm -f "$GH/main-check"
 exit $bad
