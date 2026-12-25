@@ -5,6 +5,7 @@ body:
     id: goal
     attributes:
       label: What should be different, and why
+      description: Inputs, edge cases and error behavior. Say what should happen, not how to code it.
     validations:
       required: true
   - type: textarea
