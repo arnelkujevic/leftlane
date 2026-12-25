@@ -327,7 +327,7 @@ else
   if rules=$(api "repos/$repo/rules/branches/$default"); then
     if echo "$rules" | jq -e 'any(.[]; .type == "pull_request") and any(.[]; .type == "required_status_checks" and any(.parameters.required_status_checks[]; .context == "check"))' >/dev/null; then
       ok "GitHub: nothing gets into $default without a pull request and a green check"
-      if [ ! -f "$project/.github/CODEOWNERS" ]; then echo "           GitHub: no CODEOWNERS, so a change to the check itself is merged like any other. Look at it yourself"
+      if ! ls "$project/.github/CODEOWNERS" "$project/CODEOWNERS" "$project/docs/CODEOWNERS" 2>/dev/null | grep -q .; then echo "           GitHub: no CODEOWNERS, so a change to the check itself is merged like any other. Look at it yourself"
       elif echo "$rules" | jq -e 'any(.[]; .type == "pull_request" and .parameters.require_code_owner_review)' >/dev/null; then ok "GitHub: the owners in CODEOWNERS have to approve"
       else you "GitHub: CODEOWNERS is there, but nobody has to approve. Turn on \"Require review from Code Owners\": https://github.com/$repo/settings/rules"; fi
     else you "GitHub: a red pull request can be merged. To change that: gh api -X POST repos/$repo/rulesets --input $here/ruleset.json"; fi

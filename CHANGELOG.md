@@ -6,6 +6,8 @@ What changes for people who use Leftlane, newest first. Versions follow [Semanti
 
 - "How to work" is shorter: only what an agent cannot know, or what a script here needs. General advice is gone.
 - The second look has to show the command and its output for each finding, or say that it was not tried.
+- `scripts/upkeep.sh` writes into the pull request if the change touches what decides what passes, such as `scripts/check.sh`.
+- The cleanup also looks for rules and scripts nobody needs any more.
 - `scripts/try.sh` also tries one thing that has to be refused.
 - For teams: `.github/CODEOWNERS` for the files that decide what passes. `verify.sh` says if nobody has to follow it, or if there is none.
 

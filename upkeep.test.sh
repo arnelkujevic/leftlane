@@ -57,6 +57,8 @@ rm "$HUB/open-upkeep-cleanup"
 # export and unset: sh on macOS keeps "A=1 run" after the function, so every later test would be a trial run
 export DRY=1 LIMIT=9; run 'echo x >new' cleanup; unset DRY LIMIT; want "a trial run opens nothing, and the check does not see its settings" "[ \$code = 0 ] && has 'would open' && ! has getcwd && [ ! -f '$HUB/created' ]"
 run 'echo "All fine"' cleanup; want "nothing to do is said" "has 'nothing to do' && [ ! -f '$HUB/created' ]"
+run 'echo "# x" >>scripts/stop.sh; mkdir .claude; echo x >.claude/a; git mv scripts/agent agent2; echo x >.agents/ü.md; echo x >new' cleanup; want "a change to what decides what passes is in the text" "grep -q 'read this first: .agents/ü.md .claude/a scripts/agent scripts/stop.sh$' '$HUB/body'"
+run 'echo x >new' cleanup; want "and only then" "[ -f '$HUB/body' ] && ! grep -q 'read this first' '$HUB/body'"
 run 'touch red' cleanup; want "red: no pull request" "[ \$code = 1 ] && has 'is red' && [ ! -f '$HUB/created' ]"
 run 'exit 3' cleanup; want "an agent that fails is said" "[ \$code = 1 ] && has 'agent failed (3)'"
 export LIMIT=1; run 'sleep 100' cleanup 2>/dev/null; unset LIMIT; want "an agent that hangs is ended" "[ \$code = 1 ]"

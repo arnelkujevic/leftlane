@@ -27,7 +27,7 @@ result=$?
 if [ $result = 0 ]; then
   rm -f "$tries"; echo "$now" >"$state/green"
   # Not forbidden, but nobody should have to find it in the diff
-  gate=$({ git diff --name-only "$main...HEAD"; git diff --name-only HEAD; git ls-files -o --exclude-standard; } 2>/dev/null |
+  gate=$({ git -c core.quotePath=false diff --no-renames --name-only "$main...HEAD"; git -c core.quotePath=false diff --no-renames --name-only HEAD; git -c core.quotePath=false ls-files -o --exclude-standard; } 2>/dev/null |
     grep -E '^(scripts/(check\.sh|try\.sh|stop\.sh|limit|agent|land\.sh|upkeep\.sh)$|opencode\.json$|\.(github|githooks|agents|claude|codex|gemini)/)' | sort -u | paste -sd ' ' -)
   [ -z "$gate" ] || say message "The check is green, but this branch changes what decides that: $gate" </dev/null
   exit 0
