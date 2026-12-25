@@ -27,13 +27,34 @@ save() {
   dir="$last/$(date +%Y%m%d-%H%M%S)-$$"
   (cd "$here/.." &&
     mkdir -p "$dir" &&
-    for f in answer err check look look.err; do
+    for f in answer err check look look.err fix.answer fix.err; do
       rm -f "$last/$f"
       [ ! -s "$tmp/$f" ] || { cp "$tmp/$f" "$dir/$f" && cp "$tmp/$f" "$last/$f"; }
     done &&
     ls -1dt "$last"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-* 2>/dev/null | tail -n +11 | while IFS= read -r old; do rm -rf "$old"; done
   ) || return 0
   echo "saved to $dir"
+}
+check_secrets() {
+  bad=$(git -c core.quotePath=false diff --cached --no-renames --diff-filter=d --name-only "$from" | grep -iE '(^|/)\.env(\..*)?$|(^|/)credentials\.json$|\.(pem|key|p12|pfx)$|(^|/)id_(rsa|ed25519)(\.pub)?$' | grep -ivE '\.example$' | paste -sd ' ' -)
+  [ -z "$bad" ] || { echo "refused secret-named file: $bad"; save; exit 1; }
+}
+run_checks() {
+  ran=''
+  for s in check try; do
+    [ -f scripts/$s.sh ] || continue
+    if ! (seconds=${CHECK_LIMIT:-600}; unset AGENT DRY LIMIT; perl "$here/limit" "$seconds" sh scripts/$s.sh) >"$tmp/check" 2>&1 </dev/null; then
+      echo "scripts/$s.sh is red, no pull request:"; tail -n 15 "$tmp/check"; save; exit 1
+    fi
+    ran="$ran${ran:+ and }scripts/$s.sh"
+  done
+}
+has_important() {
+  perl -0777 -ne '
+    if (/\b(\d+)\s+Important\b/) { exit($1 > 0 ? 0 : 1); }
+    if (/^(?:[ \t]*(?:[-*]|\d+[.)])[ \t]*)?(?:\*\*|\[)?Important(?::\*\*|\*\*[: ]|\]:|:)/m) { exit 0; }
+    exit 1;
+  ' "$1"
 }
 cap() {
   cat >"$1.raw"
@@ -93,7 +114,8 @@ if [ -z "$DRY" ]; then
 fi
 
 if [ -n "$red" ]; then
-  gh pr view "$red" --json title,body --jq '"# " + .title + "\n\n" + .body' | cap "$tmp/pr-body"
+  gh pr view "$red" --json title,body --jq '"# " + .title + "\n\n" + .body' >"$tmp/intent-body"
+  cap "$tmp/pr-body" <"$tmp/intent-body"
   printf '%s\n' "$said" | cap "$tmp/said"
   if [ "$pr_kind" = review ]; then
     {
@@ -131,6 +153,7 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
   [ -n "$issue" ] || { echo "no ticket to do"; exit 0; }
   title=$(gh issue view "$issue" --json title --jq .title) branch=ticket/$issue closes="Closes #$issue"
   gh issue view "$issue" --json body --jq .body >"$tmp/issue-body"
+  cp "$tmp/issue-body" "$tmp/intent-body"
   cap "$tmp/issue-prompt" <"$tmp/issue-body"
   prompt="$prompt
 
@@ -157,8 +180,7 @@ code=$?
 
 cd "$tmp/w" || exit 2
 git add -A
-bad=$(git -c core.quotePath=false diff --cached --no-renames --diff-filter=d --name-only "$from" | grep -iE '(^|/)\.env(\..*)?$|(^|/)credentials\.json$|\.(pem|key|p12|pfx)$|(^|/)id_(rsa|ed25519)(\.pub)?$' | grep -ivE '\.example$' | paste -sd ' ' -)
-[ -z "$bad" ] || { echo "refused secret-named file: $bad"; save; exit 1; }
+check_secrets
 if ! git diff --cached --quiet; then
   msg=$(perl -ne 'if (/\S/) { s/^\s+|\s+$//g; print substr($_, 0, 72); last }' "$tmp/answer")
   if [ -z "$msg" ]; then msg=$title
@@ -191,14 +213,37 @@ if [ "$(git rev-parse HEAD)" = "$from" ]; then
   exit
 fi
 # The check of a project must not see the settings of this script
-ran=''
-for s in check try; do
-  [ -f scripts/$s.sh ] || continue
-  if ! (seconds=${CHECK_LIMIT:-600}; unset AGENT DRY LIMIT; perl "$here/limit" "$seconds" sh scripts/$s.sh) >"$tmp/check" 2>&1 </dev/null; then
-    echo "scripts/$s.sh is red, no pull request:"; tail -n 15 "$tmp/check"; save; exit 1
+run_checks
+: >"$tmp/look"
+if review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review" ]; then
+  done=$(git rev-parse HEAD)
+  intent=''
+  [ ! -s "$tmp/intent-body" ] || intent="
+$(perl -0777 -e 'read STDIN, my $s, 4000; print $s' <"$tmp/intent-body")"
+  look="$review
+
+The change: git diff $from $done
+What it is for: $title$intent"
+  { echo; echo "## Second look"; echo; perl "$here/limit" "${LIMIT:-3600}" sh "$here/agent" "$look" 2>"$tmp/look.err" || { echo "It failed, nobody has looked at this."; touch "$tmp/look.failed"; }; } >"$tmp/look"
+  [ ! -f "$tmp/look.failed" ] || save
+  git reset -q --hard "$done" && git clean -fdq # it reports, it does not change
+  if [ ! -f "$tmp/look.failed" ] && has_important "$tmp/look"; then
+    fix_prompt="Fix the Important findings from this review, with the smallest change. Leave Nit and Pre-existing findings alone. Do not skip a test or weaken the check.
+
+$(cat "$tmp/look")"
+    perl "$here/limit" "${LIMIT:-3600}" sh "$here/agent" "$fix_prompt" >"$tmp/fix.answer" 2>"$tmp/fix.err"
+    code=$?
+    [ $code = 0 ] || { echo "the fix pass failed ($code)"; tail -n 5 "$tmp/fix.err"; save; exit 1; }
+    git add -A
+    check_secrets
+    if ! git diff --cached --quiet; then
+      git commit -q --no-verify -m "Fix review findings" || exit 1
+    fi
+    if [ "$(git rev-parse HEAD)" != "$done" ]; then
+      run_checks
+    fi
   fi
-  ran="$ran${ran:+ and }scripts/$s.sh"
-done
+fi
 said="An agent wrote this change. Green before it was pushed: $ran. No person has read it yet."
 # The agent may change the check, but nobody should have to find that in the diff. The same list as in stop.sh
 gate=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | grep -E '^(scripts/(check\.sh|try\.sh|stop\.sh|limit|agent|land\.sh|upkeep\.sh)$|(AGENTS\.md|CLAUDE\.md|CODEOWNERS|docs/CODEOWNERS|REVIEW\.md|opencode\.json)$|\.(github|githooks|agents|claude|codex|gemini)/)' | paste -sd ' ' -)
@@ -231,17 +276,6 @@ if [ -n "$issue" ] && [ -s "$tmp/issue-body" ]; then
   [ -z "$touched" ] || said="$said
 
 The ticket says not to touch this, but it changed: $touched"
-fi
-: >"$tmp/look"
-if review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review" ]; then
-  done=$(git rev-parse HEAD)
-  look="$review
-
-The change: git diff $from $done
-What it is for: $title"
-  { echo; echo "## Second look"; echo; perl "$here/limit" "${LIMIT:-3600}" sh "$here/agent" "$look" 2>"$tmp/look.err" || { echo "It failed, nobody has looked at this."; touch "$tmp/look.failed"; }; } >"$tmp/look"
-  [ ! -f "$tmp/look.failed" ] || save
-  git reset -q --hard "$done" && git clean -fdq # it reports, it does not change
 fi
 [ -z "$DRY" ] || { echo "would open a pull request:"; git diff --stat "$from" HEAD; cat "$tmp/look"; exit 0; }
 if [ -n "$red" ]; then

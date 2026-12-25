@@ -7,7 +7,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.
 mkdir -p "$tmp/bin" "$tmp/hub/issues"; export HUB=$tmp/hub AGENT=$tmp/bin/agent PATH="$tmp/bin:$PATH"
 git init -q --bare -b trunk "$tmp/remote.git"; git clone -q "$tmp/remote.git" "$tmp/p" 2>/dev/null; cd "$tmp/p" || exit 2
 git checkout -q -B trunk; mkdir scripts; cp -R "$here/.agents" .; cp -p "$here"/scripts/* scripts/; rm scripts/try.sh
-echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT" ]' >scripts/check.sh; git add .; git commit -qm base; git push -q origin trunk; git remote set-head origin -a >/dev/null
+echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT" ] && { [ -z "$CHECK_LOG" ] || echo run >>"$CHECK_LOG"; }' >scripts/check.sh; git add .; git commit -qm base; git push -q origin trunk; git remote set-head origin -a >/dev/null
 
 # gh: issues/<n> holds title and body, issues/<n>.comments one JSON list, open/<branch> an open pull request
 cat >"$tmp/bin/gh" <<'G'
@@ -45,7 +45,10 @@ esac
 G
 cat >"$tmp/bin/agent" <<'A'
 #!/bin/sh
-case "$1" in *"git diff "*) echo "$1" >"$HUB/review-prompt"; [ -z "$LOOK_FAIL" ] || { echo "review broke" >&2; exit 1; }; echo z >looked; echo "Found: line 3"; exit ;; esac
+case "$1" in
+*"git diff "*) echo "$1" >"$HUB/review-prompt"; [ -z "$LOOK_FAIL" ] || { echo "review broke" >&2; exit 1; }; echo z >looked; echo "${LOOK_OUT:-Found: line 3}"; exit ;;
+*"Important findings from this review"*) echo "$1" >"$HUB/fix-prompt"; echo run >>"$HUB/fix-calls"; eval "$FIX_DO"; exit ;;
+esac
 echo "$1" >"$HUB/prompt"; eval "$DO"
 A
 chmod +x "$tmp"/bin/*
@@ -124,6 +127,45 @@ want "a branch cannot turn off its own second look" "grep -q 'Found: line 3' '$H
 export LOOK_FAIL=1; run 'echo x >fee' cleanup; unset LOOK_FAIL
 want "a failed second look saves its stderr" "[ \$code = 0 ] && has 'saved to \.git/upkeep-last' && grep -q 'nobody has looked' '$HUB/body' && grep -q 'review broke' .git/upkeep-last/look.err"
 want "it says that an agent wrote it, and what ran" "grep -q '^An agent wrote.*pushed: scripts/check.sh\. No person' '$HUB/body'"
+rm -f "$HUB/review-prompt" "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
+echo https://example.com/3 >"$HUB/open-ticket-12"
+printf 'Big ticket\n%s\n' "$(perl -e 'print "a" x 4500')" >"$i/20"; printf '{"comments":[]}' >"$i/20.comments"
+CHECK_LOG=$HUB/check-runs; export CHECK_LOG
+run 'echo x >big' ticket
+want "the issue body reaches the review prompt, truncated to 4000 bytes" "grep -q 'What it is for: Big ticket' '$HUB/review-prompt' && [ \$(perl -0777 -ne 'print length(\$1) if /What it is for: Big ticket\n(a*)/' '$HUB/review-prompt') -eq 4000 ]"
+rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
+export LOOK_OUT='1 finding (1 Important): bug' FIX_DO='echo fixed >fixed.txt; echo "Fix bug"'
+run 'echo x >buggy' cleanup
+unset LOOK_OUT FIX_DO
+want "Important finding triggers one fix pass and re-runs check before PR" "[ \$code = 0 ] && [ -f '$HUB/created' ] && [ \$(wc -l <'$HUB/fix-calls') -eq 1 ] && [ \$(wc -l <'$HUB/check-runs') -eq 2 ] && git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -q fixed.txt"
+rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
+export LOOK_OUT='2 findings (0 Important, 2 Nit): minor things' FIX_DO='echo touched >nitfix'
+run 'echo x >ok' cleanup
+unset LOOK_OUT FIX_DO
+want "0 Important findings do not trigger the fix pass" "[ \$code = 0 ] && [ ! -f '$HUB/fix-calls' ] && [ \$(wc -l <'$HUB/check-runs') -eq 1 ] && ! git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -q nitfix"
+rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
+export LOOK_OUT='1 finding (1 Important): fix it' FIX_DO='echo "# gate" >>scripts/check.sh; mkdir -p docs; echo changed >>docs/locked.md'
+printf 'Locked ticket\nChange fee\n\n### Do not touch\n- `docs/locked.md`\n' >"$i/21"; printf '{"comments":[]}' >"$i/21.comments"
+echo https://example.com/4 >"$HUB/open-ticket-20"
+run 'echo x >fee2' ticket
+unset LOOK_OUT FIX_DO
+want "fix pass edits to gate and Do not touch files are warned in the PR body" "[ \$code = 0 ] && grep -q 'read this first: scripts/check\.sh' '$HUB/body' && grep -q 'not to touch this, but it changed: docs/locked\.md' '$HUB/body'"
+rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
+export LOOK_OUT='Important: bug' FIX_DO='echo "fix stdout"; echo "fix stderr" >&2; exit 3'
+run 'echo x >b' cleanup
+unset LOOK_OUT FIX_DO
+want "a failed fix pass saves its stdout and stderr" "[ \$code = 1 ] && has 'fix pass failed (3)' && has 'saved to \.git/upkeep-last' && grep -q 'fix stdout' .git/upkeep-last/fix.answer && grep -q 'fix stderr' .git/upkeep-last/fix.err"
+rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
+export LOOK_OUT='Important: bug' FIX_DO='touch red'
+run 'echo x >b2' cleanup
+unset LOOK_OUT FIX_DO
+want "a fix pass that turns check red opens no PR" "[ \$code = 1 ] && has 'check.sh is red' && [ ! -f '$HUB/created' ]"
+rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
+export LOOK_OUT='Important: bug' FIX_DO='touch red; git add red; git commit -qm self-commit'
+run 'echo x >b3' cleanup
+unset LOOK_OUT FIX_DO CHECK_LOG
+want "a fix pass that commits its own red change opens no PR" "[ \$code = 1 ] && has 'check.sh is red' && [ ! -f '$HUB/created' ]"
+rm -f "$i/20" "$i/20.comments" "$i/21" "$i/21.comments" "$HUB/open-ticket-20" "$HUB/open-ticket-12"
 rm .agents/review.md; git commit -qam "No second look"; git push -q origin trunk
 run 'echo x >fee' cleanup; want "without review.md there is none" "[ -f '$HUB/created' ] && ! grep -q 'Second look' '$HUB/body'"
 echo 'exit 1' >scripts/try.sh; git add .; git commit -qm try; git push -q origin trunk

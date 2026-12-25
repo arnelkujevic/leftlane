@@ -4,6 +4,7 @@ What changes for people who use Leftlane, newest first. Versions follow [Semanti
 
 ## Unreleased
 
+- `.agents/review.md` tags findings (`Important`, `Nit`, `Pre-existing`) with a leading count, skips generated files and lockfiles, and checks `AGENTS.md` drift; `scripts/upkeep.sh` passes the ticket or pull request body (up to 4000 bytes) to the reviewer and runs one fix pass on `Important` findings before re-checking.
 - `scripts/upkeep.sh` also addresses your `CHANGES_REQUESTED` reviews and inline comments on its own `ticket/*` and `upkeep/*` pull requests (up to three commits, ignoring other authors and failing closed on API errors).
 - `scripts/upkeep.sh` bounds check output (80 lines / 8000 bytes) and PR/issue bodies and comments (16000 bytes with `[truncated]`), archives the last 10 failure logs under `.git/upkeep-last`, and notes in `DRY=1` prompts that nobody will answer questions.
 - `.claude/settings.json` and `opencode.json` also deny `git push --force` / `-f`, `gh api */merge*` and `git stash clear*` (leaving `--force-with-lease` and `gh api` reads allowed).
