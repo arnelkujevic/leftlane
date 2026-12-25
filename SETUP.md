@@ -14,7 +14,7 @@ Then ask me what the files do not answer, one question at a time, each with your
 
 An empty project: ask what it will be, suggest a language, and build the smallest version that runs, with one real test. Commit that first.
 
-If there is a setup already, show me what you would keep, replace and delete. Old rules go when they repeat what the code shows, fix a mistake that no longer happens, or block something that can be undone. A ban somebody set on purpose stays.
+If there is a setup already, show me what you would keep, replace and delete. Old rules go when they repeat what the code shows, fix a mistake that no longer happens, or block something that can be undone. A ban somebody set on purpose stays. Classify every old never/always/must/don't line into a deny rule, hook, CI check, or delete it (including terse-writing rules).
 
 If the project forbids agents to edit `scripts/`, `.githooks/`, `.github/` or the folders of the agents, ask me once, with that list, if you may do it for this setup. Without my yes, change nothing there and stop.
 
@@ -55,7 +55,7 @@ If the project has git hooks already (`git config core.hooksPath`, husky), add t
 
 Put `perl scripts/limit <seconds>` in front of a step that could hang. The stop hook ends the whole check after 300 seconds. If it honestly needs longer, raise `limit` in `scripts/stop.sh` and keep it below the timeout in the agent's file.
 
-**`scripts/try.sh`** uses the project like a user: it starts the real program, does the most important thing once, shows the answer, stops what it started and fails if the answer is wrong. Then it does one thing that has to be refused, such as a wrong input, and fails if it goes through. For a library, a small program that uses it. It finds its tools the way `scripts/check.sh` does, because my shell may not have the PATH of yours. No real data, nothing outside.
+**`scripts/try.sh`** uses the project like a user: it starts the real program, does the most important thing once, shows the answer, stops what it started and fails if the answer is wrong. Then it does one thing that has to be refused, such as a wrong input, and fails if it goes through. For a library, a small program that uses it. It finds its tools the way `scripts/check.sh` does, because my shell may not have the PATH of yours. No real data, nothing outside. Isolate ports and temp state so try.sh works in a worktree; for performance work, measure before and after.
 
 **Tools:** a command line program such as `gh` before an MCP server, because a server can cost tokens in every session. Take out servers nobody needs. For each that stays, `AGENTS.md` says what it is for.
 
