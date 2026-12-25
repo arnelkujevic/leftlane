@@ -38,12 +38,15 @@ if [ $result = 0 ]; then
   exit 0
 fi
 echo try >>"$tries"
-if [ "$(wc -l <"$tries")" -gt 3 ]; then
+n=$(wc -l <"$tries" | tr -d ' ')
+if [ "$n" -gt 3 ]; then
   rm -f "$tries"
   say message "$ran is still red after three tries. This is not done." </dev/null
   exit 0
 fi
 if [ $result = 124 ]; then why="$ran did not finish in $limit seconds and was stopped. Find out what hangs before you raise the limit."
 else why="$ran is red."; fi
-tail -n 80 "$log" | tail -c 8000 | say reason "$why If the check itself is wrong or something is out of your reach, do not work around it, say what blocks you. Its last output:
+hint=''
+[ "$n" = 2 ] && hint=' Two fixes failed here. Before trying a third, state the assumption both shared and test whether it is true.'
+tail -n 80 "$log" | tail -c 8000 | say reason "$why$hint If the check itself is wrong or something is out of your reach, do not work around it, say what blocks you. Its last output:
 "

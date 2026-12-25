@@ -20,8 +20,10 @@ stop; stop; want "green: may stop, and the check runs only once" '[ -z "$a" ] &&
 echo new >file; stop; want "a new file: runs again" '[ "$(runs)" = 2 ]'
 touch red; printf 'quote " backslash \\ tab\t umlaut \303\274 colour \033[31m\nlast line\n' >out
 stop; want "red: sent back, with the output" 'is ".decision == \"block\" and (.reason | contains(\"quote \\\" backslash \\\\ tab\\t umlaut ü\") and contains(\"last line\"))"'
+want "first red try: does not ask about a shared assumption" 'is ".reason | contains(\"assumption both shared\") | not"'
 printf 'broken \377 byte\n' >out
 stop; want "output that is not UTF-8 is still valid JSON" 'is ".decision == \"block\""'
+want "second red try: asks about the shared assumption" 'is ".reason | contains(\"assumption both shared\")"'
 stop two; want "another session has tries of its own" 'is ".decision == \"block\""'
 stop; stop; want "after three tries: may stop, and says that it is red" 'is ".decision == null and (.systemMessage | contains(\"still red\"))"'
 perl -e 'print "line $_ " . ("x" x 110) . "\n" for 1..99; print "very last line\n"' >out
