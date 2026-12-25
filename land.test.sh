@@ -121,4 +121,9 @@ conflict 22 eager
 want "an agent that changes more is stopped" "! merged 22 && has '#22: .*more than that: extra'"
 conflict 23 wrong
 want "a wrong answer is caught by the check" "! merged 23 && has '#23: scripts/check.sh is red'"
+git checkout -q main; git fetch -q origin; git reset -q --hard origin/main
+echo "initial" >"café.md"; git add "café.md"; git commit -qm "add café"; git push -q origin main 2>/dev/null
+pr 26 "café.md" "from 26"; echo "main before 26" >"café.md"; git commit -qam "main before 26"; git push -q origin main 2>/dev/null
+out=$(AGENT="$tmp/solver" SOLVER=lazy sh "$here/scripts/land.sh" 26 2>&1)
+want "an unsolved conflict in a non-ASCII file is left" "! merged 26 && has '#26: conflicts.*contradict'"
 exit $bad
