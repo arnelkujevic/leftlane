@@ -47,7 +47,7 @@ If the project has git hooks already (`git config core.hooksPath`, husky), add t
 
 ## 3. Write
 
-**`scripts/check.sh`** is the only file that knows the language. It runs the tests, and format, lint and types if the project has tools for them. It works in a fresh clone, runs every step, and ends with a list of what failed. Aim for under two minutes. It is red when
+**`scripts/check.sh`** is the only file that knows the language. It runs the tests, and format, lint and types if the project has tools for them. It works in a fresh clone, runs every step, and ends with a list of what failed, and say how to fix each failure. Aim for under two minutes. It is red when
 
 - a step fails or its tool is missing
 - no test passed. Count them in the output: many runners exit 0 without a single test

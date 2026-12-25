@@ -16,17 +16,29 @@ tests() { # each prints "ok" for every test that passed. None is as bad as a fai
     [ "$(cat "$out/$t.code")" = 0 ] && grep -q '^ok' "$out/$t" || { echo "$t.test.sh is red"; return 1; }
   done
 }
-keys() { ! git ls-files -co --exclude-standard -z | xargs -0 grep -IlE '(ghp_|github_pat_|sk-ant-|AKIA)[A-Za-z0-9_-]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----'; }
+keys() {
+  found=$(git ls-files -co --exclude-standard -z | xargs -0 grep -IlE '(ghp_|github_pat_|sk-ant-|AKIA)[A-Za-z0-9_-]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----')
+  [ -z "$found" ] && return 0
+  printf '%s\n' "$found"
+  echo "Fix: remove the key from tracked/new files; keep real keys in an ignored .env and use fake placeholders in tests."
+  return 1
+}
 names() { # earlier names. The address of the repository may keep its own until it is renamed
-  ! git ls-files -co --exclude-standard | grep -iE '[r]aul|dev[-_ ]?[k]it' &&
-    ! git ls-files -co --exclude-standard -z | xargs -0 perl -ne 's{github\.com/arnelkujevic/dev[k]it-template(?![\w-])}{}g; print "$ARGV: $_" if /[r]aul|dev[-_ ]?[k]it/i' | grep .
+  found=$(
+    git ls-files -co --exclude-standard | grep -iE '[r]aul|dev[-_ ]?[k]it'
+    git ls-files -co --exclude-standard -z | xargs -0 perl -ne 's{github\.com/arnelkujevic/dev[k]it-template(?![\w-])}{}g; print "$ARGV: $_" if /[r]aul|dev[-_ ]?[k]it/i' | grep .
+  )
+  [ -z "$found" ] && return 0
+  printf '%s\n' "$found"
+  echo "Fix: replace the old repository name with Leftlane (except the repository URL)."
+  return 1
 }
 syntax() { for f in *.sh scripts/*.sh scripts/agent .githooks/*; do sh -n "$f" || return 1; done; perl -c scripts/limit; }
 links() { # files a document points to have to exist
   for f in *.md .agents/*.md; do
     [ -f "$f" ] || continue
     for l in $(grep -oE '\]\([^)#:]+[)#]' "$f" | sed 's/^](//; s/[)#]$//'); do
-      [ -e "$(dirname "$f")/$l" ] || [ -e "$l" ] || { echo "$f: $l does not exist"; return 1; }
+      [ -e "$(dirname "$f")/$l" ] || [ -e "$l" ] || { echo "$f: $l does not exist. Fix: update or remove the link in $f."; return 1; }
     done
   done
 }

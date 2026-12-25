@@ -79,4 +79,18 @@ echo '[rel](sibling.md)' >.agents/note.md; echo x >.agents/sibling.md
 echo '[root](present.md)' >.agents/note2.md
 a=$(sh -c "$links_fn; links" 2>&1); code=$?
 want "check.sh links resolves .agents/*.md links against dirname or repo root" '[ $code = 0 ]'
+
+mkdir -p "$tmp/check/scripts" "$tmp/check/.githooks"
+cp -p "$here/scripts/check.sh" "$here/scripts/limit" "$tmp/check/scripts/"
+cp -p "$here/.githooks/"* "$tmp/check/.githooks/"
+cd "$tmp/check" || exit 2
+git init -q -b main
+printf 'echo ok\n' >verify.test.sh
+for t in land stop upkeep; do cp verify.test.sh "$t.test.sh"; done
+printf '#!/bin/sh\n' >scripts/agent
+echo '[bad](missing.md)' >doc.md
+printf 'ghp_%s\n' '0123456789abcdef' >token.txt
+git add .
+a=$(sh scripts/check.sh 2>&1); code=$?
+want "check.sh prints Fix: hints for broken links and keys" '[ $code != 0 ] && printf "%s\n" "$a" | awk "/^== files with a key in them/{s=\"k\"; next} /^== links/{s=\"l\"; next} /^== /{s=\"\"} s==\"k\" && /Fix:/{k=1} s==\"l\" && /Fix:/{l=1} END{exit !(k && l)}"'
 exit $bad
