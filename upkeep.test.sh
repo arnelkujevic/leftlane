@@ -54,11 +54,12 @@ run 'echo y >new' cleanup; want "a second one after the first was closed" "[ \$c
 echo https://example.com/pull/1 >"$HUB/open-upkeep-cleanup"
 run 'echo x >new' cleanup; want "the last one is still open: nothing" "has 'still open' && [ ! -f '$HUB/prompt' ]"
 rm "$HUB/open-upkeep-cleanup"
-DRY=1 LIMIT=9 run 'echo x >new' cleanup; want "a trial run opens nothing, and the check does not see its settings" "[ \$code = 0 ] && has 'would open' && ! has getcwd && [ ! -f '$HUB/created' ]"
+# export and unset: sh on macOS keeps "A=1 run" after the function, so every later test would be a trial run
+export DRY=1 LIMIT=9; run 'echo x >new' cleanup; unset DRY LIMIT; want "a trial run opens nothing, and the check does not see its settings" "[ \$code = 0 ] && has 'would open' && ! has getcwd && [ ! -f '$HUB/created' ]"
 run 'echo "All fine"' cleanup; want "nothing to do is said" "has 'nothing to do' && [ ! -f '$HUB/created' ]"
 run 'touch red' cleanup; want "red: no pull request" "[ \$code = 1 ] && has 'is red' && [ ! -f '$HUB/created' ]"
 run 'exit 3' cleanup; want "an agent that fails is said" "[ \$code = 1 ] && has 'agent failed (3)'"
-LIMIT=1 run 'sleep 100' cleanup 2>/dev/null; want "an agent that hangs is ended" "[ \$code = 1 ]"
+export LIMIT=1; run 'sleep 100' cleanup 2>/dev/null; unset LIMIT; want "an agent that hangs is ended" "[ \$code = 1 ]"
 
 run 'echo x >new' ticket; want "no ticket" "has 'no ticket to do'"
 mine='{"author":{"login":"me"},"body":"%s"}' theirs='{"author":{"login":"stranger"},"body":"%s"}'
