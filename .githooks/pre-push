@@ -1,7 +1,7 @@
 #!/bin/sh
 # Nobody pushes to the default branch, and no key leaves, not even one that a later commit removed.
 key='(ghp_|github_pat_|sk-ant-|AKIA|xox[bp]-)[A-Za-z0-9_-]{16}|-----BEGIN [A-Z ]*PRIVATE KEY'
-has_key() { { git log --format=%B "$@"; git log --cc -U0 --no-ext-diff --no-textconv --format= "$@" | grep -a '^ *+'; } | grep -aqE -e "$key"; }
+has_key() { { git log --format=%B "$@"; git log --cc -U0 --no-ext-diff --no-textconv --no-color --format= "$@" | grep -a '^ *+'; } | grep -aqE -e "$key"; }
 default=$(git symbolic-ref -q --short "refs/remotes/$1/HEAD" 2>/dev/null || git symbolic-ref -q --short refs/remotes/origin/HEAD)
 while read -r _ new ref old; do
   case $ref in refs/heads/main|refs/heads/master|"refs/heads/${default#*/}")

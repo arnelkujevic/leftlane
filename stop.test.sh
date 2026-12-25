@@ -7,7 +7,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.
 mkdir -p "$tmp/p/scripts"; cd "$tmp/p" || exit 2
 git init -q -b main
 cp -p "$here/scripts/stop.sh" "$here/scripts/limit" scripts/
-printf 'echo x >>../runs\ncat out 2>/dev/null\n[ ! -f hang ] || sleep 1000\n[ ! -f red ]\n' >scripts/check.sh
+printf 'echo x >>../runs\ncat out 2>/dev/null\n[ ! -f ../slow ] || sleep 1\n[ ! -f hang ] || sleep 1000\n[ ! -f red ]\n' >scripts/check.sh
 git add .; git commit -qm base
 
 bad=0
@@ -31,6 +31,27 @@ git update-ref refs/remotes/origin/main HEAD; rm file; before=$(runs)
 stop; want "nothing changed since main: no check" '[ -z "$a" ] && [ "$(runs)" = "$before" ]'
 echo '# easier' >>scripts/check.sh; stop
 want "a changed check is not blocked, but named" 'is ".decision == null and (.systemMessage | contains(\"scripts/check.sh\"))"'
+mkdir -p .agents; echo a rule >.agents/a.md; git add .agents; git commit -qm rule; git update-ref refs/remotes/origin/main HEAD; git mv .agents/a.md b.md; echo x >.agents/ü.md; stop
+want "one that was renamed, and one with an umlaut, are named too" 'is ".systemMessage | contains(\".agents/a.md .agents/ü.md\")"'
+rm .agents/ü.md; git reset -q --hard
+echo x >AGENTS.md; echo x >CLAUDE.md; mkdir -p docs; echo x >docs/CODEOWNERS; stop
+want "changed rule and owner files are named too" 'is ".systemMessage | contains(\"AGENTS.md CLAUDE.md docs/CODEOWNERS\")"'
+rm -rf AGENTS.md CLAUDE.md docs; git reset -q --hard
+printf 'echo "try failed"\n[ ! -f try_hang ] || sleep 1000\n[ ! -f try_red ]\n' >scripts/try.sh
+touch try_red; stop try1
+want "red try.sh: sent back, with the output" 'is ".decision == \"block\" and (.reason | contains(\"scripts/try.sh\") and contains(\"try failed\"))"'
+rm try_red; touch try_hang; began=$(date +%s); export CHECK_LIMIT=1; stop try2
+want "try.sh that hangs is ended, and the agent told why" 'is ".reason | contains(\"scripts/try.sh did not finish in 1 seconds\")" && [ $(($(date +%s) - began)) -lt 10 ]'
+unset CHECK_LIMIT; rm try_hang; stop try3
+want "green try.sh: may stop" '[ -z "$a" ] || is ".decision == null"'
+rm scripts/try.sh
+
+touch ../slow red
+(echo '{"session_id":"race","stop_hook_active":false}' | sh scripts/stop.sh >/dev/null) &
+pid=$!; sleep 0.2; rm red; wait $pid; rm ../slow
+touch red; stop race2
+want "a file changed mid-check does not stamp the broken state as green" 'is ".decision == \"block\""'
+rm red
 
 limit() { a=$(perl scripts/limit "$@" 2>&1); code=$?; }
 limit 5 sh -c 'exit 7'; want "limit passes the exit code on" '[ $code = 7 ]'

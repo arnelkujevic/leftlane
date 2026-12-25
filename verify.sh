@@ -91,6 +91,7 @@ fi
 w=.github/workflows/check.yml
 if [ -f $w ]; then
   part "workflow runs scripts/check.sh" "grep -q 'scripts/check\.sh' $w"
+  part "workflow runs scripts/try.sh" "grep -q 'scripts/try\.sh' $w"
   part "workflow runs on pull requests" "grep -q 'pull_request' $w && ! grep -q 'pull_request_target' $w"
   part "workflow has read-only permissions" "grep -q 'permissions:' $w && ! grep -Eq ':[[:space:]]*write' $w"
   part "workflow has a timeout" "grep -q 'timeout-minutes:' $w"
@@ -327,6 +328,9 @@ else
   if rules=$(api "repos/$repo/rules/branches/$default"); then
     if echo "$rules" | jq -e 'any(.[]; .type == "pull_request") and any(.[]; .type == "required_status_checks" and any(.parameters.required_status_checks[]; .context == "check"))' >/dev/null; then
       ok "GitHub: nothing gets into $default without a pull request and a green check"
+      if ! ls "$project/.github/CODEOWNERS" "$project/CODEOWNERS" "$project/docs/CODEOWNERS" 2>/dev/null | grep -q .; then echo "           GitHub: no CODEOWNERS, so a change to the check itself is merged like any other. Look at it yourself"
+      elif echo "$rules" | jq -e 'any(.[]; .type == "pull_request" and .parameters.require_code_owner_review)' >/dev/null; then ok "GitHub: the owners in CODEOWNERS have to approve"
+      else you "GitHub: CODEOWNERS is there, but nobody has to approve. Turn on \"Require review from Code Owners\": https://github.com/$repo/settings/rules"; fi
     else you "GitHub: a red pull request can be merged. To change that: gh api -X POST repos/$repo/rulesets --input $here/ruleset.json"; fi
   elif grep -q 'Upgrade to' "$tmp/out"; then you "GitHub: a red pull request can be merged. Protection needs a public repository or a paid plan"
   else you "GitHub: cannot read the protection of $default: $(tail -n 1 "$tmp/out")"; fi

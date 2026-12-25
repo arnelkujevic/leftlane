@@ -54,13 +54,15 @@ If the project has git hooks already (`git config core.hooksPath`, husky), add t
 
 Put `perl scripts/limit <seconds>` in front of a step that could hang. The stop hook ends the whole check after 300 seconds. If it honestly needs longer, raise `limit` in `scripts/stop.sh` and keep it below the timeout in the agent's file.
 
-**`scripts/try.sh`** uses the project like a user: it starts the real program, does the most important thing once, shows the answer, stops what it started and fails if the answer is wrong. For a library, a small program that uses it. It finds its tools the way `scripts/check.sh` does, because my shell may not have the PATH of yours. No real data, nothing outside.
+**`scripts/try.sh`** uses the project like a user: it starts the real program, does the most important thing once, shows the answer, stops what it started and fails if the answer is wrong. Then it does one thing that has to be refused, such as a wrong input, and fails if it goes through. For a library, a small program that uses it. It finds its tools the way `scripts/check.sh` does, because my shell may not have the PATH of yours. No real data, nothing outside.
 
 **Tools:** a command line program such as `gh` before an MCP server, because a server can cost tokens in every session. Take out servers nobody needs. For each that stays, `AGENTS.md` says what it is for.
 
 **Second look:** before a pull request, a fresh agent reads the change and reports. It costs tokens each time. Ask me if I want it. If not, delete `.agents/review.md`.
 
-**`.github/workflows/check.yml`** installs the tools and runs `sh scripts/check.sh` on pull requests and on the default branch, in a job called `check`. Read-only, with a timeout, actions pinned to a commit, no `if:`, because a skipped job counts as passed. Start from [the one here](.github/workflows/check.yml).
+**`.github/workflows/check.yml`** installs the tools and runs `sh scripts/check.sh` and `sh scripts/try.sh` on pull requests and on the default branch, in a job called `check`. Read-only, with a timeout, actions pinned to a commit, no `if:`, because a skipped job counts as passed. Start from [the one here](.github/workflows/check.yml).
+
+**`.github/CODEOWNERS`**, only if a second person can approve pull requests. It names who has to approve a change to what decides what passes: `/scripts/`, `/.github/`, `/.githooks/`, `/.agents/`, the folders of the agents, `opencode.json`, `AGENTS.md` and `CLAUDE.md`. If I work alone, leave it out: GitHub lets nobody approve their own pull request, and yours are opened with my account. Then the stop hook names such a change, `scripts/land.sh` does not merge it, and I have to look at it myself.
 
 **`.github/dependabot.yml`** with every package manager you found and `github-actions`, monthly, grouped into one pull request each. Start from [the one here](.github/dependabot.yml).
 

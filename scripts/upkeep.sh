@@ -21,6 +21,12 @@ job=$1
 export GIT_TERMINAL_PROMPT=0
 repair="Repair the red check"
 tmp=$(mktemp -d) || exit 2
+last=$(git rev-parse --git-path upkeep-last) || exit 2
+save() {
+  (cd "$here/.." && rm -rf "$last" && mkdir -p "$last" &&
+    for f in answer err check look look.err; do [ ! -s "$tmp/$f" ] || cp "$tmp/$f" "$last/$f"; done) || return 0
+  echo "saved to $last"
+}
 trap 'cd "$here/.."; git worktree remove --force "$tmp/w" 2>/dev/null; git worktree prune; rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM
 
@@ -44,6 +50,13 @@ if [ -z "$DRY" ]; then
     case $said in Question:*) continue ;; esac
     red=$pr branch=$head start=origin/$head title=$repair; break
   done 3<"$tmp/red"
+fi
+
+if [ -z "$DRY$red" ]; then
+  base=$(git rev-parse "refs/remotes/$main")
+  case $(gh api "repos/{owner}/{repo}/commits/$base/check-runs?check_name=check" --jq '(.check_runs | max_by(.id) | .conclusion?) // ""' 2>/dev/null) in
+  failure|timed_out|action_required) echo "$main is red on GitHub, fix that first"; exit 1 ;;
+  esac
 fi
 
 if [ -n "$red" ]; then
@@ -85,7 +98,7 @@ git worktree add -q --detach "$tmp/w" "refs/remotes/$start" || exit 2
 from=$(git -C "$tmp/w" rev-parse HEAD)
 (cd "$tmp/w" && perl "$here/limit" "${LIMIT:-3600}" sh "$here/agent" "$prompt") >"$tmp/answer" 2>"$tmp/err"
 code=$?
-[ $code = 0 ] || { echo "the agent failed ($code)"; tail -n 5 "$tmp/err"; exit 1; }
+[ $code = 0 ] || { echo "the agent failed ($code)"; tail -n 5 "$tmp/err"; save; exit 1; }
 
 cd "$tmp/w" || exit 2
 git add -A
@@ -96,7 +109,7 @@ if [ "$(git rev-parse HEAD)" = "$from" ]; then
   elif [ -n "$issue" ] && grep -q '^Task: ' "$tmp/answer"; then
     # One file for each task, the title in its first line
     T=$tmp/task perl -ne 'if (s/^Task: +//) { $n++; open F, ">", sprintf "%s-%03d", $ENV{T}, $n or die } print F $_ if $n' "$tmp/answer"
-    for t in "$tmp"/task-*; do grep -q '^### Done when' "$t" || { echo "a task without \"Done when\", nothing was created: $(head -n 1 "$t")"; exit 1; }; done
+    for t in "$tmp"/task-*; do grep -q '^### Done when' "$t" || { echo "a task without \"Done when\", nothing was created: $(head -n 1 "$t")"; save; exit 1; }; done
     before=''
     for t in "$tmp"/task-*; do
       tail -n +2 "$t" >"$tmp/body"
@@ -116,19 +129,25 @@ ran=''
 for s in check try; do
   [ -f scripts/$s.sh ] || continue
   if ! (seconds=${CHECK_LIMIT:-600}; unset AGENT DRY LIMIT; perl "$here/limit" "$seconds" sh scripts/$s.sh) >"$tmp/check" 2>&1 </dev/null; then
-    echo "scripts/$s.sh is red, no pull request:"; tail -n 15 "$tmp/check"; exit 1
+    echo "scripts/$s.sh is red, no pull request:"; tail -n 15 "$tmp/check"; save; exit 1
   fi
   ran="$ran${ran:+ and }scripts/$s.sh"
 done
 said="An agent wrote this change. Green before it was pushed: $ran. No person has read it yet."
+# The agent may change the check, but nobody should have to find that in the diff. The same list as in stop.sh
+gate=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | grep -E '^(scripts/(check\.sh|try\.sh|stop\.sh|limit|agent|land\.sh|upkeep\.sh)$|(AGENTS\.md|CLAUDE\.md|CODEOWNERS|docs/CODEOWNERS|opencode\.json)$|\.(github|githooks|agents|claude|codex|gemini)/)' | paste -sd ' ' -)
+[ -z "$gate" ] || said="$said
+
+It changes what decides what passes, read this first: $gate"
 : >"$tmp/look"
-if [ -f .agents/review.md ]; then
+if review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review" ]; then
   done=$(git rev-parse HEAD)
-  look="$(cat .agents/review.md)
+  look="$review
 
 The change: git diff $from $done
 What it is for: $title"
-  { echo; echo "## Second look"; echo; perl "$here/limit" "${LIMIT:-3600}" sh "$here/agent" "$look" 2>/dev/null || echo "It failed, nobody has looked at this."; } >"$tmp/look"
+  { echo; echo "## Second look"; echo; perl "$here/limit" "${LIMIT:-3600}" sh "$here/agent" "$look" 2>"$tmp/look.err" || { echo "It failed, nobody has looked at this."; touch "$tmp/look.failed"; }; } >"$tmp/look"
+  [ ! -f "$tmp/look.failed" ] || save
   git reset -q --hard "$done" && git clean -fdq # it reports, it does not change
 fi
 [ -z "$DRY" ] || { echo "would open a pull request:"; git diff --stat "$from" HEAD; cat "$tmp/look"; exit 0; }

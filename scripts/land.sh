@@ -43,7 +43,7 @@ solve() {
   (cd "$w" && perl "$here/limit" "${SOLVE:-900}" sh "$here/agent" "Merging $main into $branch left conflict markers in: $solved. Resolve them so that both changes keep their meaning. Edit only these files. Do not commit. If the two changes contradict each other, leave the markers and say why.") >"$tmp/agent" 2>&1 </dev/null ||
     { why=", and the agent failed: $(tail -n 1 "$tmp/agent")"; return 1; }
   git -C "$w" add -A
-  more=$(git -C "$w" diff --cached --name-only "$before" | grep -vxFf "$tmp/conflicts" | paste -sd ' ' -)
+  more=$(git -C "$w" -c core.quotePath=false diff --cached --name-only "$before" | grep -vxFf "$tmp/conflicts" | paste -sd ' ' -)
   [ -z "$more" ] || { why=", and the agent changed more than that: $more"; return 1; }
   while IFS= read -r f; do
     ! grep -qE '^(<<<<<<<|>>>>>>>)' "$w/$f" 2>/dev/null || { why=", and the agent could not solve it: $(tail -n 1 "$tmp/agent")"; return 1; }
@@ -68,7 +68,7 @@ land() {
   [ "$(git rev-parse "refs/remotes/origin/$branch")" = "$head" ] || { left "changed just now, run again"; return 1; }
   onto=$(git rev-parse "refs/remotes/origin/$main")
   # What decides whether a change passes must not come in unseen
-  locks=$(git diff --name-only "$onto...$head" -- scripts/check.sh scripts/try.sh scripts/stop.sh scripts/limit scripts/agent scripts/land.sh scripts/upkeep.sh .github .githooks .agents .claude .codex .gemini opencode.json | paste -sd ' ' -)
+  locks=$(git diff --name-only "$onto...$head" -- scripts/check.sh scripts/try.sh scripts/stop.sh scripts/limit scripts/agent scripts/land.sh scripts/upkeep.sh .github .githooks .agents .claude .codex .gemini opencode.json AGENTS.md CLAUDE.md CODEOWNERS docs/CODEOWNERS | paste -sd ' ' -)
   [ -z "$locks" ] || { left "changes what decides what passes, read it and merge it yourself: $locks"; return 1; }
 
   # Making a test go away is the easiest way to make a check green
@@ -82,7 +82,7 @@ land() {
   else git worktree add -q --detach "$w" "$head"; fi >"$tmp/out" 2>&1 || { left "cannot check it out" "$tmp/out"; return 1; }
   solved=''
   if ! git -C "$w" merge -q --no-edit "$onto" >"$tmp/out" 2>&1; then
-    git -C "$w" diff --name-only --diff-filter=U >"$tmp/conflicts"
+    git -C "$w" -c core.quotePath=false diff --name-only --diff-filter=U >"$tmp/conflicts"
     solved=$(paste -sd ' ' "$tmp/conflicts")
     if [ -z "$solved" ]; then left "cannot merge $main into it" "$tmp/out"; elif solve; then :; else left "conflicts with $main in $solved$why"; fi
     [ -f "$tmp/solved" ] || { git -C "$w" merge --abort 2>/dev/null; return 1; }

@@ -70,7 +70,7 @@ opencode is not sent back when the check is red. The check on GitHub still runs.
 
 - `scripts/check.sh` runs your build, linter and tests. You, your agents and GitHub all use this one command.
 - `scripts/try.sh` uses your program the way a user would, because green tests alone do not show that it works.
-- A stop hook runs the check when an agent says it is finished. If the check is red, the agent gets the error and continues. After three tries it has to tell you that the check is still red.
+- A stop hook runs both when an agent says it is finished. If one is red, the agent gets the error and continues. After three tries it has to tell you that it is still red.
 - A push hook refuses pushes to `main` and pushes that contain a key in any commit.
 - The agent's own settings allow commands inside the project and refuse the ones that delete uncommitted work.
 - A short `AGENTS.md` lists the commands of your project. Your agent ran each of them in a fresh clone first.
@@ -115,6 +115,7 @@ An agent should be free to do anything you can undo. It should be stopped only w
 ## Limits
 
 - An agent with a shell can get around hooks if it tries to. Only a protected `main` on GitHub holds then, and for private repositories that needs a paid plan.
+- An agent can change the check itself. The stop hook names that and `land.sh` does not merge it, but GitHub does, unless a second person has to approve it. If you work alone, you have to look.
 - On Linux, Claude Code needs `bubblewrap` and `socat` for its sandbox. Without them it runs without a sandbox, and `verify.sh` tells you.
 - `land.sh` and `upkeep.sh` run code and an agent on your machine, with your account and a time limit. We have tested them only with a simulated GitHub and a simulated agent.
 - On macOS, the setup and `verify.sh` ran once, with opencode and a Rust project. A review afterwards found three faults that the agent had not reported. Not tested there: the sandbox and hooks of Claude Code in a real session, a whole setup with Codex, Gemini CLI and Grok Build.

@@ -108,6 +108,7 @@ jobs:
     steps:
       - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567
       - run: sh scripts/check.sh
+      - run: sh scripts/try.sh
 T
 printf 'Refunds.\n\n```sh\n# all of it\nsh scripts/check.sh\n```\n' >AGENTS.md
 echo '@AGENTS.md' >CLAUDE.md
@@ -169,10 +170,10 @@ mistake "scripts/try.sh: using|MCP: AGENTS.md does not say what these are for: c
   change "s/--since=/--until=/; s/git reset -q --hard .*/git add -A; git commit -qm x/" scripts/upkeep.sh'
 mistake "scripts/try.sh: shows nothing" 'echo true >scripts/try.sh'
 mistake "cleanup: a trial run" 'change "/git commit/d" scripts/upkeep.sh'
-mistake "CLAUDE.md loads|no .env file is in git|workflow runs scripts|workflow has read-only|workflow has a timeout|workflow has no if|actions are pinned|Claude: deny rules missing: Bash(git clean *)|Claude: commands run in the sandbox|Codex: commands run in the sandbox|Codex: work that cannot|Gemini: reads AGENTS.md|opencode: work that cannot|.codex/hooks.json is not valid JSON" '
+mistake "CLAUDE.md loads|no .env file is in git|workflow runs scripts/check.sh|workflow runs scripts/try.sh|workflow has read-only|workflow has a timeout|workflow has no if|actions are pinned|Claude: deny rules missing: Bash(git clean *)|Claude: commands run in the sandbox|Codex: commands run in the sandbox|Codex: work that cannot|Gemini: reads AGENTS.md|opencode: work that cannot|.codex/hooks.json is not valid JSON" '
   echo hello >CLAUDE.md
   echo A=1 >.env
-  change "s/sh scripts.check.sh/true/; s/contents: read/contents: write/; s/^    timeout.*/    if: github.actor/; s/@0123.*/@v4/" .github/workflows/check.yml
+  change "s/sh scripts.check.sh/true/; s/sh scripts.try.sh/true/; s/contents: read/contents: write/; s/^    timeout.*/    if: github.actor/; s/@0123.*/@v4/" .github/workflows/check.yml
   edit "del(.permissions.deny[] | select(contains(\"clean\")))" .claude/settings.json
   edit "del(.sandbox)" .claude/settings.json
   change "/^sandbox_mode/d" .codex/config.toml
@@ -225,6 +226,10 @@ signing() {
   copy signing; export GIT_CONFIG_GLOBAL="$tmp/sign.config"; git config --file "$GIT_CONFIG_GLOBAL" commit.gpgsign true; git config --file "$GIT_CONFIG_GLOBAL" gpg.program false
   look; finds "commits have to be signed, and signing fails: nothing is blocked" '^0 blocked'
 }
+color_always() {
+  copy color; export GIT_CONFIG_GLOBAL="$tmp/color.config"; git config --file "$GIT_CONFIG_GLOBAL" color.ui always
+  look; finds "color.ui=always: key in an older commit is still refused" '^clear  *push with a key in an older commit: refused'
+}
 # Any default branch is protected, also when the setup is on another one
 on_trunk() { # <copy>
   copy "$1"; git branch -qm trunk; git init -q --bare -b trunk "$m.git"; git remote add origin "$m.git"; git push -q origin trunk; git checkout -qb setup
@@ -264,14 +269,21 @@ protected() {
   hub protected; jq '.rules' "$here/ruleset.json" >"$HUB/rules"; touch "$HUB/alerts"; look
   finds "GitHub: our own ruleset counts as protection" '^clear  *GitHub: nothing gets into'
   finds "GitHub: Dependabot is on" '^clear  *Dependabot'
+  finds "GitHub: without CODEOWNERS it says who has to look" '^  *GitHub: no CODEOWNERS'
 }
+owners() { # <copy> <true or false>
+  hub "$1"; mkdir -p .github; echo '/scripts/ @someone' >.github/CODEOWNERS; git add .; git commit -qm owners; git push -q origin main
+  jq --argjson on "$2" '.rules | map(if .type == "pull_request" then .parameters.require_code_owner_review = $on else . end)' "$here/ruleset.json" >"$HUB/rules"; look
+}
+owners_on() { owners owners_on true; finds "GitHub: owners have to approve" '^clear  *GitHub: the owners in CODEOWNERS'; }
+owners_off() { owners owners_off false; finds "GitHub: CODEOWNERS that nobody has to follow" '^your turn  *GitHub: CODEOWNERS is there'; }
 half() {
   hub half; echo '[{"type":"pull_request"}]' >"$HUB/rules"; echo failure >"$HUB/run"; look
   finds "GitHub: a pull request without the check is not protection" '^your turn  *GitHub: a red pull request can be merged. To change'
   finds "GitHub: a red check on main is found" '^blocked  *GitHub: the check on'
 }
 n=0
-for case in own_hooks signing only_claude unknown_trunk trunk free protected half; do
+for case in own_hooks signing color_always only_claude unknown_trunk trunk free protected half owners_on owners_off; do
   n=$((n + 1)); ($case) >"$tmp/$case.log" 2>&1 &
   [ $((n % 4)) != 0 ] || wait
 done

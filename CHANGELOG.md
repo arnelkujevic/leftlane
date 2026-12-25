@@ -2,6 +2,20 @@
 
 What changes for people who use Leftlane, newest first. Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new minor version may change what the setup copies.
 
+## Unreleased
+
+- `scripts/upkeep.sh` stops before starting a new cleanup or ticket when the default branch is red on GitHub.
+- `scripts/stop.sh` and `.github/workflows/check.yml` also run `scripts/try.sh`, and `verify.sh` checks that the workflow runs it.
+- When `scripts/upkeep.sh` hits a failed agent, red check or failed second look, it saves the outputs to `.git/upkeep-last` and prints the path.
+- `scripts/upkeep.sh` reads `.agents/review.md` from the default branch, so a branch cannot weaken or turn off its own second look.
+- `scripts/stop.sh`, `scripts/upkeep.sh` and `scripts/land.sh` also flag changes to `AGENTS.md`, `CLAUDE.md`, `CODEOWNERS` and `docs/CODEOWNERS`.
+- "How to work" is shorter: only what an agent cannot know, or what a script here needs. General advice is gone.
+- The second look has to show the command and its output for each finding, or say that it was not tried.
+- `scripts/upkeep.sh` writes into the pull request if the change touches what decides what passes, such as `scripts/check.sh`.
+- The cleanup also looks for rules and scripts nobody needs any more.
+- `scripts/try.sh` also tries one thing that has to be refused.
+- For teams: `.github/CODEOWNERS` for the files that decide what passes. `verify.sh` says if nobody has to follow it, or if there is none.
+
 ## 0.1.0, 2026-12-24
 
 The first public version.
