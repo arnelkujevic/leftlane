@@ -24,6 +24,7 @@ case "$1 $2" in
   *) tail -n +2 "$HUB/issues/$3" ;;
   esac ;;
 "api repos/{owner}/{repo}/issues") echo "$4" >>"$HUB/made"; cp "${6#body=@}" "$HUB/last-body"; n=$(grep -c "" "$HUB/made"); echo "10$n 90$n" ;;
+"api repos/"*check-runs*) cat "$HUB/main-check" 2>/dev/null || echo success ;;
 "api repos/"*sub_issues | "api repos/"*blocked_by) echo "${2#*issues/} $4" >>"$HUB/links" ;;
 "api repos/"*) cat "$HUB/waits-${2##*/}" 2>/dev/null || echo 0 ;;
 "issue comment") echo "$5" >"$HUB/commented" ;;
@@ -54,6 +55,10 @@ run 'echo y >new' cleanup; want "a second one after the first was closed" "[ \$c
 echo https://example.com/pull/1 >"$HUB/open-upkeep-cleanup"
 run 'echo x >new' cleanup; want "the last one is still open: nothing" "has 'still open' && [ ! -f '$HUB/prompt' ]"
 rm "$HUB/open-upkeep-cleanup"
+echo failure >"$HUB/main-check"
+run 'echo x >new' cleanup; want "red default branch: stops before calling the agent" "[ \$code = 1 ] && has 'is red on GitHub' && [ ! -f '$HUB/prompt' ]"
+export DRY=1; run 'echo x >new' cleanup; unset DRY; want "dry run still works when default branch is red" "[ \$code = 0 ] && has 'would open'"
+rm "$HUB/main-check"
 # export and unset: sh on macOS keeps "A=1 run" after the function, so every later test would be a trial run
 export DRY=1 LIMIT=9; run 'echo x >new' cleanup; unset DRY LIMIT; want "a trial run opens nothing, and the check does not see its settings" "[ \$code = 0 ] && has 'would open' && ! has getcwd && [ ! -f '$HUB/created' ]"
 run 'echo "All fine"' cleanup; want "nothing to do is said" "has 'nothing to do' && [ ! -f '$HUB/created' ]"

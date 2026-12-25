@@ -52,6 +52,13 @@ if [ -z "$DRY" ]; then
   done 3<"$tmp/red"
 fi
 
+if [ -z "$DRY$red" ]; then
+  base=$(git rev-parse "refs/remotes/$main")
+  case $(gh api "repos/{owner}/{repo}/commits/$base/check-runs?check_name=check" --jq '(.check_runs | max_by(.id) | .conclusion?) // ""' 2>/dev/null) in
+  failure|timed_out|cancelled|action_required) echo "$main is red on GitHub, fix that first"; exit 1 ;;
+  esac
+fi
+
 if [ -n "$red" ]; then
   gh pr checks "$red" >"$tmp/checks" 2>&1 # ends with an error when one is red
   prompt="Your pull request below is red on GitHub. Find the cause and repair it, with the smallest change. Do not skip a test or weaken the check. If only its author can help, change nothing and answer with one line that starts with \`Question:\`.
