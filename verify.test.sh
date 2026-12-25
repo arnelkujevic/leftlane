@@ -172,6 +172,9 @@ mistake "scripts/try.sh: using|MCP: AGENTS.md does not say what these are for: c
   change "s/--since=/--until=/; s/git reset -q --hard .*/git add -A; git commit -qm x/" scripts/upkeep.sh'
 mistake "scripts/try.sh: shows nothing" 'echo true >scripts/try.sh'
 mistake "cleanup: a trial run" 'change "/git commit/d" scripts/upkeep.sh'
+mistake "Claude: deny rules missing: Bash(git push --force)|opencode: work that cannot" '
+  edit "del(.permissions.deny[] | select(. == \"Bash(git push --force)\"))" .claude/settings.json
+  edit "del(.permission.bash[\"git push --force\"])" opencode.json'
 mistake "CLAUDE.md loads|no .env file is in git|workflow runs scripts/check.sh|workflow runs scripts/try.sh|workflow has read-only|workflow has a timeout|workflow has no if|actions are pinned|Claude: deny rules missing: Bash(git clean *)|Claude: commands run in the sandbox|Codex: commands run in the sandbox|Codex: work that cannot|Gemini: reads AGENTS.md|opencode: work that cannot|.codex/hooks.json is not valid JSON" '
   echo hello >CLAUDE.md
   echo A=1 >.env

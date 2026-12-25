@@ -9,7 +9,17 @@
       "git checkout -- .": "deny",
       "git restore .": "deny",
       "git stash drop *": "deny",
-      "gh pr merge*": "deny"
+      "git stash clear*": "deny",
+      "gh pr merge*": "deny",
+      "gh api */merge*": "deny",
+      "git push --force": "deny",
+      "git push --force *": "deny",
+      "git push * --force": "deny",
+      "git push * --force *": "deny",
+      "git push -f": "deny",
+      "git push -f *": "deny",
+      "git push * -f": "deny",
+      "git push * -f *": "deny"
     }
   }
 }
