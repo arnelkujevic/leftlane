@@ -1,4 +1,4 @@
-Do the ticket below. For a bug, first write a test that fails because of it. What stands under "Do not touch" stays as it is.
+Do the ticket below. Write a failing test first for bugs and new behavior (add property tests for invariants where useful). What stands under "Do not touch" stays as it is.
 
 Decide small things yourself and list them at the end. If the ticket needs something only its author can answer, change nothing and answer with one line that starts with `Question:` and gives your recommendation.
 

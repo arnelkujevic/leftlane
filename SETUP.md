@@ -4,7 +4,7 @@ Instructions for the agent, whichever one you are. "I" is the person you work fo
 
 ## 1. Look, then ask
 
-Find out yourself: the languages and package managers, the commands for install, test, format, lint and types, the default branch, the CI, how it is deployed, which agents I use, what the last ten merged pull requests changed. Leave `.env` files closed.
+Find out yourself: the languages and package managers, the commands for install, test, format, lint and types, the default branch, the CI, how it is deployed, which agents I use, what the last ten merged pull requests changed. Leave .env files and ~/.claude.json closed; run git ls-files --others --ignored --exclude-standard --directory to find other secret files that need Read deny rules, and use fake values for tests.
 
 Then ask me what the files do not answer, one question at a time, each with your best guess:
 
@@ -29,7 +29,7 @@ for f in task bug epic; do cp -p <kit>/.github/ISSUE_TEMPLATE/$f.yml .github/ISS
 git remote set-head origin -a   # if there is a remote: the hooks protect its default branch
 ```
 
-Then for the agents I use, merged into what is there. Keep every setting that exists, such as `env`. If one has to go, show me each line you removed:
+Then for the agents I use, merged into what is there. Keep every setting that exists, such as `env`. Drop old allow rules that skip safety (such as Bash(git push *)), and add deny rules last in one edit so they do not block the setup itself. If one has to go, show me each line you removed:
 
 | Agent | Copy | Also |
 |---|---|---|
@@ -39,7 +39,7 @@ Then for the agents I use, merged into what is there. Keep every setting that ex
 | Grok Build | the files of Claude Code, it reads them | Trust the folder. Without my supervision: `grok --always-approve -p`, the deny list still holds |
 | opencode | `opencode.json` | Reads `AGENTS.md`. Nothing sends it back on a red check, so `verify.sh` stays red if it is the only agent |
 
-They work inside the project without asking, except Grok Build, which asks unless started as above. Grok Build and opencode get no sandbox from this setup. Locked is only what cannot be undone. Add what I named in section 1, such as a deploy, to the deny list of Claude, the rules of Codex and `opencode.json`.
+They work inside the project without asking, except Grok Build, which asks unless started as above. Grok Build and opencode get no sandbox from this setup. Locked is only what cannot be undone. Add what I named in section 1, such as a deploy, to the deny list of Claude, the rules of Codex and `opencode.json`. Bash deny rules match command text only, so start agents from the repo root, keep personal keys (`~/.ssh/**`, `~/.aws/**`) in personal settings, and give tokens minimal scope.
 
 If the project has git hooks already (`git config core.hooksPath`, husky), add the lines of `pre-push` to its own hook and take `SessionStart` out of the agent files.
 
@@ -61,7 +61,7 @@ Put `perl scripts/limit <seconds>` in front of a step that could hang. The stop 
 
 **Second look:** before a pull request, a fresh agent reads the change and reports. It costs tokens each time. Ask me if I want it. If not, delete `.agents/review.md`.
 
-**`.github/workflows/check.yml`** installs the tools and runs `sh scripts/check.sh` and `sh scripts/try.sh` on pull requests and on the default branch, in a job called `check`. Read-only, with a timeout, actions pinned to a commit, no `if:`, because a skipped job counts as passed. Start from [the one here](.github/workflows/check.yml).
+**`.github/workflows/check.yml`** installs the tools and runs `sh scripts/check.sh` and `sh scripts/try.sh` on pull requests and on the default branch, in a job called `check`. Read-only, with a timeout, actions pinned to a commit, no `if:`, because a skipped job counts as passed. Start from [the one here](.github/workflows/check.yml). Keep deploy keys in a GitHub environment restricted to the default branch, and turn off GitHub auto-merge if you run upkeep.sh.
 
 **`.github/CODEOWNERS`**, only if a second person can approve pull requests. It names who has to approve a change to what decides what passes: `/scripts/`, `/.github/`, `/.githooks/`, `/.agents/`, the folders of the agents, `opencode.json`, `AGENTS.md` and `CLAUDE.md`. If I work alone, leave it out: GitHub lets nobody approve their own pull request, and yours are opened with my account. Then the stop hook names such a change, `scripts/land.sh` does not merge it, and I have to look at it myself.
 
