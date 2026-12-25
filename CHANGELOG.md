@@ -2,6 +2,13 @@
 
 What changes for people who use Leftlane, newest first. Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new minor version may change what the setup copies.
 
+## Unreleased
+
+- "How to work" is shorter: only what an agent cannot know, or what a script here needs. General advice is gone.
+- The second look has to show the command and its output for each finding, or say that it was not tried.
+- `scripts/try.sh` also tries one thing that has to be refused.
+- For teams: `.github/CODEOWNERS` for the files that decide what passes. `verify.sh` says if nobody has to follow it, or if there is none.
+
 ## 0.1.0, 2026-12-24
 
 The first public version.

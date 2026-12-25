@@ -115,6 +115,7 @@ An agent should be free to do anything you can undo. It should be stopped only w
 ## Limits
 
 - An agent with a shell can get around hooks if it tries to. Only a protected `main` on GitHub holds then, and for private repositories that needs a paid plan.
+- An agent can change the check itself. The stop hook names that and `land.sh` does not merge it, but GitHub does, unless a second person has to approve it. If you work alone, you have to look.
 - On Linux, Claude Code needs `bubblewrap` and `socat` for its sandbox. Without them it runs without a sandbox, and `verify.sh` tells you.
 - `land.sh` and `upkeep.sh` run code and an agent on your machine, with your account and a time limit. We have tested them only with a simulated GitHub and a simulated agent.
 - On macOS, the setup and `verify.sh` ran once, with opencode and a Rust project. A review afterwards found three faults that the agent had not reported. Not tested there: the sandbox and hooks of Claude Code in a real session, a whole setup with Codex, Gemini CLI and Grok Build.

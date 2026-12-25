@@ -264,14 +264,21 @@ protected() {
   hub protected; jq '.rules' "$here/ruleset.json" >"$HUB/rules"; touch "$HUB/alerts"; look
   finds "GitHub: our own ruleset counts as protection" '^clear  *GitHub: nothing gets into'
   finds "GitHub: Dependabot is on" '^clear  *Dependabot'
+  finds "GitHub: without CODEOWNERS it says who has to look" '^  *GitHub: no CODEOWNERS'
 }
+owners() { # <copy> <true or false>
+  hub "$1"; mkdir -p .github; echo '/scripts/ @someone' >.github/CODEOWNERS; git add .; git commit -qm owners; git push -q origin main
+  jq --argjson on "$2" '.rules | map(if .type == "pull_request" then .parameters.require_code_owner_review = $on else . end)' "$here/ruleset.json" >"$HUB/rules"; look
+}
+owners_on() { owners owners_on true; finds "GitHub: owners have to approve" '^clear  *GitHub: the owners in CODEOWNERS'; }
+owners_off() { owners owners_off false; finds "GitHub: CODEOWNERS that nobody has to follow" '^your turn  *GitHub: CODEOWNERS is there'; }
 half() {
   hub half; echo '[{"type":"pull_request"}]' >"$HUB/rules"; echo failure >"$HUB/run"; look
   finds "GitHub: a pull request without the check is not protection" '^your turn  *GitHub: a red pull request can be merged. To change'
   finds "GitHub: a red check on main is found" '^blocked  *GitHub: the check on'
 }
 n=0
-for case in own_hooks signing only_claude unknown_trunk trunk free protected half; do
+for case in own_hooks signing only_claude unknown_trunk trunk free protected half owners_on owners_off; do
   n=$((n + 1)); ($case) >"$tmp/$case.log" 2>&1 &
   [ $((n % 4)) != 0 ] || wait
 done
