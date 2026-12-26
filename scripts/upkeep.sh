@@ -3,6 +3,7 @@
 #
 #   sh scripts/upkeep.sh cleanup    what .agents/cleanup.md says
 #   sh scripts/upkeep.sh ticket     your oldest open issue without a pull request, .agents/ticket.md
+#   sh scripts/upkeep.sh ticket 12  your open issue #12
 #
 # If a pull request of its own is red on GitHub, it repairs that first, three times at most, and
 # does nothing else. The same for one with a review by you that is newer than its last commit.
@@ -16,8 +17,16 @@
 # Needs git and a signed-in gh. LIMIT=3600 seconds. DRY=1 opens nothing and needs no gh.
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/.." || exit 2
-job=$1
-[ -n "$job" ] && [ "$job" != review ] && [ -f ".agents/$job.md" ] || { sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() { sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 2; }
+job=$1 requested=''
+[ -n "$job" ] && [ "$job" != review ] && [ -f ".agents/$job.md" ] || usage
+if [ "$#" -gt 1 ]; then
+  [ "$job" = ticket ] && [ "$#" = 2 ] || usage
+  case $2 in ''|*[!0-9]*) usage ;; esac
+  requested=$(echo "$2" | sed 's/^0*//')
+  [ -n "$requested" ] || usage
+  [ -z "$DRY" ] || { echo "DRY cannot take a ticket number" >&2; exit 2; }
+fi
 export GIT_TERMINAL_PROMPT=0
 repair="Repair the red check"
 address="Address review comments"
@@ -180,20 +189,38 @@ $(cat "$tmp/said")"
   fi
 elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
   # Only your own issues: in a public repository, one from a stranger would be an instruction
-  for i in $(gh issue list --author "$me" --state open --limit 200 --json number --jq 'map(.number) | sort | .[]'); do
-    [ -z "$(gh pr list --head "ticket/$i" --state open --json number --jq '.[].number')" ] || continue
+  skip() {
+    [ -n "$requested" ] || return 0
+    echo "#$i: $1"
+    exit 1
+  }
+  if [ -n "$requested" ]; then
+    i=$requested
+    status=$(gh issue view "$i" --json state,author --jq '.state + " " + .author.login') || exit 2
+    [ "${status%% *}" = OPEN ] || skip closed
+    [ "${status#* }" = "$me" ] || skip "not mine"
+    candidates=$requested
+  else
+    candidates=$(gh issue list --author "$me" --state open --limit 200 --json number --jq 'map(.number) | sort | .[]')
+  fi
+  for i in $candidates; do
+    open=$(gh pr list --head "ticket/$i" --state open --json number --jq '.[].number') || exit 2
+    [ -z "$open" ] || { skip "already has an open pull request"; continue; }
     gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | .[]" | cap "$tmp/comments"
     last_comment=$(gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"")
-    case $last_comment in Question:*) continue ;; esac
-    waits=$(gh api "repos/{owner}/{repo}/issues/$i" --jq '(.sub_issues_summary.total // 0) + (.issue_dependencies_summary.blocked_by // 0)') || exit 2
+    case $last_comment in Question:*) skip "waiting for my answer"; continue ;; esac
+    waits=$(gh api "repos/{owner}/{repo}/issues/$i" --jq '[.sub_issues_summary.total // 0, .issue_dependencies_summary.blocked_by // 0] | join(" ")') || exit 2
     split=$git_dir/upkeep-split-$i # left by a run that broke off
-    [ "$waits" = 0 ] || [ -d "$split" ] || continue
+    if [ -n "$requested" ] || [ ! -d "$split" ]; then
+      [ "${waits%% *}" = 0 ] || { skip "has sub-issues"; continue; }
+      [ "${waits#* }" = 0 ] || { skip blocked; continue; }
+    fi
     # A file with the process id in it, put there in one step, so nobody ever sees it empty
     ilock=$git_dir/upkeep-lock-ticket-$i; echo "$$" >"$ilock.$$"
     if ! ln "$ilock.$$" "$ilock" 2>/dev/null; then
       pid=$(cat "$ilock" 2>/dev/null)
       if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then rm -f "$ilock"; fi # that run is dead
-      ln "$ilock.$$" "$ilock" 2>/dev/null || { rm -f "$ilock.$$"; continue; }
+      ln "$ilock.$$" "$ilock" 2>/dev/null || { rm -f "$ilock.$$"; skip "locked by another run"; continue; }
     fi
     rm -f "$ilock.$$"
     lock=$ilock issue=$i; break
