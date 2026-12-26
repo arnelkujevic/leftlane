@@ -16,6 +16,10 @@ A smaller number only counts without a `WRONG` line.
 The offline agent counts calls and input bytes in order for a small ticket
 and its review. The repaired case adds a fix and another review.
 
+Run `sh cleanup.test.sh` to report before-and-after caller behavior for the
+offline wrapper-cleanup exercise (accepts equivalent simplifications, rejects
+dropped error codes, missing cleanup, or missing callers).
+
 A new rule has to catch something that really happened. A new lock has to protect something that cannot be undone. Shorter wins. Pull requests written with an agent are fine, as long as you have run them yourself.
 
 By sending a contribution you say that you may do so, that it is your own work or its source and license are named, and that it is released under the [MIT license](LICENSE) of this project. The [code of conduct](CODE_OF_CONDUCT.md) applies.
