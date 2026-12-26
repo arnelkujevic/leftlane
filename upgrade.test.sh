@@ -17,8 +17,8 @@ kit=$tmp/new; mkdir "$kit"
 (cd "$here" && cp -Rp VERSION update.sh snapshot.sh scripts .githooks .agents .github .claude .codex .gemini opencode.json "$kit/")
 # The commands of UPGRADE.md, as they stand there, in a shell of their own
 page() { awk -v s="## $1" '/^## / {on = $0 == s} on && /^```/ {f = !f; next} on && f' "$here/UPGRADE.md" | K=$kit perl -pe 's/<kit>/$ENV{K}/g'; }
-page "Update" >"$tmp/update"; page "Take it back" | sed 1q >"$tmp/undo"; page "Take it back" | sed 1d >"$tmp/hook"
-for f in update undo hook; do [ -s "$tmp/$f" ] || { echo "WRONG UPGRADE.md does not say how: $f"; bad=1; }; done
+page "Update" >"$tmp/update"; page "Take it back" >"$tmp/undo"
+for f in update undo; do [ -s "$tmp/$f" ] || { echo "WRONG UPGRADE.md does not say how: $f"; bad=1; }; done
 go() { sh "$tmp/$1" >"$tmp/out" 2>&1; code=$?; }
 
 # Section 2 of SETUP.md, with 0.1.0
@@ -60,7 +60,7 @@ want "a second time: nothing changes" '[ $code = 0 ] && cmp -s "$tmp/once" "$tmp
 # Taking it back
 back() { all_files | cmp -s - "$tmp/before"; }
 echo "# mine" >>scripts/land.sh; all_files >"$tmp/edited"; go undo
-want "back: a file edited after the update is named, nothing changes" '[ $code != 0 ] && grep -qx "changed since the update: scripts/land.sh" "$tmp/out" && all_files | cmp -s - "$tmp/edited"'
+want "back: a file edited after the update is named, nothing changes" '[ $code != 0 ] && grep -qx "changed since the update: scripts/land.sh" "$tmp/out" && cmp -s "$(sed -n "s/.* are in \(.*\)\. Copy yours.*/\1/p" "$tmp/out")/scripts/land.sh" "$tmp/old/scripts/land.sh" && all_files | cmp -s - "$tmp/edited"'
 cp -p "$kit/scripts/land.sh" scripts/land.sh; rm scripts/limit; all_files >"$tmp/edited"; go undo
 want "back: so is a file deleted after it" '[ $code != 0 ] && grep -qx "changed since the update: scripts/limit" "$tmp/out" && all_files | cmp -s - "$tmp/edited"'
 cp -p "$kit/scripts/limit" scripts/limit; go undo
@@ -79,10 +79,21 @@ head=$(git rev-parse HEAD); go undo
 want "back after a commit: the files are as before, the commit stays" '[ $code = 0 ] && back && [ "$(git rev-parse HEAD)" = "$head" ] && [ -f new.txt ]'
 git add scripts .githooks .agents .claude .codex .github; git commit -qm "Take the update back"
 want "the same content and modes in git" 'git diff --quiet "$before" HEAD -- . ":!new.txt" && [ -z "$(git diff --summary "$before" HEAD -- . ":!new.txt")" ]'
-want "the hook in .git is still the broken one" 'cmp -s .git/hooks/pre-push "$tmp/broken" && ! works c'
-go hook
-want "after the second line it works again" 'cmp -s .git/hooks/pre-push .githooks/pre-push && works d'
+want "the hook that git runs is the old one again, and works" 'cmp -s .git/hooks/pre-push .githooks/pre-push && works d'
 cat "$tmp/good" >"$kit/.githooks/pre-push"
+
+# What is yours stays
+echo "echo my hook" >.git/hooks/pre-push; echo "my own" >scripts/stop.sh.new; mv scripts/limit limit; ln -s ../limit scripts/limit
+all_files >"$tmp/before"; go update
+want "a link stays a link, and its file is updated" '[ $code = 0 ] && [ -L scripts/limit ] && cmp -s limit "$kit/scripts/limit"'
+go undo
+want "back: a hook of your own stays and is named, so do links and other files" '[ $code = 0 ] && back && [ -L scripts/limit ] && grep -qx "echo my hook" .git/hooks/pre-push && grep -q "^yours    .*/hooks/pre-push" "$tmp/out"'
+rm scripts/limit scripts/stop.sh.new; mv limit scripts/limit; cp -p .githooks/pre-push .git/hooks/
+
+# On a branch without the update
+all_files >"$tmp/before"; git add -A; git commit -qm "All"; git checkout -q -b with; go update; git commit -qam "Update"; git checkout -q update; go undo
+want "on another branch there is nothing to do, and nothing is forgotten" '[ $code != 0 ] && back && git checkout -q with && go undo && [ $code = 0 ] && back'
+git checkout -q -f update
 
 # An update that breaks off: cp has no space for the third new file
 mkdir "$tmp/bin"
@@ -96,13 +107,18 @@ all_files >"$tmp/before"; PATH=$tmp/bin:$PATH; go update; PATH=${PATH#*:}
 want "an update that breaks off says so, and is half done" '[ $code != 0 ] && [ "$(grep -c ^updated "$tmp/out")" = 2 ] && grep -q "take it back: .*--undo" "$tmp/out" && head -n 1 .agents/installed | grep -q "0\.1\.0" && ! back'
 all_files >"$tmp/half"; go update
 want "another update is refused until then" '[ $code != 0 ] && grep -q "take it back first" "$tmp/out" && all_files | cmp -s - "$tmp/half"'
+echo "# mine" >>scripts/limit; go undo; [ $code = 0 ] || cp -p "$(sed -n "s/.* are in \(.*\)\. Copy yours.*/\1/p" "$tmp/out")/scripts/limit" scripts/limit
 go undo
-want "it is taken back" '[ $code = 0 ] && back'
+want "it is taken back, also after an edit in between" '[ $code = 0 ] && back'
 go update
 want "and then works as if nothing had been" '[ $code = 0 ] && cmp -s "$tmp/out" "$tmp/first"'
 
-# A project in a folder of the repository
-git init -q -b main "$tmp/mono"; mkdir "$tmp/mono/sub"; git archive "$before" | tar -xf - -C "$tmp/mono/sub"; cd "$tmp/mono/sub" || exit 2
-git add .; git commit -qm base; all_files >"$tmp/before"; go update; go undo
-want "back in a subfolder" '[ $code = 0 ] && back'
+# Two projects in folders of one repository
+git init -q -b main "$tmp/mono"; mkdir -p "$tmp/mono/a/b" "$tmp/mono/a-b"
+for d in a/b a-b; do git archive "$before" | tar -xf - -C "$tmp/mono/$d"; done
+cd "$tmp/mono/a-b" || exit 2; git add ..; git commit -qm base; all_files >"$tmp/before"; go update
+cd ../a/b || exit 2; go update; go undo
+want "back in a folder of the repository" '[ $code = 0 ] && back'
+cd ../../a-b || exit 2; go undo
+want "and in the other one" '[ $code = 0 ] && back && [ -z "$(git status --porcelain ..)" ]'
 exit $bad
