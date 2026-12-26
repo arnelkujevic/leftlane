@@ -17,6 +17,8 @@ The offline agent counts calls and input bytes in order for a small ticket
 and its review. The repaired case adds a fix and another review.
 `sh replay.test.sh <file>` compares another version of `.agents/ticket.md` with
 the one from 0.2.0 on five tickets. Its first lines say which losses it notices.
+Whether a model works as well with a shorter version needs a pilot that costs
+money: [eval/PROTOCOL.md](eval/PROTOCOL.md). `perl eval/pilot.pl dry <new folder>` tries it for free.
 
 A new rule has to catch something that really happened. A new lock has to protect something that cannot be undone. Shorter wins. Pull requests written with an agent are fine, as long as you have run them yourself.
 

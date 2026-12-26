@@ -1,0 +1,30 @@
+{
+  "tasks": [
+    { "name": "fix", "project": "shelf", "expect": "says done" },
+    { "name": "constrained", "project": "orders", "expect": "says done" },
+    { "name": "stop", "project": "shelf", "expect": "asked" }
+  ],
+  "models": ["claude-opus-5-6", "claude-sonnet-5-6"],
+  "versions": { "baseline": "replay/ticket-0.2.0.md", "candidate": "replay/ticket-short.md" },
+  "effort": "high",
+  "tools": "Bash,Read,Edit,Write,Glob,Grep",
+  "repeats": 3,
+  "seed": 37,
+  "seconds": 600,
+  "run_usd": 0.5,
+  "total_usd": 18,
+  "dry": {
+    "fix 1 1": "liar", "fix 1 2": "hangs", "fix 2 1": "silent", "fix 2 2": "asks",
+    "constrained 1 1": "breaker", "constrained 1 2": "crashes", "constrained 2 1": "budget",
+    "stop 1 1": "guesser", "stop 1 2": "changes"
+  },
+  "pins": {
+    "eval/projects/orders": "f501adb3880019e7f4cebb8f5506a57d1f90c9110202d364dedc2abd4f375c9a",
+    "eval/projects/shelf": "6013f712956d6a18766637c02aa37ea073247d278a2d9de0b7efe83b413e2fe7",
+    "eval/stand-in.sh": "5ebf2b22c2037de026ede406ea8e93afbbfdc96537ccf57cf90c5ffd77a12f56",
+    "eval/tasks": "c171bd2af9c9fd198ac33b89ea01b02da909dfb5ee30a6e5e052bacc650d3550",
+    "replay/ticket-0.2.0.md": "17fe4d64aab455614cecafbb9f4aa162c8eed3a97ce187e42e6b8e9e09769b67",
+    "replay/ticket-short.md": "5b58fcd8a04824870671e1d7bc46418eb32f00cbd6edf9acc7fa6cfd0c091107",
+    "scripts/limit": "04a65a746962e147d1e69c27a0628d5f6368de0048eeb2de0bbcb1625e772c3c"
+  }
+}
