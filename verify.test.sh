@@ -156,22 +156,21 @@ if [ $# = 1 ]; then mistake "without $tool" "$no_tool"; planted; exit $failed; f
 
 # These do not get in each other's way, so they share a copy
 mistake "scripts/limit exists" 'git rm -q scripts/limit'
-mistake ".github/PULL_REQUEST_TEMPLATE.md exists" 'git rm -q .github/PULL_REQUEST_TEMPLATE.md'
-mistake "snapshot: .agents/installed is missing" 'git rm -q .agents/installed'
 mistake "snapshot: does not match what was installed: scripts/stop.sh .gemini/settings.json" '
   change "/stop.sh/d; s/^[0-9a-f]*\( .gemini\)/0123\1/" .agents/installed'
-mistake "does not work: npm run nothing" 'change "s/^sh scripts.*/&\nnpm run nothing/" AGENTS.md'
-mistake "AGENTS.md has no commands|AGENTS.md has a directory tree|AGENTS.md is over 30 lines" 'printf "hello\nsrc/\n├── main.js\n" >AGENTS.md; i=3; while [ "$i" -lt 31 ]; do i=$((i + 1)); echo "line $i" >>AGENTS.md; done'
-mistake "ticket: .github/ISSUE_TEMPLATE/bug.yml is not a valid form|ticket: the fields of task.yml do not|ticket: an epic becomes" '
+mistake "AGENTS.md has no commands|AGENTS.md has a directory tree|AGENTS.md is over 30 lines|.github/PULL_REQUEST_TEMPLATE.md exists|snapshot: .agents/installed is missing|scripts/try.sh: shows nothing" '
+  git rm -q .github/PULL_REQUEST_TEMPLATE.md .agents/installed; echo true >scripts/try.sh
+  printf "hello\nsrc/\n├── main.js\n" >AGENTS.md; i=3; while [ "$i" -lt 31 ]; do i=$((i + 1)); echo "line $i" >>AGENTS.md; done'
+mistake "ticket: .github/ISSUE_TEMPLATE/bug.yml is not a valid form|ticket: the fields of task.yml do not|ticket: an epic becomes|does not work: npm run nothing" '
+  change "s/^sh scripts.*/&\nnpm run nothing/" AGENTS.md
   change "s/label: How/lable: How/" .github/ISSUE_TEMPLATE/bug.yml
   change "s/--json body --jq .body/--json title --jq .title/; s/^    for t in .*Done when.*/    exit 0/" scripts/upkeep.sh'
 mistake "scripts/try.sh: using|MCP: AGENTS.md does not say what these are for: codexserver shop|cleanup: the agent does not hear|second look: no report" '
   echo "exit 1" >scripts/try.sh
   echo "{\"mcpServers\":{\"shop\":{}}}" >.mcp.json; echo "[mcp_servers.codexserver]" >>.codex/config.toml
   change "s/--since=/--until=/; s/git reset -q --hard .*/git add -A; git commit -qm x/" scripts/upkeep.sh'
-mistake "scripts/try.sh: shows nothing" 'echo true >scripts/try.sh'
-mistake "cleanup: a trial run" 'change "/git commit/d" scripts/upkeep.sh'
-mistake "Claude: deny rules missing: Bash(git push --force)|opencode: work that cannot" '
+mistake "cleanup: a trial run|Claude: deny rules missing: Bash(git push --force)|opencode: work that cannot" '
+  change "/git commit/d" scripts/upkeep.sh
   edit "del(.permissions.deny[] | select(. == \"Bash(git push --force)\"))" .claude/settings.json
   edit "del(.permission.bash[\"git push --force\"])" opencode.json'
 mistake "CLAUDE.md loads|no .env file is in git|workflow runs scripts/check.sh|workflow runs scripts/try.sh|workflow has read-only|workflow has a timeout|workflow has no if|actions are pinned|Claude: deny rules missing: Bash(git clean *)|Claude: commands run in the sandbox|Codex: commands run in the sandbox|Codex: work that cannot|Gemini: reads AGENTS.md|opencode: work that cannot|.codex/hooks.json is not valid JSON" '
@@ -297,19 +296,24 @@ protected() {
   finds "GitHub: Dependabot is on" '^clear  *Dependabot'
   finds "GitHub: without CODEOWNERS it says who has to look" '^  *GitHub: no CODEOWNERS'
 }
+# These only ask what is said about GitHub. Without agents, that takes a second instead of eight
+small_hub() { # <copy>
+  hub "$1"; git rm -rq .claude .codex .gemini opencode.json .agents scripts/upkeep.sh; git commit -qm "No agents"; git push -q origin main
+}
+look_small() { sh "$here/verify.sh" "$m" >"$out" 2>&1; }
 owners() { # <copy> <true or false>
-  hub "$1"; mkdir -p .github; echo '/scripts/ @someone' >.github/CODEOWNERS; git add .; git commit -qm owners; git push -q origin main
-  jq --argjson on "$2" '.rules | map(if .type == "pull_request" then .parameters.require_code_owner_review = $on else . end)' "$here/ruleset.json" >"$HUB/rules"; look
+  small_hub "$1"; mkdir -p .github; echo '/scripts/ @someone' >.github/CODEOWNERS; git add .; git commit -qm owners; git push -q origin main
+  jq --argjson on "$2" '.rules | map(if .type == "pull_request" then .parameters.require_code_owner_review = $on else . end)' "$here/ruleset.json" >"$HUB/rules"; look_small
 }
 owners_on() { owners owners_on true; finds "GitHub: owners have to approve" '^clear  *GitHub: the owners in CODEOWNERS'; }
 owners_off() { owners owners_off false; finds "GitHub: CODEOWNERS that nobody has to follow" '^your turn  *GitHub: CODEOWNERS is there'; }
 half() {
-  hub half; echo '[{"type":"pull_request"}]' >"$HUB/rules"; echo failure >"$HUB/run"; look
+  small_hub half; echo '[{"type":"pull_request"}]' >"$HUB/rules"; echo failure >"$HUB/run"; look_small
   finds "GitHub: a pull request without the check is not protection" '^your turn  *GitHub: a red pull request can be merged. To change'
   finds "GitHub: a red check on main is found" '^blocked  *GitHub: the check on'
 }
 rule_off() { # <copy> <label> <jq>
-  hub "$1"; jq "$3" "$here/ruleset.json" >"$HUB/rules"; touch "$HUB/alerts"; look
+  small_hub "$1"; jq "$3" "$here/ruleset.json" >"$HUB/rules"; touch "$HUB/alerts"; look_small
   finds "GitHub: $2 is not protection" '^your turn  *GitHub: a red pull request can be merged. To change'
 }
 no_stale() { rule_off no_stale "without dismiss_stale_reviews_on_push" '.rules | map(if .type == "pull_request" then .parameters.dismiss_stale_reviews_on_push = false else . end)'; }
