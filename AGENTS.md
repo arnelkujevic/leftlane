@@ -7,7 +7,7 @@ Docs: [VISION.md](VISION.md), [SETUP.md](SETUP.md), [ECOSYSTEM.md](ECOSYSTEM.md)
 ```sh
 # everything, about a minute
 sh scripts/check.sh
-# one part: verify, land, stop or upkeep
+# one part, here the stop hook. ls *.test.sh names the others
 sh stop.test.sh
 ```
 

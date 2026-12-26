@@ -15,6 +15,8 @@ Run `sh upkeep.test.sh | grep -E '^(prompt|WRONG) '` before and after a prompt c
 A smaller number only counts without a `WRONG` line.
 The offline agent counts calls and input bytes in order for a small ticket
 and its review. The repaired case adds a fix and another review.
+`sh replay.test.sh <file>` compares another version of `.agents/ticket.md` with
+the one from version 0.2.0 on four kinds of tickets, and names what it lost.
 
 A new rule has to catch something that really happened. A new lock has to protect something that cannot be undone. Shorter wins. Pull requests written with an agent are fine, as long as you have run them yourself.
 
