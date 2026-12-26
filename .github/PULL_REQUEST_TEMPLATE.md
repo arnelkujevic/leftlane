@@ -1,15 +1,17 @@
-**What went wrong before, or is missing**
+## Change
 
+What could a user observe before and after? Link the issue and name anything deliberately left out.
 
-**What changes for people who use it**
+## Evidence
 
+- Reproduction or failing test before the fix
+- Commands and results after the change, including the user path
+- Untested paths, environment limits and unresolved findings
 
-**How it was tested** (the command and what it said, and what was not tested)
+## Rollout
 
+Which permissions, data or checks change? Give a rollback step and say how to verify it.
 
-**What could go wrong, and how to undo it**
-
-
-- [ ] `sh scripts/check.sh` is green
-- [ ] There is a test that fails without this change
-- [ ] I have read every line myself, also if an agent wrote it
+- [ ] `sh scripts/check.sh` is green.
+- [ ] I saw the regression test fail before the fix, or explained why it does not apply.
+- [ ] I read the full diff, including changes written by an agent.

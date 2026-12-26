@@ -46,14 +46,13 @@ Any language with a command that runs its tests. Only `scripts/check.sh` knows w
 | macOS | one setup, with opencode and a Rust project. The other agents are not tested there |
 | Windows | only through WSL2, not tested |
 
-The sandbox is the one your agent brings. Leftlane turns it on and says if your machine cannot run it.
+Sandbox support depends on the client and host. Verification checks settings and selected prerequisites. Test filesystem and network restrictions separately in the actual runner. See [the team guide](TEAM.md#separate-trust-boundaries).
 
-## Optional companions
+## Optional companion
 
-Leftlane does not install these tools, and we have not tested them with it.
+Leftlane does not install this tool. We have not tested it with Leftlane.
 
 - [ast-grep](https://github.com/ast-grep/ast-grep) searches and rewrites code by its syntax. An agent can use it to find every call of a function without matching comments or text.
-- [lean-ctx](https://github.com/yvgude/lean-ctx) sits between an agent and the files it reads, and selects what the agent gets to see.
 
 ## GitHub
 
