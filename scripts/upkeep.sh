@@ -310,7 +310,8 @@ pack_comments() {
     open my $wfh, ">:raw", $out or exit 2;
     print $wfh $res;
     close $wfh or exit 2;
-  ' "$@"
+  ' "$@" 2>"$tmp/too-long"
+  case $? in 0) ;; 3) too_long ;; *) comments_failed issue "$issue" ;; esac
 }
 fit_issue_body() {
   perl -e '
@@ -344,6 +345,9 @@ fit_issue_body() {
       my ($fence_ch, $fence_len) = ("", 0);
       $cur_type = "prose"; $cur_name = ""; $cur_level = 0; $cur_text = "";
       for my $line (split /(?<=\n)/, $body) {
+        # Also after a fence that somebody forgot to close, and with the words of the epic form
+        my $must = $line =~ /^#{1,6}[ \t]+(?:The epic is )?(Done when|Do not touch)\b/i ? ucfirst lc $1 : "";
+        $fence_ch = "" if $must ne "";
         if ($fence_ch ne "") {
           $cur_text .= $line;
           $fence_ch = "" if $line =~ /^[ \t]*\Q$fence_ch\E{$fence_len,}[ \t]*\r?\n?\z/;
@@ -356,14 +360,10 @@ fit_issue_body() {
           next;
         }
         if ($line =~ /^(#{1,6})[ \t]+(.+?)[ \t]*\r?\n?\z/) {
-          my ($hashes, $heading) = ($1, $2);
-          my $lvl = length($hashes);
-          my $mname = $heading =~ /^Done when$/i ? "Done when"
-                    : $heading =~ /^Do not touch$/i ? "Do not touch"
-                    : "";
-          if ($mname ne "") {
+          my $lvl = length($1);
+          if ($must ne "") {
             $flush->();
-            $cur_type = "mandatory"; $cur_name = $mname; $cur_level = $lvl; $cur_text = $line;
+            $cur_type = "mandatory"; $cur_name = $must; $cur_level = $lvl; $cur_text = $line;
             next;
           } elsif ($cur_type eq "mandatory" && $lvl <= $cur_level) {
             $flush->();
@@ -404,7 +404,7 @@ fit_issue_body() {
             my $parts = join(", ", map { "\"$_\" ($by_name{$_} bytes)" } @order);
             print STDERR "issue #$num: mandatory sections $parts exceed $budget-byte budget\n";
           }
-          exit 1;
+          exit 3;
         }
         my $rem = $budget - $mandatory_bytes;
         my $prose_pos = 0;
@@ -452,7 +452,13 @@ fit_issue_body() {
     open my $ofh, ">:raw", $out or die "$out: $!";
     print $ofh $result;
     close $ofh or die "$out: $!";
-  ' "$1" "$2" "$3" "$4"
+  ' "$1" "$2" "$3" "$4" 2>"$tmp/too-long"
+  case $? in 0) ;; 3) too_long ;; *) cat "$tmp/too-long" >&2; exit 2 ;; esac
+}
+too_long() { # asks me, so that the next run takes another ticket instead of stopping at this one again
+  cat "$tmp/too-long" >&2
+  gh issue comment "$issue" --body "Question: $(cat "$tmp/too-long"). Shorten it, then answer here with what counts. Until then I leave this ticket alone."
+  exit 1
 }
 # A ticket that stays red would cost tokens in every run, so the third time it becomes a question
 red_here() {
@@ -592,21 +598,17 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
   [ -n "$issue" ] || { echo "no ticket to do"; exit 0; }
   [ ! -d "$split" ] || { split_epic; exit; }
   pack_comments "$tmp/issue-comments.json" "$tmp/comments" 16000 "$issue" writer
-  rc=$?
-  [ "$rc" = 0 ] || { [ "$rc" = 3 ] && exit 1 || comments_failed issue "$issue"; }
   if review_check=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review_check" ]; then
     pack_comments "$tmp/issue-comments.json" "$tmp/comments-review" 4000 "$issue" reviewer
-    rc=$?
-    [ "$rc" = 0 ] || { [ "$rc" = 3 ] && exit 1 || comments_failed issue "$issue"; }
   fi
   title=$(gh issue view "$issue" --json title --jq .title) branch=ticket/$issue closes="Closes #$issue"
   gh issue view "$issue" --json body --jq .body >"$tmp/issue-body"
   if review_check=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review_check" ]; then
-    fit_issue_body 4000 "$tmp/issue-body" "$tmp/intent-body" "$issue" || exit 1
+    fit_issue_body 4000 "$tmp/issue-body" "$tmp/intent-body" "$issue"
   else
     cp "$tmp/issue-body" "$tmp/intent-body"
   fi
-  fit_issue_body 16000 "$tmp/issue-body" "$tmp/issue-prompt" "$issue" || exit 1
+  fit_issue_body 16000 "$tmp/issue-body" "$tmp/issue-prompt" "$issue"
   prompt="$prompt
 
 # $title

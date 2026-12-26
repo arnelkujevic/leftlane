@@ -47,6 +47,22 @@ perl -e 'print "AssertionError: expected 0 errors got 1\n"; print "teardown $_ "
 stop zeroerr; want "red: AssertionError mentioning 0 errors is not masked by pass-summary guard" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"AssertionError: expected 0 errors got 1\") and contains(\"omitted\") and contains(\"assert final diag\"))"'
 perl -e 'print "--- FAIL: test handles no errors (0.01s)\n"; print "teardown $_ " . ("t" x 110) . "\n" for 1..90; print "go final diag\n"' >out
 stop noerr; want "red: --- FAIL mentioning no errors is not masked by pass-summary guard" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"--- FAIL: test handles no errors (0.01s)\") and contains(\"omitted\") and contains(\"go final diag\"))"'
+perl -e 'print "{" . ("x" x 22000) . " REAL_BUG 1}\nred: lint\n"' >out
+stop json; want "red: a long line before a short last line stays" 'is ".reason | utf8bytelength <= 8200 and contains(\"REAL_BUG 1\") and contains(\"red: lint\")"'
+perl -e 'print "{" . ("x" x 22000) . " REAL_BUG 1}\nFAIL lint\n"' >out
+stop jsonfail; want "red: a long line before a short last line stays, even if that line is a failure marker" 'is ".reason | utf8bytelength <= 8200 and contains(\"REAL_BUG 1\") and contains(\"FAIL lint\")"'
+perl -e 'print "Cart.java:14: error: cannot find REAL_BUG\n"; print "w $_ " . ("w" x 110) . "\n" for 1..90; print "FAILURE: Build failed with an exception.\n"' >out
+stop build; want "red: a closing summary does not hide the error before it" 'is ".reason | utf8bytelength <= 8200 and contains(\"REAL_BUG\") and contains(\"FAILURE: Build failed\")"'
+perl -e 'print "s $_ " . ("s" x 236) . "\n" for 1..2; print "y" x 2300 . " AssertionError: REAL_BUG\n"; print "t $_ " . ("t" x 110) . "\n" for 1..90' >out
+stop middle; want "red: a failure late in its line stays" 'is ".reason | utf8bytelength <= 8200 and contains(\"REAL_BUG\")"'
+perl -e 'print "fatal: No names found, cannot describe anything.\n"; print "a $_ " . ("a" x 110) . "\n" for 1..90; print "src/a.ts: REAL_BUG 2\n"; print "b $_ " . ("b" x 110) . "\n" for 1..40' >out
+stop early; want "red: a harmless first match leaves more room for the end" 'is ".reason | utf8bytelength <= 8200 and contains(\"No names found\") and contains(\"REAL_BUG 2\")"'
+perl -e 'print "$_:5  error  Unexpected any, use a type that says more about it\n" for 1..200; print "\n✖ 200 problems (200 errors, 0 warnings)\n"' >out
+stop lint; want "red: a match at the very end keeps what came before it" 'is ".reason | utf8bytelength <= 8200 and utf8bytelength > 7000 and contains(\"\n199:5  error\") and contains(\"200 problems\")"'
+perl -e 'print "test_x ... ok (ValueError: bad)\nError: 0, Warning: 2\nhandles Exception: ok\n"; print "p $_ " . ("p" x 110) . "\n" for 1..60; print "FAIL  real_bug: expected 1 got 2\n"; print "t $_ " . ("t" x 110) . "\n" for 1..90' >out
+stop weak; want "red: errors that passing tests print do not hide the failure" 'is ".reason | utf8bytelength <= 8200 and contains(\"FAIL  real_bug\")"'
+perl -e 'print "a.b.c." x 20000 . "\n" . "assertion x " x 6000 . "\nend\n"' >out; began=$(date +%s)
+stop slow; want "red: long lines without a failure are searched quickly" 'is ".decision == \"block\"" && [ $(($(date +%s) - began)) -lt 5 ]'
 perl -e 'print "FAIL  before_hang: assertion failed\n"; print "teardown $_ " . ("t" x 110) . "\n" for 1..90; print "waiting before hang\n"' >out
 rm red; touch hang; began=$(date +%s); export CHECK_LIMIT=1; stop three
 want "a check that hangs is ended, and the agent told why" 'is ".reason | contains(\"did not finish in 1 seconds\")" && [ $(($(date +%s) - began)) -lt 10 ]'

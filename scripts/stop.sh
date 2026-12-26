@@ -27,14 +27,22 @@ excerpt() { # keeps <= 8000 bytes; if longer, keeps the first failure, a gap mar
       $i++ while $i < length($s) && $i < length($s) - $n + 4 && (ord(substr($s, $i, 1)) & 0xc0) == 0x80;
       substr($s, $i);
     }
-    sub fail_pos {
-      my ($l) = @_;
+    sub end_part { # the last bytes, from the start of a line if one begins early enough
+      my ($n, $limit) = @_; my $t = tail_utf8($raw, $n);
+      my $at = length($raw) - length($t); return $t if $at < 1;
+      my $half = $at + length($t) / 2;
+      $limit = $half unless defined $limit && $limit < $half;
+      my $nl = index($raw, "\n", $at - 1) + 1;
+      $nl && $nl <= $limit ? substr($raw, $nl) : $t;
+    }
+    sub fail_pos { # words that passing tests print too count only if nothing clearer is there
+      my ($l, $weak) = @_;
       (my $c = $l) =~ s/\e\[[0-9;]*[A-Za-z]//g;
       return -1 if $c =~ /^\s*(?:ok\s|PASS\b|(?:✓|✔)\s)/;
-      for my $re (
+      for my $re ($weak ? qr/(?:Exception|[a-z]Error|(?<![A-Za-z])Error|\berror\s+[A-Z]+[0-9]+|\b(?:error|fatal)(?:\[[^\]]+\])?):(?!\s*0(?:\s*[,;)]|\s*$))/ : (
         qr/^\s*(?:(?:FAIL(?:ED|URE)?|ERROR|FATAL)\b(?!\s*[:=]\s*0(?:\s*[,;)]|\s*$))|WRONG\b|not ok\b|---\s*FAIL\b|(?:✕|✖|✗|✘|×)\s|E\s{2,})/,
-        qr/\b(?:AssertionError|Assertion\s+failed|assertion\b[^\n]*\bfailed|Traceback \(most recent call last\)|panicked at|panic:|[A-Za-z0-9_.]*Exception:|(?:FAIL|FAILED|FAILURE|ERROR|FATAL):(?!\s*0(?:\s*[,;)]|\s*$))|(?:error|fatal)(?:\[[^\]]+\])?:(?!\s*0(?:\s*[,;)]|\s*$)))/,
-      ) {
+        qr/\b(?:AssertionError|Assertion\s+failed|assertion\b[^\n]{0,200}\bfailed|Traceback \(most recent call last\)|panicked at|panic:|(?:FAIL|FAILED|FAILURE|ERROR|FATAL):(?!\s*0(?:\s*[,;)]|\s*$)))/,
+      )) {
         if ($l =~ $re) { return $-[0]; }
         if ($c =~ $re) { return 0; }
       }
@@ -45,15 +53,18 @@ excerpt() { # keeps <= 8000 bytes; if longer, keeps the first failure, a gap mar
     }
     my @lines = split /(?<=\n)/, $raw;
     my ($off, $hit, $hit_off, $hit_pos, @offs) = (0, undef, 0, 0);
-    for my $i (0 .. $#lines) {
-      $offs[$i] = $off;
-      my $p = fail_pos($lines[$i]);
-      if ($p >= 0) { $hit = $i; $hit_off = $off; $hit_pos = $p; last; }
-      $off += length($lines[$i]);
+    for my $weak (0, 1) {
+      last if defined $hit && length($raw) - $hit_off > 5000; # else the end shows it, often only a summary
+      $off = 0;
+      for my $i (0 .. $#lines) {
+        $offs[$i] = $off;
+        my $p = fail_pos($lines[$i], $weak);
+        if ($p >= 0) { $hit = $i; $hit_off = $off; $hit_pos = $p; last; }
+        $off += length($lines[$i]);
+      }
     }
     if (!defined $hit) {
-      my $tail = tail_utf8($raw, $max - 40);
-      $tail =~ s/\A[^\n]*\n// if length($tail) < length($raw) && $tail =~ /\n./s;
+      my $tail = end_part($max - 40);
       my $om = length($raw) - length($tail);
       print "... [omitted $om bytes] ...\n" . $tail;
       exit 0;
@@ -63,27 +74,27 @@ excerpt() { # keeps <= 8000 bytes; if longer, keeps the first failure, a gap mar
       last if ($hit_off - $offs[$j]) > 500;
       $start = $offs[$j];
     }
-    if (length($lines[$hit]) > 3900 && $hit_pos > 1800) {
+    if ($hit_pos > 1800) {
       $start = $hit_off + $hit_pos - 200;
       $start = $hit_off if $start < $hit_off;
       $start++ while $start < length($raw) && (ord(substr($raw, $start, 1)) & 0xc0) == 0x80;
     }
-    my $lead = $start > 0 ? "... [omitted $start bytes] ...\n" : "";
-    my $rest = substr($raw, $start);
-    if (length($lead) + length($rest) <= $max) {
-      print $lead . $rest;
+    if (length($raw) - $start <= $max - 40) { # near the end: use all of the space for what came before it
+      my $tail = end_part($max - 40, $start);
+      print "... [omitted " . (length($raw) - length($tail)) . " bytes] ...\n" . $tail;
       exit 0;
     }
+    my $lead = $start > 0 ? "... [omitted $start bytes] ...\n" : "";
+    my $rest = substr($raw, $start);
     my $avail = $max - length($lead) - 45;
-    my $hmax = int($avail / 2);
+    my $hmax = int($avail / 3); # the first match is a guess, so the end gets more
     my $tmax = $avail - $hmax;
     my $head = head_utf8($rest, $hmax);
     my $min_end = ($hit_off + length($lines[$hit])) - $start;
     if ($min_end <= length($head) && $head =~ /\A(.*\n)/s && length($1) >= $min_end) {
       $head = $1;
     }
-    my $tail = tail_utf8($raw, $tmax);
-    $tail =~ s/\A[^\n]*\n// if length($tail) < length($raw) && $tail =~ /\n./s;
+    my $tail = end_part($tmax);
     my $om = (length($raw) - length($tail)) - ($start + length($head));
     my $gap = ($head =~ /\n\z/ ? "" : "\n") . "... [omitted $om bytes] ...\n";
     print $lead . $head . $gap . $tail;

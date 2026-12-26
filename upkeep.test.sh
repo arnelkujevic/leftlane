@@ -487,7 +487,7 @@ want "multibyte boundary keeps both for writer and omits earlier comment cleanly
 printf 'Huge reply\nInitial body\n' >"$i/24"
 perl -MJSON::PP -e 'print encode_json({comments => [{author => {login => "me"}, body => "z" x 16001}]})' >"$i/24.comments"
 run 'echo x >huge' ticket 24
-want "latest reply over 16000 bytes stops before starting work" "[ \$code = 1 ] && has 'too large' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-24 ]"
+want "latest reply over 16000 bytes stops before starting work and asks me" "[ \$code = 1 ] && grep -q '^Question: latest comment on issue #24 is too large' '$HUB/commented' && has 'too large' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-24 ]"
 perl -MJSON::PP -e 'print encode_json({comments => [{author => {login => "me"}, body => "\x{fc}" x 2001}]})' >"$i/24.comments"
 run 'echo x >huge' ticket 24
 want "multibyte latest reply over 4000 bytes stops before starting work" "[ \$code = 1 ] && has 'too large' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-24 ]"
@@ -537,7 +537,18 @@ echo '{"comments":[]}' >"$i/30.comments"
 rm -f "$HUB/review-prompt"
 run 'echo x >blank30' ticket 30
 want "leading blank lines do not push trailing omission notice over 4000-byte budget" "[ \$code = 0 ] && [ \$(perl -0777 -ne 'print length(\$1) if /What it is for: Blank lead ticket\n(.*)/s' '$HUB/review-prompt') -le 4000 ] && grep -q 'omitted' '$HUB/review-prompt'"
-rm -f "$i/24" "$i/24.comments" "$i/26" "$i/26.comments" "$i/27" "$i/27.comments" "$i/28" "$i/28.comments" "$i/29" "$i/29.comments" "$i/30" "$i/30.comments"
+# In the queue: the oldest one is too long, asks once, and the next run goes on to the ticket after it
+printf 'Oldest and too long\n### Done when\n%s\n' "$(perl -e 'print "d" x 4100')" >"$i/1"; echo '{"comments":[]}' >"$i/1.comments"
+run 'echo x >queue' ticket
+want "a ticket that is too long asks me" "[ \$code = 1 ] && [ ! -f '$HUB/prompt' ] && grep -q '^Question: issue #1: .*Done when.*4000-byte' '$HUB/commented'"
+printf "{\"comments\":[$mine]}" "Question: too long" >"$i/1.comments"
+run 'echo x >queue' ticket
+want "and the next run takes another one" "[ \$code = 0 ] && [ -f '$HUB/created' ] && ! grep -q 'head ticket/1 ' '$HUB/created'"
+rm -f "$i/1" "$i/1.comments"
+printf 'Epic with an open fence\n### What the whole should achieve, and why\n```\n%s\n\n### The epic is done when\n- EPIC_31\n\n### Do not touch:\n- TOUCH_31\n' "$(perl -e 'print "x" x 17000')" >"$i/31"; echo '{"comments":[]}' >"$i/31.comments"
+rm -f "$HUB/review-prompt"; run 'echo x >epic31' ticket 31
+want "an open fence, the words of the epic form and a colon hide neither section" "[ \$code = 0 ] && ! for f in prompt review-prompt; do grep -q '^### The epic is done when' '$HUB/'\$f && grep -q EPIC_31 '$HUB/'\$f && grep -q TOUCH_31 '$HUB/'\$f || echo no; done | grep -q no"
+rm -f "$i/31" "$i/31.comments" "$i/24" "$i/24.comments" "$i/26" "$i/26.comments" "$i/27" "$i/27.comments" "$i/28" "$i/28.comments" "$i/29" "$i/29.comments" "$i/30" "$i/30.comments"
 git rm -q .agents/review.md; git commit -qm "No second look"; git push -q origin trunk
 run 'echo x >fee' cleanup; want "without review.md there is none" "[ -f '$HUB/created' ] && ! grep -q 'Second look' '$HUB/body'"
 want "a disabled review is recorded" 'recorded "cleanup  opened off none"'

@@ -8,6 +8,8 @@ What changes for people who use Leftlane, newest first. Versions follow [Semanti
 - `sh <kit>/update.sh --undo .` takes the last update back, also after a commit or if it broke off. [UPGRADE.md](UPGRADE.md) says what it does not bring back.
 - The setup gives each rule it keeps in `AGENTS.md` a short reason.
 - `verify.sh` also finds processes left behind by a check where `ps` is not allowed, such as in the sandbox of Codex.
+- The stop hook keeps the error when a check prints very long lines, and no longer hangs on them.
+- If a ticket is too long for the agents, `upkeep.sh` asks you to shorten it and goes on with the next one.
 
 ## 0.2.0, 2026-12-26
 
