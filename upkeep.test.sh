@@ -349,7 +349,16 @@ printf 'Too long both\nIntro\n\n### Done when\n%s\n\n### Do not touch\n%s\n' "$(
 echo '{"comments":[]}' >"$i/27.comments"
 run 'echo x >over' ticket 27
 want "combined oversized mandatory sections stop before agent, name both, leave no lock" "[ \$code = 1 ] && has 'Done when' && has 'Do not touch' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-27 ]"
-rm -f "$i/24" "$i/24.comments" "$i/26" "$i/26.comments" "$i/27" "$i/27.comments"
+printf 'Inline code ticket\n```inline code```\n%s\n\n### Done when\n- DONE_INLINE_28\n\n### Do not touch\n- TOUCH_INLINE_28\n' "$(perl -e 'print "x" x 17000')" >"$i/28"
+echo '{"comments":[]}' >"$i/28.comments"
+rm -f "$HUB/review-prompt"
+run 'echo x >inline28' ticket 28
+want "leading inline triple-backtick span does not hide Done when or Do not touch" "[ \$code = 0 ] && [ \"\$(grep -c 'DONE_INLINE_28' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_INLINE_28' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'DONE_INLINE_28' '$HUB/review-prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_INLINE_28' '$HUB/review-prompt')\" = 1 ]"
+printf 'Notice overflow\n%s\n\n### Done when\n%s\n' "$(perl -e 'print "p" x 200')" "$(perl -e 'print "d" x 3975')" >"$i/29"
+echo '{"comments":[]}' >"$i/29.comments"
+run 'echo x >over' ticket 29
+want "mandatory section overflowing only with omission notice mentions omission notice" "[ \$code = 1 ] && has 'Done when' && has 'omission notice' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-29 ]"
+rm -f "$i/24" "$i/24.comments" "$i/26" "$i/26.comments" "$i/27" "$i/27.comments" "$i/28" "$i/28.comments" "$i/29" "$i/29.comments"
 git rm -q .agents/review.md; git commit -qm "No second look"; git push -q origin trunk
 run 'echo x >fee' cleanup; want "without review.md there is none" "[ -f '$HUB/created' ] && ! grep -q 'Second look' '$HUB/body'"
 want "a disabled review is recorded" 'recorded "cleanup  opened off none"'

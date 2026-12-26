@@ -187,7 +187,7 @@ fit_issue_body() {
           $fence_ch = "" if $line =~ /^[ \t]*\Q$fence_ch\E{$fence_len,}[ \t]*\r?\n?\z/;
           next;
         }
-        if ($line =~ /^[ \t]*(`{3,}|~{3,})/) {
+        if ($line =~ /^[ \t]*(`{3,})[^`]*\z/ || $line =~ /^[ \t]*(~{3,})/) {
           $fence_ch = substr($1, 0, 1);
           $fence_len = length($1);
           $cur_text .= $line;
@@ -235,6 +235,9 @@ fit_issue_body() {
           my @over = grep { $by_name{$_} > $budget } @order;
           if (@over == 1) {
             print STDERR "issue #$num: \"$over[0]\" section ($by_name{$over[0]} bytes) exceeds $budget-byte budget\n";
+          } elsif ($mandatory_bytes <= $budget) {
+            my $parts = join(", ", map { "\"$_\" ($by_name{$_} bytes)" } @order);
+            print STDERR "issue #$num: mandatory sections $parts plus omission notice ($min_prose bytes) exceed $budget-byte budget\n";
           } else {
             my $parts = join(", ", map { "\"$_\" ($by_name{$_} bytes)" } @order);
             print STDERR "issue #$num: mandatory sections $parts exceed $budget-byte budget\n";
