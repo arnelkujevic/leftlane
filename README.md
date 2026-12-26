@@ -43,6 +43,8 @@ and follow its SETUP.md for this project.
 
 It is made for any language, and for new and existing projects. You need `git`, `perl`, `jq` and a POSIX shell, on Windows through WSL2. Read the [disclaimer](DISCLAIMER.md) before you use it on something that matters.
 
+Later, `sh <kit>/update.sh .` in your project brings the files you have not changed up to a new version. `<kit>` is a fresh clone of this repository.
+
 If you have a question about Leftlane, click the Copilot icon at the top right of this page on GitHub and ask. You need a GitHub account with Copilot, and the free plan is enough.
 
 ## How it works

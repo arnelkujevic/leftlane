@@ -2,34 +2,39 @@
 
 What changes for people who use Leftlane, newest first. Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new minor version may change what the setup copies.
 
-## Unreleased
+## 0.2.0, 2026-12-26
 
-- `.agents/review.md` tags findings (`Important`, `Nit`, `Pre-existing`) with a leading count, skips generated files and lockfiles, and checks `AGENTS.md` drift; `scripts/upkeep.sh` passes the ticket or pull request body (up to 4000 bytes) to the reviewer and runs one fix pass on `Important` findings. If that fails, the change opens as it was, with the findings.
-- `scripts/upkeep.sh` takes a per-issue lock (reclaiming stale PIDs) when selecting tickets, and if splitting an epic breaks off, the next run goes on where it stopped.
-- `verify.sh` rejects directory trees in `AGENTS.md`, and `SETUP.md` stops asking for duplicated project purpose or generic `"How to work"` boilerplate in `AGENTS.md`.
-- `scripts/check.sh` prints `Fix:` hints when `keys`, `names` or `links` fail, and `SETUP.md` asks target checks to say how to fix each failure.
-- `scripts/stop.sh` asks the agent to state and test the assumption shared by both failed fixes on the third red stop in a row.
-- `scripts/upkeep.sh` checks added or modified test files against the base commit and warns in the pull request body when `scripts/check.sh` also passes without the code change.
-- `scripts/upkeep.sh` also works on your reviews of its own pull requests, if they are newer than the last commit. Reviews by others are ignored.
-- `update.sh` refreshes unchanged Leftlane defaults from a newer kit while keeping project edits, then updates `.agents/installed`.
-- `scripts/upkeep.sh` bounds check output (80 lines / 8000 bytes) and PR/issue bodies and comments (16000 bytes with `[truncated]`), archives the last 10 failure logs under `.git/upkeep-last`, and notes in `DRY=1` prompts that nobody will answer questions.
-- `.claude/settings.json` and `opencode.json` also deny `git push --force` / `-f`, `gh api */merge*` and `git stash clear*` (leaving `--force-with-lease` and `gh api` reads allowed).
-- `SETUP.md` copies `.github/PULL_REQUEST_TEMPLATE.md` (included in `snapshot.sh` and checked by `verify.sh`), and `scripts/check.sh` also checks local links in `.agents/*.md`.
-- `scripts/limit` sets `LIMIT_DEADLINE` (epoch seconds) for child processes, `scripts/upkeep.sh` tells the agent how many minutes it has, and `scripts/upkeep.sh` uses the first non-empty line of the agent's answer as the commit subject (prefixed with `Repair the red check: ` for repairs).
-- `verify.sh` checks that `AGENTS.md` is at most 30 lines and that the GitHub ruleset also enforces `deletion`, `non_fast_forward`, `dismiss_stale_reviews_on_push`, `required_review_thread_resolution` and `strict_required_status_checks_policy`.
-- `scripts/upkeep.sh` refuses to commit secret-named files (except `*.example`) and notes when a ticket changes a path under `### Do not touch`; `scripts/stop.sh`, `scripts/upkeep.sh` and `scripts/land.sh` also flag changes to `REVIEW.md`.
-- `scripts/upkeep.sh` (including red pull request repairs) and `scripts/land.sh` stop when the default branch is red on GitHub.
-- `scripts/upkeep.sh` stops before starting a new cleanup or ticket when the default branch is red on GitHub.
-- `scripts/stop.sh` and `.github/workflows/check.yml` also run `scripts/try.sh`, and `verify.sh` checks that the workflow runs it.
-- When `scripts/upkeep.sh` hits a failed agent, red check or failed second look, it saves the outputs to `.git/upkeep-last` and prints the path.
-- `scripts/upkeep.sh` reads `.agents/review.md` from the default branch, so a branch cannot weaken or turn off its own second look.
-- `scripts/stop.sh`, `scripts/upkeep.sh` and `scripts/land.sh` also flag changes to `AGENTS.md`, `CLAUDE.md`, `CODEOWNERS` and `docs/CODEOWNERS`.
-- "How to work" is shorter: only what an agent cannot know, or what a script here needs. General advice is gone.
-- The second look has to show the command and its output for each finding, or say that it was not tried.
-- `scripts/upkeep.sh` writes into the pull request if the change touches what decides what passes, such as `scripts/check.sh`.
-- The cleanup also looks for rules and scripts nobody needs any more.
-- `scripts/try.sh` also tries one thing that has to be refused.
-- For teams: `.github/CODEOWNERS` for the files that decide what passes. `verify.sh` says if nobody has to follow it, or if there is none.
+Update an installed setup with `sh <kit>/update.sh .`, where `<kit>` is a fresh copy of this repository. It replaces only the files your project has not changed, names the ones it kept, and adds no new ones. Look at the diff, then commit it.
+
+### New
+
+- `scripts/upkeep.sh` works on your reviews of its own pull requests. Reviews by others are ignored.
+- It gives important findings of the second look back to the agent once. If that fails, the change opens as it was, with the findings.
+- It locks a ticket, so that two runs do not take the same one. If splitting an epic breaks off, the next run goes on where it stopped.
+- It says in the pull request if changed tests also pass without the change, if the change touches what the ticket said not to touch, and if it touches what decides what passes.
+- It saves what went wrong to `.git/upkeep-last`, and keeps the last ten failures.
+- The setup copies a pull request template. For teams there is `.github/CODEOWNERS` for the files that decide what passes.
+
+### Safer
+
+- Agents may not force a push, merge through `gh api` or run `git stash clear`. `--force-with-lease` stays allowed.
+- `scripts/upkeep.sh` commits no files with names of secrets, such as `.env` or `*.pem`.
+- It reads `.agents/review.md` from the default branch, so that a branch cannot switch off its own review.
+- `scripts/upkeep.sh` and `scripts/land.sh` stop when the default branch is red on GitHub.
+- The stop hook and CI also run `scripts/try.sh`. The stop hook names more files that decide what passes, such as `AGENTS.md` and `CODEOWNERS`.
+- `verify.sh` checks more of the GitHub rules, that `AGENTS.md` has at most 30 lines and no folder tree, that CI runs `scripts/try.sh`, and for teams the code owners.
+
+### Changed
+
+- `AGENTS.md` holds only what an agent cannot know. The general advice on how to work is gone.
+- The second look counts and tags its findings, and shows the command and output for each one.
+- After two failed fixes, the stop hook asks the agent which assumption both shared.
+- Long logs and texts are cut before they go to the agent. It also hears how many minutes it has.
+- The cleanup also looks for rules and scripts that nobody needs any more.
+
+### Fixed
+
+- The tests pass on macOS, and run there for every pull request.
 
 ## 0.1.0, 2026-12-24
 
