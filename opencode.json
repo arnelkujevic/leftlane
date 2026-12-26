@@ -4,12 +4,35 @@
     "bash": {
       "*": "allow",
       "git *--no-verify*": "deny",
+      "git commit -n": "deny",
+      "git commit -n *": "deny",
+      "git commit -nm *": "deny",
+      "git commit -anm *": "deny",
+      "git commit * -n": "deny",
+      "git commit -na*": "deny",
+      "git commit -a -n *": "deny",
       "git * --hard*": "deny",
       "git clean *": "deny",
       "git checkout -- .": "deny",
       "git restore .": "deny",
       "git stash drop *": "deny",
-      "gh pr merge*": "deny"
+      "git stash clear*": "deny",
+      "gh pr merge*": "deny",
+      "gh api */merge*": "deny",
+      "gh api *mergePullRequest*": "deny",
+      "sh scripts/land.sh*": "deny",
+      "bash scripts/land.sh*": "deny",
+      "scripts/land.sh*": "deny",
+      "./scripts/land.sh*": "deny",
+      "git push --force": "deny",
+      "git push --force *": "deny",
+      "git push * --force": "deny",
+      "git push * --force *": "deny",
+      "git push * +*": "deny",
+      "git push -f": "deny",
+      "git push -f *": "deny",
+      "git push * -f": "deny",
+      "git push * -f *": "deny"
     }
   }
 }

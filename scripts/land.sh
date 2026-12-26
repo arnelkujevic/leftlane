@@ -15,7 +15,7 @@
 
 [ $# -gt 0 ] || { sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 2; }
 # Merging is a decision of a person. A request, not a lock: an agent can unset this.
-[ -z "$CLAUDECODE$CODEX_THREAD_ID$GEMINI_CLI" ] || { echo "land.sh merges, so a person starts it, not an agent."; exit 2; }
+[ -z "$CLAUDECODE$CODEX_THREAD_ID$GEMINI_CLI$OPENCODE" ] || { echo "land.sh merges, so a person starts it, not an agent."; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 export GIT_TERMINAL_PROMPT=0 # a question nobody sees would hang
 for t in git gh perl; do command -v $t >/dev/null || { echo "$t is missing"; exit 2; }; done
@@ -33,7 +33,7 @@ left() { echo "left        #$pr: $1"; [ -z "$2" ] || tail -n "${3:-15}" "$2" | s
 tip() { git ls-remote origin "refs/heads/$main" | cut -f1; }
 
 # Files that hold tests. Set TESTS to a regular expression if the names differ.
-tests=${TESTS:-'(^|/)(tests?|__tests__|spec)/|[._-](test|spec)s?[.][a-z]+$|(^|/)test_[^/]*[.]py$|Tests?[.](cs|fs|vb)$'}
+tests=${TESTS:-'(^|/)(tests?|__tests__|spec)/|[._-](test|spec)s?[.][a-z]+$|(^|/)test_[^/]*[.][a-z]+$|Tests?[.](cs|fs|vb)$'}
 
 # The agent may edit the files in conflict and nothing else. $why says what went wrong
 solve() {
@@ -68,12 +68,17 @@ land() {
   [ "$(git rev-parse "refs/remotes/origin/$branch")" = "$head" ] || { left "changed just now, run again"; return 1; }
   onto=$(git rev-parse "refs/remotes/origin/$main")
   # What decides whether a change passes must not come in unseen
-  locks=$(git diff --name-only "$onto...$head" -- scripts/check.sh scripts/try.sh scripts/stop.sh scripts/limit scripts/agent scripts/land.sh scripts/upkeep.sh .github .githooks .agents .claude .codex .gemini opencode.json AGENTS.md CLAUDE.md CODEOWNERS docs/CODEOWNERS | paste -sd ' ' -)
+  locks=$(git diff --name-only "$onto...$head" -- scripts/check.sh scripts/try.sh scripts/stop.sh scripts/limit scripts/agent scripts/land.sh scripts/upkeep.sh .github .githooks .agents .claude .codex .gemini opencode.json AGENTS.md CLAUDE.md CODEOWNERS docs/CODEOWNERS REVIEW.md | paste -sd ' ' -)
   [ -z "$locks" ] || { left "changes what decides what passes, read it and merge it yourself: $locks"; return 1; }
 
   # Making a test go away is the easiest way to make a check green
-  git diff --name-status "$onto...$head" >"$tmp/files"
-  gone=$(tests=$tests awk -F'\t' '$2 ~ ENVIRON["tests"] && (/^D/ || /^R/ && $3 !~ ENVIRON["tests"]) { print $2 }' "$tmp/files" | paste -sd ' ' -)
+  git -c core.quotePath=false diff --name-status "$onto...$head" >"$tmp/files"
+  # Deleted, turned into a link, moved out of the tests, switched off with an ending such as .bak, or emptied
+  gone=$({
+    tests=$tests awk -F'\t' '$2 ~ ENVIRON["tests"] && (/^[DT]/ || /^R/ && ($3 !~ ENVIRON["tests"] || $3 ~ /(\.(bak|old|orig|off|disabled|skip|tmp|txt|md)|~)$/)) { print $2 }' "$tmp/files"
+    tests=$tests awk -F'\t' '/^M/ && $2 ~ ENVIRON["tests"] && $2 !~ /__init__\.py$/ { print $2 }' "$tmp/files" |
+      while IFS= read -r f; do git cat-file -p "$head:$f" | grep -q '[^[:space:]]' || echo "$f"; done
+  } | paste -sd ' ' -)
   [ -z "$gone" ] || { left "takes tests away, read it and merge it yourself: $gone"; return 1; }
   changed=$(tests=$tests awk -F'\t' '/^[MR]/ && $2 ~ ENVIRON["tests"] { print $NF }' "$tmp/files" | paste -sd ' ' -)
 
@@ -117,6 +122,14 @@ land() {
   gh pr merge "$pr" "--$METHOD" --match-head-commit "$new" >"$tmp/out" 2>&1 || { left "GitHub refused the merge" "$tmp/out"; return 1; }
   echo "merged      #$pr${solved:+, the agent solved a conflict, have a look: $solved}${changed:+, changed existing tests, have a look: $changed}"
 }
+
+base=$(tip)
+if [ -n "$base" ]; then
+  state=$(gh api "repos/{owner}/{repo}/commits/$base/check-runs?check_name=check" --jq '(.check_runs | max_by(.id) | .conclusion?) // ""') || { echo "cannot read on GitHub if $main is green"; exit 1; }
+  case $state in # cancelled is not red, a newer push does that
+  failure|timed_out|action_required|startup_failure) echo "$main is red on GitHub, fix that first"; exit 1 ;;
+  esac
+fi
 
 bad=0
 for pr; do

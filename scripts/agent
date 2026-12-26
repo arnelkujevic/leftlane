@@ -7,7 +7,7 @@
 if [ -z "$AGENT" ]; then
   if command -v claude >/dev/null; then AGENT='claude -p --permission-mode auto'
   elif command -v codex >/dev/null; then AGENT='codex exec -s workspace-write'
-  elif command -v gemini >/dev/null; then AGENT='gemini --sandbox --approval-mode yolo -p'
+  elif command -v gemini >/dev/null; then AGENT='gemini --sandbox --approval-mode yolo -p' # --sandbox bounds it; yolo is needed for headless -p shell commands (auto_edit only covers edits)
   else echo "no agent found, name one with AGENT=" >&2; exit 127; fi
 fi
 exec sh -c "$AGENT \"\$1\"" agent "$1" </dev/null

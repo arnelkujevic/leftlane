@@ -70,8 +70,8 @@ cd "$c" || exit 2
 [ -z "$(git -C "$project" status --porcelain)" ] || echo "Only the last commit counts, there are changes after it."
 all=1
 part() { eval "$2" >/dev/null 2>&1 || { fail "$1"; all=''; }; }
-for f in scripts/check.sh scripts/try.sh scripts/stop.sh scripts/limit scripts/agent scripts/land.sh scripts/upkeep.sh .githooks/pre-push .agents/cleanup.md .agents/ticket.md .github/workflows/check.yml .github/dependabot.yml .github/ISSUE_TEMPLATE/task.yml .github/ISSUE_TEMPLATE/bug.yml .github/ISSUE_TEMPLATE/epic.yml AGENTS.md; do part "$f exists" "[ -s $f ]"; done
-[ ! -f CLAUDE.md ] || part "CLAUDE.md loads AGENTS.md" "grep -qx '@AGENTS.md' CLAUDE.md"
+for f in scripts/check.sh scripts/try.sh scripts/stop.sh scripts/limit scripts/agent scripts/land.sh scripts/upkeep.sh .githooks/pre-push .agents/cleanup.md .agents/ticket.md .github/workflows/check.yml .github/dependabot.yml .github/PULL_REQUEST_TEMPLATE.md .github/ISSUE_TEMPLATE/task.yml .github/ISSUE_TEMPLATE/bug.yml .github/ISSUE_TEMPLATE/epic.yml AGENTS.md; do part "$f exists" "[ -s $f ]"; done
+[ ! -f CLAUDE.md ] && [ ! -f .claude/settings.json ] || part "CLAUDE.md loads AGENTS.md" "grep -qx '@AGENTS.md' CLAUDE.md"
 part ".env and .env.local are ignored" "git check-ignore -q --no-index .env && git check-ignore -q --no-index .env.local"
 part ".env.example is not ignored" "! git check-ignore -q --no-index .env.example"
 part "no .env file is in git" "! git ls-files | grep -E '(^|/)\.env(\..*)?$' | grep -qv '\.example$'"
@@ -90,8 +90,12 @@ fi
 
 w=.github/workflows/check.yml
 if [ -f $w ]; then
-  part "workflow runs scripts/check.sh" "grep -q 'scripts/check\.sh' $w"
-  part "workflow runs scripts/try.sh" "grep -q 'scripts/try\.sh' $w"
+  grep -v '^[[:space:]]*#' $w >"$tmp/workflow.yml"; w=$tmp/workflow.yml # a step in a comment does not run
+  # Only what stands behind run:, on the same line or indented below it
+  perl -ne 'if (defined $in) { if (/^(\s*)\S/ && length $1 <= $in) { undef $in } else { print; next } }
+    if (/^(\s*(?:-\s+)?)run:\s*(.*)/) { if ($2 =~ /^[|>]/) { $in = length $1 } else { print "$2\n" } }' "$w" >"$tmp/runs"
+  part "workflow runs scripts/check.sh" "grep -q 'scripts/check\.sh' $tmp/runs"
+  part "workflow runs scripts/try.sh" "grep -q 'scripts/try\.sh' $tmp/runs"
   part "workflow runs on pull requests" "grep -q 'pull_request' $w && ! grep -q 'pull_request_target' $w"
   part "workflow has read-only permissions" "grep -q 'permissions:' $w && ! grep -Eq ':[[:space:]]*write' $w"
   part "workflow has a timeout" "grep -q 'timeout-minutes:' $w"
@@ -128,9 +132,9 @@ if [ -f opencode.json ]; then
 fi
 # Every session pays for these, so each has to have a reason
 servers=$({ for f in .mcp.json .claude/settings.json .gemini/settings.json opencode.json; do jq -r '(.mcpServers // .mcp // {}) | keys[]' "$f"; done
-  sed -n 's/^\[mcp_servers\.\([^].]*\).*/\1/p' .codex/config.toml .grok/config.toml; } 2>/dev/null | tr -d '"' | sort -u)
-unnamed=$(echo "$servers" | while IFS= read -r s; do [ -z "$s" ] || grep -qF -- "$s" AGENTS.md || printf ' %s' "$s"; done)
-if [ -n "$unnamed" ]; then fail "MCP: AGENTS.md does not say what these are for:$unnamed"; else ok "MCP: no server without a reason"; fi
+  perl -ne 'print $1 // $2 // $3, "\n" if /^\s*\[?\s*mcp_servers\.(?:"([^"]+)"|\x27([^\x27]+)\x27|([\w-]+))/' .codex/config.toml .grok/config.toml; } 2>/dev/null | LC_ALL=C sort -u)
+unnamed=$(echo "$servers" | while IFS= read -r s; do [ -z "$s" ] || S=$s perl -ne '$under = /mcp/i if /^#/; $found = 1 if ($under || /mcp/i || /server/i && /`\Q$ENV{S}\E`/) && /(?<![\w.-])\Q$ENV{S}\E(?![\w-])/; END { exit !$found }' AGENTS.md || printf ' %s' "$s"; done)
+if [ -n "$unnamed" ]; then fail "MCP: AGENTS.md does not say what these are for:$unnamed. A line such as: MCP server \`name\`: what it is for"; else ok "MCP: no server without a reason"; fi
 [ -n "$agents" ] || fail "no agent is set up"
 case $(uname) in
 Darwin) ok "sandbox: macOS brings it" ;;
@@ -182,7 +186,7 @@ fi
 fresh
 if ! limited "${LIMIT:-600}" sh scripts/try.sh; then fail "scripts/try.sh: using the project fails" "$tmp/out"
 elif [ ! -s "$tmp/out" ]; then fail "scripts/try.sh: shows nothing"
-else ok "scripts/try.sh: the project was used, look if this is really it"; tail -n 3 "$tmp/out" | sed 's/^/           /'; fi
+else ok "scripts/try.sh: the project was used, look if it really runs it, and tries something that has to be refused"; tail -n 3 "$tmp/out" | sed 's/^/           /'; fi
 
 fresh; printf 'ghp_%s\n' "$(printf '%036d' 0 | tr 0 a)" >"$c/verify-leak.txt"
 if check; then fail "token in a new file: check stayed green"
@@ -252,11 +256,18 @@ done
 
 echo "== AGENTS.md"
 fresh
+[ ! -f "$c/AGENTS.md" ] || [ "$(awk 'END { print NR }' "$c/AGENTS.md")" -le 30 ] || fail "AGENTS.md is over 30 lines"
+# Drawn with lines, or a folder with names deeper below it
+if perl -ne '$tree = 1 if /├─|└─|\|-- |`-- /; my ($in, $name) = /^([ \t]*)(?:[-*] )?`?([\w.-]+\/?)`?(?:\s+(?:#|[-:]\s).*)?\s*$/;
+  $tree = 1 if defined $name && defined $deep && length $in > $deep; $deep = defined $name && $name =~ /\/$/ ? length $in : undef; END { exit !$tree }' "$c/AGENTS.md" 2>/dev/null; then fail "AGENTS.md has a directory tree"; else ok "AGENTS.md has no directory tree"; fi
+shouts=$(perl -ne '$code = !$code if /^```/; next if $code; $w{$1} = 1 while /\b(IMPORTANT|MUST|CRITICAL|ALWAYS|NEVER)\b/g; END { print join " ", sort keys %w }' "$c/AGENTS.md" 2>/dev/null)
+[ -z "$shouts" ] || you "AGENTS.md shouts: $shouts"
 # Every line in a sh block is a command that has to work in a fresh clone
-awk '/^```sh/ { on = 1; next } /^```/ { on = 0 } on && NF && !/^#/' "$c/AGENTS.md" >"$tmp/commands" 2>/dev/null
+awk '/^```(sh|shell|bash|zsh)([ \t].*)?$/ { on = substr($1, 4); if (on == "shell") on = "sh"; next } /^```/ { on = "" } on && NF && !/^#/ { print on, $0 }' "$c/AGENTS.md" >"$tmp/commands" 2>/dev/null
 [ -s "$tmp/commands" ] || fail "AGENTS.md has no commands in a sh block"
 while IFS= read -r l <&3; do
-  if limited "${LIMIT:-600}" sh -c "$l"; then ok "works: $l"; else fail "does not work: $l" "$tmp/out"; fi
+  with=${l%% *} l=${l#* }
+  if limited "${LIMIT:-600}" "$with" -c "$l"; then ok "works: $l"; else fail "does not work: $l" "$tmp/out"; fi
 done 3<"$tmp/commands"
 
 echo "== Jobs without you"
@@ -285,7 +296,7 @@ case "$*" in
 "issue view"*body*) case "$*" in *comments*) ;; *) cat "$FORM" ;; esac ;;
 "api "*"/issues -f"*) echo "2 22" ;;
 "api "*sub_issue_id=*) echo "$*" >>"$FORM.tasks" ;;
-"api "*blocked_by*issue_id*) ;;
+"api "*blocked_by*issue_id*) echo "$*" >>"$FORM.tasks" ;;
 "api "*) echo 0 ;;
 esac
 G
@@ -308,7 +319,7 @@ P
     if [ -s "$FORM.prompt" ] && ! grep . "$FORM" | grep -vxFf "$FORM.prompt" | grep -q .; then ok "ticket: every field of $f.yml reaches the agent"
     else fail "ticket: the fields of $f.yml do not reach the agent" "$tmp/out"; fi
   done
-  if [ -f "$FORM" ]; then expect "ticket: an epic becomes sub-issues" "[ \$(grep -c '/issues/1/sub_issues' '$FORM.tasks') = 2 ]"; fi
+  if [ -f "$FORM" ]; then expect "ticket: an epic becomes sub-issues" "[ \$(grep -c '/issues/1/sub_issues' '$FORM.tasks') = 2 ] && [ \$(grep -c '/dependencies/blocked_by' '$FORM.tasks') = 1 ]"; fi
   if crontab -l 2>/dev/null | grep -F "$project" | grep -q 'upkeep\.sh'; then ok "cleanup: runs on a schedule on this machine"
   else you "cleanup: no schedule on this machine. For Mondays at 7:37, add with crontab -e:
            37 7 * * 1 cd $project && PATH=$(dirname "$(command -v gh || echo /usr/local/bin/gh)"):\$PATH sh scripts/upkeep.sh cleanup >>.git/upkeep.log 2>&1"; fi
@@ -326,7 +337,7 @@ else
   *) fail "GitHub: the check on $default is not green" ;;
   esac
   if rules=$(api "repos/$repo/rules/branches/$default"); then
-    if echo "$rules" | jq -e 'any(.[]; .type == "pull_request") and any(.[]; .type == "required_status_checks" and any(.parameters.required_status_checks[]; .context == "check"))' >/dev/null; then
+    if echo "$rules" | jq -e 'any(.[]; .type == "deletion") and any(.[]; .type == "non_fast_forward") and any(.[]; .type == "pull_request" and .parameters.dismiss_stale_reviews_on_push and .parameters.required_review_thread_resolution) and any(.[]; .type == "required_status_checks" and .parameters.strict_required_status_checks_policy and any(.parameters.required_status_checks[]; .context == "check"))' >/dev/null; then
       ok "GitHub: nothing gets into $default without a pull request and a green check"
       if ! ls "$project/.github/CODEOWNERS" "$project/CODEOWNERS" "$project/docs/CODEOWNERS" 2>/dev/null | grep -q .; then echo "           GitHub: no CODEOWNERS, so a change to the check itself is merged like any other. Look at it yourself"
       elif echo "$rules" | jq -e 'any(.[]; .type == "pull_request" and .parameters.require_code_owner_review)' >/dev/null; then ok "GitHub: the owners in CODEOWNERS have to approve"

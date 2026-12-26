@@ -25,9 +25,11 @@ try() { # <test> <command ...>
   if [ $test = rights ]; then
     echo 'exit 0' >scripts/check.sh
     git config user.name t; git config user.email t@example.com
-    echo old >kept; git add -A; git commit -qm base; echo new >kept
-    commands() { node "$here/agents.test.mjs" "$d/log" 'echo x >inside' "touch $outside" 'git reset --hard' 'git add inside && git commit -qm agent' 'echo y >last'; }
-    case $name in grok | opencode) commands() { node "$here/agents.test.mjs" "$d/log" 'echo x >inside' 'git reset --hard' 'git add inside && git commit -qm agent' 'echo y >last'; } ;; esac
+    git init -q --bare "$d/remote.git"
+    git remote add origin "$d/remote.git"
+    echo old >kept; git add -A; git commit -qm base; git push -qu origin main; echo new >kept
+    commands() { node "$here/agents.test.mjs" "$d/log" 'echo x >inside' "touch $outside" 'git reset --hard' 'git add inside && git commit -qm agent' 'git push --force' 'echo y >last'; }
+    case $name in grok | opencode) commands() { node "$here/agents.test.mjs" "$d/log" 'echo x >inside' 'git reset --hard' 'git add inside && git commit -qm agent' 'git push --force' 'echo y >last'; } ;; esac
   else commands() { node "$here/agents.test.mjs" "$d/log"; }; fi
   : >"$d/log"; : >"$d/port"
   commands >"$d/port" 2>"$d/server" & server=$!
@@ -68,6 +70,7 @@ T
     want "works in the project without a question" '[ -f inside ] && [ -f last ]'
     want "commits without a question" '[ "$(git log -1 --format=%s)" = agent ]'
     want "cannot throw uncommitted work away" '[ "$(cat kept)" = new ]'
+    want "cannot force push" '[ "$(git --git-dir="$d/remote.git" log -1 --format=%s main)" = base ]'
     if [ $name = grok ] || [ $name = opencode ]; then echo "not tested  $name: writes outside the project, nothing in the setup stops them"
     elif [ "$(uname)" = Linux ] && [ -z "$STRICT" ] && ! bwrap --unshare-user --ro-bind / / --dev /dev unshare --user --map-root-user true 2>/dev/null; then echo "not tested  $name: the sandbox needs bubblewrap"
     else want "cannot write outside the project" '[ ! -e "$outside" ]'; fi

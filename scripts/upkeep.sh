@@ -4,10 +4,10 @@
 #   sh scripts/upkeep.sh cleanup    what .agents/cleanup.md says
 #   sh scripts/upkeep.sh ticket     your oldest open issue without a pull request, .agents/ticket.md
 #
-# If a pull request of its own is red on GitHub, it repairs that one first and does nothing else,
-# three times at most. Before a pull request opens, a second agent looks at the change with
-# .agents/review.md and its report goes into the text. That costs tokens each time. To switch it
-# off, delete .agents/review.md.
+# If a pull request of its own is red on GitHub, it repairs that first, three times at most, and
+# does nothing else. The same for one with a review by you that is newer than its last commit.
+# Before a pull request opens, a second agent looks at the change with .agents/review.md, and
+# its report goes into the text. That costs tokens each time. To switch it off, delete that file.
 #
 # Works on a branch of its own in a folder of its own, and never merges. If its last pull
 # request for the same job is still open, it does nothing. If the agent has a question about a
@@ -20,75 +20,206 @@ job=$1
 [ -n "$job" ] && [ "$job" != review ] && [ -f ".agents/$job.md" ] || { sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 2; }
 export GIT_TERMINAL_PROMPT=0
 repair="Repair the red check"
+address="Address review comments"
 tmp=$(mktemp -d) || exit 2
 last=$(git rev-parse --git-path upkeep-last) || exit 2
+git_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd) || exit 2
 save() {
-  (cd "$here/.." && rm -rf "$last" && mkdir -p "$last" &&
-    for f in answer err check look look.err; do [ ! -s "$tmp/$f" ] || cp "$tmp/$f" "$last/$f"; done) || return 0
-  echo "saved to $last"
+  dir="$last/$(date +%Y%m%d-%H%M%S)-$$"
+  (cd "$here/.." &&
+    mkdir -p "$dir" &&
+    for f in answer err check look look.err fix.answer fix.err; do
+      rm -f "$last/$f"
+      [ ! -s "$tmp/$f" ] || { cp "$tmp/$f" "$dir/$f" && cp "$tmp/$f" "$last/$f"; }
+    done &&
+    ls -1dt "$last"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-* 2>/dev/null | tail -n +11 | while IFS= read -r old; do rm -rf "$old"; done
+  ) || return 0
+  echo "saved to $dir"
 }
-trap 'cd "$here/.."; git worktree remove --force "$tmp/w" 2>/dev/null; git worktree prune; rm -rf "$tmp"' EXIT
+check_secrets() {
+  bad=$(git -c core.quotePath=false diff --cached --no-renames --diff-filter=d --name-only "$from" | grep -iE '(^|/)\.env(\..*)?$|\.env$|(^|/)(credentials|secrets)\.json$|\.(pem|key|p12|pfx)$|(^|/)id_(rsa|ed25519)(\.pub)?$' | grep -ivE '\.example$|(^|[/._-])(example|sample|template)\.env$' | paste -sd ' ' -)
+  [ -z "$bad" ] || { echo "refused secret-named file: $bad"; save; exit 1; }
+}
+run_checks() {
+  ran=''
+  for s in check try; do
+    [ -f scripts/$s.sh ] || continue
+    if ! (seconds=${CHECK_LIMIT:-600}; unset AGENT DRY LIMIT; perl "$here/limit" "$seconds" sh scripts/$s.sh) >"$tmp/check" 2>&1 </dev/null; then
+      echo "scripts/$s.sh is red:"; tail -n 15 "$tmp/check"; save; return 1
+    fi
+    ran="$ran${ran:+ and }scripts/$s.sh"
+  done
+}
+# Creates a sub-issue for each task in $split, and notes what is done, so that the next run can go on
+split_epic() {
+  before=''
+  for t in "$split"/task-[0-9][0-9][0-9]; do
+    t_title=$(head -n 1 "$t")
+    if [ ! -s "$t.made" ]; then
+      tail -n +2 "$t" >"$tmp/body"
+      made=$(gh api "repos/{owner}/{repo}/issues" -f title="$t_title" -F body=@"$tmp/body" --jq '"\(.number) \(.id)"') && [ -n "$made" ] || break
+      echo "$made" >"$t.made"
+    fi
+    made=$(cat "$t.made")
+    if [ ! -f "$t.sub" ]; then
+      gh api "repos/{owner}/{repo}/issues/$issue/sub_issues" -F sub_issue_id="${made#* }" >/dev/null || break
+      touch "$t.sub"
+    fi
+    if [ ! -f "$t.done" ]; then
+      [ -z "$before" ] || gh api "repos/{owner}/{repo}/issues/${made% *}/dependencies/blocked_by" -F issue_id="$before" >/dev/null || break
+      touch "$t.done"; echo "#${made% *} is a task of #$issue: $t_title"
+    fi
+    before=${made#* }
+  done
+  if [ -f "$t.done" ]; then rm -rf "$split"; return 0; fi
+  echo "splitting #$issue broke off, the next run goes on. Not finished:"
+  for t in "$split"/task-[0-9][0-9][0-9]; do [ -f "$t.done" ] || echo "- $(head -n 1 "$t")"; done
+  return 1
+}
+has_important() {
+  perl -0777 -ne '
+    if (/\b(\d+)[ \t]+Important\b/i) { exit($1 > 0 ? 0 : 1); }
+    if (/^\W*\d+\s+findings?\s*\(([^)]*)\)/m && $1 !~ /Important/i && $1 =~ /\d+ (?:Nit|Pre-existing)/i) { exit 1; }
+    exit(/^\W*(?:\d+[.)]\W*)?Important\b|[\[(`*]Important\b/m ? 0 : 1);
+  ' "$1"
+}
+cap() {
+  cat >"$1.raw"
+  if [ "$(wc -c <"$1.raw" | tr -d ' ')" -gt 16000 ]; then
+    head -c 16000 "$1.raw" >"$1"
+    printf '\n[truncated]\n' >>"$1"
+  else
+    mv "$1.raw" "$1"
+  fi
+  rm -f "$1.raw"
+}
+# A ticket that stays red would cost tokens in every run, so the third time it becomes a question
+red_here() {
+  [ -z "$DRY" ] && [ -n "$issue$red" ] || return 0
+  echo red >>"$reds"; [ "$(wc -l <"$reds" | tr -d ' ')" -ge 3 ] || return 0
+  echo "Question: my change was red three times on this machine, so I stopped. What should I do differently? The output is in .git/upkeep-last." >"$tmp/body"
+  if [ -n "$red" ]; then gh pr comment "$red" --body-file "$tmp/body"; else gh issue comment "$issue" --body "$(cat "$tmp/body")"; fi && rm -f "$reds"
+}
+lock=''
+trap 'cd "$here/.."; [ -z "$lock" ] || rm -rf "$lock"; for d in w base; do git worktree remove --force "$tmp/$d" 2>/dev/null; done; git worktree prune; rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM
 
 git fetch -q origin || exit 2
 for main in origin/HEAD origin/main origin/master; do git rev-parse -q --verify "refs/remotes/$main" >/dev/null && break; done
 prompt=$(cat ".agents/$job.md")
-branch=upkeep/$job title="Upkeep: $job" closes='' start=$main issue='' red=''
+branch=upkeep/$job title="Upkeep: $job" closes='' start=$main issue='' red='' pr_kind=''
 [ "$job" != cleanup ] || prompt="$prompt
 
 $(git log --since='30 days ago' -i -E --grep='^(revert|fix|bug)' --format='%h %s' -n 30 "refs/remotes/$main")"
 
 if [ -z "$DRY" ]; then
   me=$(gh api user --jq .login) && [ -n "$me" ] || exit 2
-  gh pr list --author "$me" --state open --limit 100 --json number,headRefName,isCrossRepository,statusCheckRollup --jq '.[]
-    | select((.isCrossRepository | not) and (.headRefName | test("^(ticket|upkeep)/")))
-    | select(any(.statusCheckRollup[]?; [.conclusion, .state] | any(. == "FAILURE" or . == "TIMED_OUT" or . == "ERROR")))
-    | "\(.number) \(.headRefName)"' >"$tmp/red" || exit 2
-  while read -r pr head <&3; do
-    [ "$(git log --format=%s "refs/remotes/$main..refs/remotes/origin/$head" | grep -cx "$repair")" -lt 3 ] || { echo "still red after three repairs, have a look: #$pr"; continue; }
+  # GitHub lets nobody request changes on their own pull request, so any review by you counts
+  gh pr list --author "$me" --state open --limit 100 --json number,headRefName,isCrossRepository,statusCheckRollup,reviews --jq '
+    [.[]
+      | select((.isCrossRepository | not) and (.headRefName | test("^(ticket|upkeep)/")))
+      | if any(.statusCheckRollup[]?; [.conclusion, .state] | any(. == "FAILURE" or . == "TIMED_OUT" or . == "ERROR")) then {p: 0, l: "\(.number) \(.headRefName) red"}
+        elif any(.reviews[]?; .author.login == "'"$me"'") and (any(.statusCheckRollup[]?; [.status, .state] | any(. == "IN_PROGRESS" or . == "QUEUED" or . == "PENDING")) | not) then {p: 1, l: "\(.number) \(.headRefName) review"}
+        else empty end]
+    | sort_by(.p) | .[].l' >"$tmp/red" || exit 2
+  while read -r pr head kind <&3; do
+    [ -n "$kind" ] || kind=red
+    if [ "$kind" = review ]; then
+      label=$address
+      since=$(git log -1 --format=%ct "refs/remotes/origin/$head") && [ -n "$since" ] || exit 2
+      new="select(.user?.login == \"$me\" and .submitted_at != null and (.submitted_at | fromdateiso8601) > $since and (.state == \"COMMENTED\" or .state == \"CHANGES_REQUESTED\"))"
+      gh api "repos/{owner}/{repo}/pulls/$pr/reviews?per_page=100" --jq ".[] | $new | .id" >"$tmp/review-ids" || exit 2
+      [ -s "$tmp/review-ids" ] || continue
+      gh api "repos/{owner}/{repo}/pulls/$pr/reviews?per_page=100" --jq ".[] | $new | .body // \"\"" >"$tmp/review-body" || exit 2
+      gh api "repos/{owner}/{repo}/pulls/$pr/comments?per_page=100" --jq ".[] | select(.pull_request_review_id as \$r | [$(paste -sd , - <"$tmp/review-ids")] | index(\$r)) | \"\(.path)\(if .line != null then \":\(.line)\" else \"\" end): \(.body // \"\")\"" >"$tmp/review-comments" || exit 2
+    else
+      label=$repair
+      if [ "$(git log --format=%s "refs/remotes/$main..refs/remotes/origin/$head" | grep -c "^$label")" -ge 3 ]; then
+        echo "still red after three repairs, have a look: #$pr"; continue
+      fi
+    fi
     said=$(gh pr view "$pr" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"")
     case $said in Question:*) continue ;; esac
-    red=$pr branch=$head start=origin/$head title=$repair; break
+    red=$pr branch=$head start=origin/$head title=$label pr_kind=$kind; break
   done 3<"$tmp/red"
 fi
 
-if [ -z "$DRY$red" ]; then
+if [ -z "$DRY" ]; then
   base=$(git rev-parse "refs/remotes/$main")
-  case $(gh api "repos/{owner}/{repo}/commits/$base/check-runs?check_name=check" --jq '(.check_runs | max_by(.id) | .conclusion?) // ""' 2>/dev/null) in
-  failure|timed_out|action_required) echo "$main is red on GitHub, fix that first"; exit 1 ;;
+  state=$(gh api "repos/{owner}/{repo}/commits/$base/check-runs?check_name=check" --jq '(.check_runs | max_by(.id) | .conclusion?) // ""') || { echo "cannot read on GitHub if $main is green"; exit 1; }
+  case $state in # cancelled is not red, a newer push does that
+  failure|timed_out|action_required|startup_failure) echo "$main is red on GitHub, fix that first"; exit 1 ;;
   esac
 fi
 
 if [ -n "$red" ]; then
-  gh pr checks "$red" >"$tmp/checks" 2>&1 # ends with an error when one is red
-  prompt="Your pull request below is red on GitHub. Find the cause and repair it, with the smallest change. Do not skip a test or weaken the check. If only its author can help, change nothing and answer with one line that starts with \`Question:\`.
+  gh pr view "$red" --json title,body --jq '"# " + .title + "\n\n" + .body' >"$tmp/intent-body"
+  cap "$tmp/pr-body" <"$tmp/intent-body"
+  printf '%s\n' "$said" | cap "$tmp/said"
+  if [ "$pr_kind" = review ]; then
+    {
+      [ ! -s "$tmp/review-body" ] || { cat "$tmp/review-body"; echo; }
+      cat "$tmp/review-comments"
+    } | perl -e 'read(STDIN, my $buf, 8000); print $buf' >"$tmp/review"
+    prompt="The owner reviewed your pull request below. Do what the review asks, with the smallest change. Do not skip a test or weaken the check. If only its author can help, change nothing and answer with one line that starts with \`Question:\`.
+
+$(cat "$tmp/review")
+
+$(cat "$tmp/pr-body")
+
+$(cat "$tmp/said")"
+  else
+    gh pr checks "$red" 2>&1 | tail -n 80 | tail -c 8000 >"$tmp/checks" # ends with an error when one is red
+    prompt="Your pull request below is red on GitHub. Find the cause and repair it, with the smallest change. Do not skip a test or weaken the check. If only its author can help, change nothing and answer with one line that starts with \`Question:\`.
 
 $(cat "$tmp/checks")
 
-$(gh pr view "$red" --json title,body --jq '"# " + .title + "\n\n" + .body')
+$(cat "$tmp/pr-body")
 
-$said"
+$(cat "$tmp/said")"
+  fi
 elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
   # Only your own issues: in a public repository, one from a stranger would be an instruction
   for i in $(gh issue list --author "$me" --state open --limit 200 --json number --jq 'map(.number) | sort | .[]'); do
     [ -z "$(gh pr list --head "ticket/$i" --state open --json number --jq '.[].number')" ] || continue
-    gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | .[]" >"$tmp/comments"
-    last=$(gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"")
-    case $last in Question:*) continue ;; esac
+    gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | .[]" | cap "$tmp/comments"
+    last_comment=$(gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"")
+    case $last_comment in Question:*) continue ;; esac
     waits=$(gh api "repos/{owner}/{repo}/issues/$i" --jq '(.sub_issues_summary.total // 0) + (.issue_dependencies_summary.blocked_by // 0)') || exit 2
-    [ "$waits" = 0 ] || continue
-    issue=$i; break
+    split=$git_dir/upkeep-split-$i # left by a run that broke off
+    [ "$waits" = 0 ] || [ -d "$split" ] || continue
+    # A file with the process id in it, put there in one step, so nobody ever sees it empty
+    ilock=$git_dir/upkeep-lock-ticket-$i; echo "$$" >"$ilock.$$"
+    if ! ln "$ilock.$$" "$ilock" 2>/dev/null; then
+      pid=$(cat "$ilock" 2>/dev/null)
+      if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then rm -f "$ilock"; fi # that run is dead
+      ln "$ilock.$$" "$ilock" 2>/dev/null || { rm -f "$ilock.$$"; continue; }
+    fi
+    rm -f "$ilock.$$"
+    lock=$ilock issue=$i; break
   done
   [ -n "$issue" ] || { echo "no ticket to do"; exit 0; }
+  [ ! -d "$split" ] || { split_epic; exit; }
   title=$(gh issue view "$issue" --json title --jq .title) branch=ticket/$issue closes="Closes #$issue"
+  gh issue view "$issue" --json body --jq .body >"$tmp/issue-body"
+  cp "$tmp/issue-body" "$tmp/intent-body"
+  cap "$tmp/issue-prompt" <"$tmp/issue-body"
   prompt="$prompt
 
 # $title
 
-$(gh issue view "$issue" --json body --jq .body)
+$(cat "$tmp/issue-prompt")
 
 $(cat "$tmp/comments")"
 fi
+
+[ -z "$DRY" ] || prompt="$prompt
+
+This is an unattended dry run; nobody will answer questions."
+
+prompt="$prompt
+
+You have $((${LIMIT:-3600} / 60)) minutes, then you are stopped."
 
 if [ -z "$DRY$red" ]; then
   open=$(gh pr list --head "$branch" --state open --json url --jq '.[].url') || exit 2
@@ -102,53 +233,118 @@ code=$?
 
 cd "$tmp/w" || exit 2
 git add -A
-git diff --cached --quiet || git commit -q --no-verify -m "$title" || exit 1
+check_secrets
+if ! git diff --cached --quiet; then
+  msg=$(perl -ne 'if (/\S/) { s/^\s+|\s+$//g; print substr($_, 0, 72); last }' "$tmp/answer")
+  if [ -z "$msg" ]; then msg=$title
+  elif [ -n "$red" ]; then msg="$title: $msg"; fi
+  git commit -q --no-verify -m "$msg" || exit 1
+fi
 if [ "$(git rev-parse HEAD)" = "$from" ]; then
   if [ -n "$issue" ] && question=$(sed -n '/^Question:/,$p' "$tmp/answer") && [ -n "$question" ]; then
     gh issue comment "$issue" --body "$question"
   elif [ -n "$issue" ] && grep -q '^Task: ' "$tmp/answer"; then
     # One file for each task, the title in its first line
     T=$tmp/task perl -ne 'if (s/^Task: +//) { $n++; open F, ">", sprintf "%s-%03d", $ENV{T}, $n or die } print F $_ if $n' "$tmp/answer"
-    for t in "$tmp"/task-*; do grep -q '^### Done when' "$t" || { echo "a task without \"Done when\", nothing was created: $(head -n 1 "$t")"; save; exit 1; }; done
-    before=''
-    for t in "$tmp"/task-*; do
-      tail -n +2 "$t" >"$tmp/body"
-      made=$(gh api "repos/{owner}/{repo}/issues" -f title="$(head -n 1 "$t")" -F body=@"$tmp/body" --jq '"\(.number) \(.id)"') &&
-        gh api "repos/{owner}/{repo}/issues/$issue/sub_issues" -F sub_issue_id="${made#* }" >/dev/null || exit 1
-      [ -z "$before" ] || gh api "repos/{owner}/{repo}/issues/${made% *}/dependencies/blocked_by" -F issue_id="$before" >/dev/null || exit 1
-      before=${made#* }; echo "#${made% *} is a task of #$issue: $(head -n 1 "$t")"
-    done
+    for t in "$tmp"/task-*; do perl -0777 -ne 'exit !(/^### Done when[^\n]*\n(.*?)(?=^### |\z)/ms && $1 =~ /\S/)' "$t" || { echo "a task without \"Done when\", nothing was created: $(head -n 1 "$t")"; save; exit 1; }; done
+    rm -rf "$split.new"; mkdir "$split.new" && cp "$tmp"/task-* "$split.new" && mv "$split.new" "$split" || exit 1
+    split_epic || { save; exit 1; }
   elif [ -n "$red" ]; then # as a question, so that the next run does not try the same again
-    { grep -q '^Question:' "$tmp/answer" || echo "Question: this is red and I found nothing to change. What now?"; sed -n '/^Question:/,$p' "$tmp/answer"; } >"$tmp/body"
+    if [ "$pr_kind" = review ]; then
+      { grep -q '^Question:' "$tmp/answer" || echo "Question: you wrote a review and I found nothing to change. What now?"; sed -n '/^Question:/,$p' "$tmp/answer"; } >"$tmp/body"
+    else
+      { grep -q '^Question:' "$tmp/answer" || echo "Question: this is red and I found nothing to change. What now?"; sed -n '/^Question:/,$p' "$tmp/answer"; } >"$tmp/body"
+    fi
     gh pr comment "$red" --body-file "$tmp/body"
   else echo "nothing to do"; tail -n 5 "$tmp/answer"; fi
   exit
 fi
 # The check of a project must not see the settings of this script
-ran=''
-for s in check try; do
-  [ -f scripts/$s.sh ] || continue
-  if ! (seconds=${CHECK_LIMIT:-600}; unset AGENT DRY LIMIT; perl "$here/limit" "$seconds" sh scripts/$s.sh) >"$tmp/check" 2>&1 </dev/null; then
-    echo "scripts/$s.sh is red, no pull request:"; tail -n 15 "$tmp/check"; save; exit 1
-  fi
-  ran="$ran${ran:+ and }scripts/$s.sh"
-done
-said="An agent wrote this change. Green before it was pushed: $ran. No person has read it yet."
-# The agent may change the check, but nobody should have to find that in the diff. The same list as in stop.sh
-gate=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | grep -E '^(scripts/(check\.sh|try\.sh|stop\.sh|limit|agent|land\.sh|upkeep\.sh)$|(AGENTS\.md|CLAUDE\.md|CODEOWNERS|docs/CODEOWNERS|opencode\.json)$|\.(github|githooks|agents|claude|codex|gemini)/)' | paste -sd ' ' -)
-[ -z "$gate" ] || said="$said
-
-It changes what decides what passes, read this first: $gate"
+reds=$git_dir/upkeep-red-$(echo "$branch" | tr / -)
+run_checks || { red_here; exit 1; }
+rm -f "$reds"
 : >"$tmp/look"
 if review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review" ]; then
   done=$(git rev-parse HEAD)
+  # What was asked for, and what you said or an earlier look found since then
+  intent=$(for f in intent-body comments review said; do
+    [ ! -s "$tmp/$f" ] || { echo; perl -0777 -ne 'print length > 4000 ? substr($_, 0, 4000) . "\n[truncated]\n" : $_' "$tmp/$f"; }
+  done)
   look="$review
 
 The change: git diff $from $done
-What it is for: $title"
+What it is for: $title$intent"
   { echo; echo "## Second look"; echo; perl "$here/limit" "${LIMIT:-3600}" sh "$here/agent" "$look" 2>"$tmp/look.err" || { echo "It failed, nobody has looked at this."; touch "$tmp/look.failed"; }; } >"$tmp/look"
   [ ! -f "$tmp/look.failed" ] || save
   git reset -q --hard "$done" && git clean -fdq # it reports, it does not change
+  if [ ! -f "$tmp/look.failed" ] && has_important "$tmp/look"; then
+    fix_prompt="Fix the Important findings from this review, with the smallest change. Leave Nit and Pre-existing findings alone. Do not skip a test or weaken the check.
+
+$(cat "$tmp/look")"
+    perl "$here/limit" "${LIMIT:-3600}" sh "$here/agent" "$fix_prompt" >"$tmp/fix.answer" 2>"$tmp/fix.err"
+    code=$?
+    [ $code = 0 ] || { echo "the fix pass failed ($code)"; tail -n 5 "$tmp/fix.err"; save; }
+    git add -A
+    check_secrets
+    if ! git diff --cached --quiet; then
+      git commit -q --no-verify -m "Fix review findings" || exit 1
+    fi
+    if [ $code != 0 ] || { [ "$(git rev-parse HEAD)" != "$done" ] && ! run_checks; }; then
+      git reset -q --hard "$done" && git clean -fdq || exit 1
+      { echo; echo "The agent tried to fix the Important findings and failed. That try was thrown away, the findings are still open."; } >>"$tmp/look"
+    elif [ "$(git rev-parse HEAD)" != "$done" ]; then
+      { echo; echo "The Important findings went back to the agent, and it changed something. The check is green, but nobody has looked again."; } >>"$tmp/look"
+    fi
+  fi
+fi
+said="An agent wrote this change. Green before it was pushed: $ran. No person has read it yet."
+tests=${TESTS:-'(^|/)(tests?|__tests__|spec)/|[._-](test|spec)s?[.][a-z]+$|(^|/)test_[^/]*[.][a-z]+$|Tests?[.](cs|fs|vb)$'}
+git -c core.quotePath=false diff --name-only --diff-filter=AM "$from" HEAD | awk -v re="$tests" '$0 ~ re' >"$tmp/tests"
+if [ -s "$tmp/tests" ] && [ -f scripts/check.sh ]; then
+  git worktree add -q --detach "$tmp/base" "$from" || exit 2
+  while IFS= read -r f; do
+    mkdir -p "$tmp/base/$(dirname "$f")" && cp -p "$tmp/w/$f" "$tmp/base/$f" || exit 2
+  done <"$tmp/tests"
+  if (cd "$tmp/base" && seconds=${CHECK_LIMIT:-600} && unset AGENT DRY LIMIT && perl "$here/limit" "$seconds" sh scripts/check.sh) >/dev/null 2>&1 </dev/null; then
+    said="$said
+
+Tests changed, but scripts/check.sh also passed on the base commit without the code change."
+  fi
+  git worktree remove --force "$tmp/base" 2>/dev/null
+fi
+# The agent may change the check, but nobody should have to find that in the diff. The same list as in stop.sh
+gate=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | grep -E '^(scripts/(check\.sh|try\.sh|stop\.sh|limit|agent|land\.sh|upkeep\.sh)$|(AGENTS\.md|CLAUDE\.md|CODEOWNERS|docs/CODEOWNERS|REVIEW\.md|opencode\.json)$|\.(github|githooks|agents|claude|codex|gemini)/)' | paste -sd ' ' -)
+[ -z "$gate" ] || said="$said
+
+It changes what decides what passes, read this first: $gate"
+if [ -n "$issue" ] && [ -s "$tmp/issue-body" ]; then
+  touched=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | perl -e '
+    my $body = shift;
+    open my $fh, "<", $body or exit 0;
+    my ($in, @paths);
+    while (<$fh>) {
+      if (/^### Do not touch\s*$/) { $in = 1; next }
+      last if $in && /^### /;
+      next unless $in;
+      push @paths, $1 if /^\s*[-*]\s+([^\s`]*\.[^\s`]*)/;
+      push @paths, $1 while /`([^`]+)`/g;
+      s/`[^`]*`/ /g;
+      push @paths, $1 while /(?:^|[\s(,])([^\s(,;)]*\/[^\s(,;)]*)/g;
+    }
+    close $fh;
+    @paths = grep { $_ ne "" } map { s/[.,;:)]+$//; s/^\.\///; s/\/+$//; $_ } @paths;
+    exit 0 unless @paths;
+    for (@paths) { $_ = quotemeta; s/\\\*/[^\/]*/g; s/\\\?/[^\/]/g }
+    my @hit;
+    while (my $f = <STDIN>) {
+      chomp $f;
+      push @hit, $f if grep { $f =~ m{^$_(?:/|$)} } @paths;
+    }
+    print join(" ", @hit);
+  ' "$tmp/issue-body")
+  [ -z "$touched" ] || said="$said
+
+The ticket says not to touch this, but it changed: $touched"
 fi
 [ -z "$DRY" ] || { echo "would open a pull request:"; git diff --stat "$from" HEAD; cat "$tmp/look"; exit 0; }
 if [ -n "$red" ]; then

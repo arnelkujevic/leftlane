@@ -3,7 +3,7 @@
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
-unset CLAUDECODE CODEX_THREAD_ID GEMINI_CLI METHOD; export AGENT=none
+unset CLAUDECODE CODEX_THREAD_ID GEMINI_CLI OPENCODE METHOD; export AGENT=none
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 export WAIT=0 GH=$tmp/gh
 mkdir -p "$GH" "$tmp/bin"
@@ -15,6 +15,7 @@ cat >"$tmp/bin/gh" <<'G'
 d=$GH/$3
 case "$1 $2" in
 "repo view") echo main ;;
+"api repos/"*check-runs*) [ ! -f "$GH/main-fail" ] || exit 1; cat "$GH/main-check" 2>/dev/null || echo success ;;
 "pr view")
   branch=$(cat "$d/branch"); sha=$(git -C "$REMOTE" rev-parse "$branch")
   case "$*" in
@@ -51,6 +52,7 @@ pr 9 g 1;  touch "$GH/9/nochecks"
 pr 10 scripts/check.sh true
 pr 24 AGENTS.md "new rule"
 pr 25 docs/CODEOWNERS "* @other"
+pr 27 REVIEW.md "review rules"
 pr 11 h 1; touch "$GH/11/moves"
 pr 12 i 1; echo CHANGES_REQUESTED >"$GH/12/review"
 pr 13 j 1; echo b1 >"$GH/13/base"
@@ -79,6 +81,7 @@ want "nothing of a red one was pushed" "[ \"\$(git -C '$REMOTE' rev-parse b2)\" 
 want "your checkout is untouched" "[ \"\$(cat base)\" = mine ] && [ \"\$(git branch --show-current)\" = main ]"
 want "no worktree is left behind" "[ \"\$(git worktree list | wc -l)\" -eq 1 ]"
 want "an agent cannot start it" "! CLAUDECODE=1 sh '$here/scripts/land.sh' 5 >/dev/null 2>&1"
+want "nor can opencode" "OPENCODE=1 sh '$here/scripts/land.sh' 5 2>&1 | grep -q 'a person starts it'"
 git checkout -q -- base; pr 14 k 1
 want "exit 0 when all are merged" "METHOD=squash sh '$here/scripts/land.sh' 14 >/dev/null 2>&1 && [ \"\$(cat '$GH/14/merged')\" = --squash ]"
 pr 15 tests/one.sh 2; git checkout -q b15; git mv tests/two.sh tests/three.sh; git commit -qm "Moves a test"; git push -q origin b15 2>/dev/null; git checkout -q main
@@ -86,9 +89,21 @@ pr 16 l 2; git checkout -q b16; git rm -q tests/two.sh; git commit -qm "Deletes 
 out=$(sh "$here/scripts/land.sh" 16 15 2>&1)
 want "a deleted test is left" "! merged 16 && has '#16: takes tests away.*tests/two.sh'"
 want "changed tests are merged, but named" "merged 15 && has '#15, changed existing tests.*tests/one.sh tests/three.sh'"
-out=$(sh "$here/scripts/land.sh" 24 25 2>&1)
+git fetch -q origin; git reset -q --hard origin/main
+pr 29 tests/one.sh ' '
+pr 30 p 1; git checkout -q b30; git mv tests/three.sh tests/three.sh.tmp; git commit -qm "Switches a test off"; git push -q origin b30 2>/dev/null; git checkout -q main
+pr 31 tests/four.js 1; sh "$here/scripts/land.sh" 31 >/dev/null 2>&1; git fetch -q origin; git reset -q --hard origin/main
+pr 32 q other; git checkout -q b32; git mv tests/four.js tests/four.ts; git commit -qm "To TypeScript"; git push -q origin b32 2>/dev/null; git checkout -q main
+pr 33 r 1; git checkout -q b33; rm tests/three.sh; ln -s /dev/null tests/three.sh; git add .; git commit -qm "Links a test to nothing"; git push -q origin b33 2>/dev/null; git checkout -q main
+out=$(sh "$here/scripts/land.sh" 29 30 33 32 2>&1)
+want "a test in another language is merged" "merged 32"
+want "a test that became a link is left" "! merged 33 && has '#33: takes tests away.*tests/three.sh'"
+want "an emptied test is left" "! merged 29 && has '#29: takes tests away.*tests/one.sh'"
+want "a test with another ending is left" "! merged 30 && has '#30: takes tests away.*tests/three.sh'"
+out=$(sh "$here/scripts/land.sh" 24 25 27 2>&1)
 want "a changed AGENTS.md is left" "! merged 24 && has '#24: changes what decides.*AGENTS.md'"
 want "a changed CODEOWNERS is left" "! merged 25 && has '#25: changes what decides.*docs/CODEOWNERS'"
+want "a changed REVIEW.md is left" "! merged 27 && has '#27: changes what decides.*REVIEW.md'"
 pr 17 hang 1; pr 18 m 1; touch "$GH/18/slow"; pr 19 n 1
 out=$(LIMIT=2 CHECKS=2 sh "$here/scripts/land.sh" 17 18 19 2>&1)
 want "a check that hangs is ended and left" "! merged 17 && has '#17: scripts/check.sh did not finish'"
@@ -126,4 +141,12 @@ echo "initial" >"café.md"; git add "café.md"; git commit -qm "add café"; git 
 pr 26 "café.md" "from 26"; echo "main before 26" >"café.md"; git commit -qam "main before 26"; git push -q origin main 2>/dev/null
 out=$(AGENT="$tmp/solver" SOLVER=lazy sh "$here/scripts/land.sh" 26 2>&1)
 want "an unsolved conflict in a non-ASCII file is left" "! merged 26 && has '#26: conflicts.*contradict'"
+pr 28 o 1; echo failure >"$GH/main-check"
+out=$(sh "$here/scripts/land.sh" 28 2>&1); code=$?
+want "red default branch: stops before merging" "[ \$code = 1 ] && has 'main is red on GitHub' && ! merged 28"
+echo startup_failure >"$GH/main-check"; out=$(sh "$here/scripts/land.sh" 28 2>&1); code=$?
+want "a check on main that could not start: stops too" "[ \$code = 1 ] && has 'main is red on GitHub' && ! merged 28"
+rm -f "$GH/main-check"; touch "$GH/main-fail"; out=$(sh "$here/scripts/land.sh" 28 2>&1); code=$?
+want "GitHub does not say how main is: stops too" "[ \$code = 1 ] && has 'cannot read' && ! merged 28"
+rm -f "$GH/main-fail"
 exit $bad

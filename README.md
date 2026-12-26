@@ -43,6 +43,8 @@ and follow its SETUP.md for this project.
 
 It is made for any language, and for new and existing projects. You need `git`, `perl`, `jq` and a POSIX shell, on Windows through WSL2. Read the [disclaimer](DISCLAIMER.md) before you use it on something that matters.
 
+Later, `sh <kit>/update.sh .` in your project brings the files you have not changed up to a new version. `<kit>` is a fresh clone of this repository.
+
 If you have a question about Leftlane, click the Copilot icon at the top right of this page on GitHub and ask. You need a GitHub account with Copilot, and the free plan is enough.
 
 ## How it works
@@ -76,7 +78,7 @@ opencode is not sent back when the check is red. The check on GitHub still runs.
 - A short `AGENTS.md` lists the commands of your project. Your agent ran each of them in a fresh clone first.
 - On GitHub you get CI, Dependabot, forms for tasks, bugs and epics, and rules for `main`. You turn the rules on with one command.
 - `sh scripts/land.sh 41 42` merges finished pull requests one after another, and your agent solves the conflicts.
-- `sh scripts/upkeep.sh ticket` turns your oldest open issue into a draft pull request, and an epic into smaller issues. If one of its pull requests is red, it repairs that first, three times at most.
+- `sh scripts/upkeep.sh ticket` turns your oldest open issue into a draft pull request, and an epic into smaller issues. If one of its pull requests is red, or you wrote a review on it, it works on that first.
 - Before `upkeep.sh` opens a pull request, a second agent reviews the change. This costs tokens each time. Delete `.agents/review.md` to turn it off.
 
 ## How it tests itself

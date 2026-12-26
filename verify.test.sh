@@ -75,7 +75,7 @@ git add -A; git commit -qm "Before the setup"
 cp -R "$here/.githooks" "$here/.agents" "$here/.claude" "$here/.codex" "$here/.gemini" "$here/opencode.json" .
 for f in stop.sh limit agent land.sh upkeep.sh; do cp -p "$here/scripts/$f" scripts/; done
 mkdir -p .github/ISSUE_TEMPLATE; for f in task bug epic; do cp "$here/.github/ISSUE_TEMPLATE/$f.yml" .github/ISSUE_TEMPLATE/; done
-cp "$here/.github/dependabot.yml" .github/
+cp "$here/.github/dependabot.yml" "$here/.github/PULL_REQUEST_TEMPLATE.md" .github/
 sh "$here/snapshot.sh" .
 cat >scripts/check.sh <<T
 #!/bin/sh
@@ -156,20 +156,23 @@ if [ $# = 1 ]; then mistake "without $tool" "$no_tool"; planted; exit $failed; f
 
 # These do not get in each other's way, so they share a copy
 mistake "scripts/limit exists" 'git rm -q scripts/limit'
-mistake "snapshot: .agents/installed is missing" 'git rm -q .agents/installed'
 mistake "snapshot: does not match what was installed: scripts/stop.sh .gemini/settings.json" '
   change "/stop.sh/d; s/^[0-9a-f]*\( .gemini\)/0123\1/" .agents/installed'
-mistake "does not work: npm run nothing" 'change "s/^sh scripts.*/&\nnpm run nothing/" AGENTS.md'
-mistake "AGENTS.md has no commands" 'echo hello >AGENTS.md'
-mistake "ticket: .github/ISSUE_TEMPLATE/bug.yml is not a valid form|ticket: the fields of task.yml do not|ticket: an epic becomes" '
+mistake "AGENTS.md has no commands|AGENTS.md has a directory tree|AGENTS.md is over 30 lines|.github/PULL_REQUEST_TEMPLATE.md exists|snapshot: .agents/installed is missing|scripts/try.sh: shows nothing" '
+  git rm -q .github/PULL_REQUEST_TEMPLATE.md .agents/installed; echo true >scripts/try.sh
+  printf "hello\nsrc/\n├─ main.js\n" >AGENTS.md; i=3; while [ "$i" -lt 30 ]; do i=$((i + 1)); echo "line $i" >>AGENTS.md; done; printf "last" >>AGENTS.md'
+mistake "ticket: .github/ISSUE_TEMPLATE/bug.yml is not a valid form|ticket: the fields of task.yml do not|ticket: an epic becomes|does not work: npm run nothing" '
+  change "s/^sh scripts.*/&\nnpm run nothing/" AGENTS.md
   change "s/label: How/lable: How/" .github/ISSUE_TEMPLATE/bug.yml
   change "s/--json body --jq .body/--json title --jq .title/; s/^    for t in .*Done when.*/    exit 0/" scripts/upkeep.sh'
 mistake "scripts/try.sh: using|MCP: AGENTS.md does not say what these are for: codexserver shop|cleanup: the agent does not hear|second look: no report" '
   echo "exit 1" >scripts/try.sh
   echo "{\"mcpServers\":{\"shop\":{}}}" >.mcp.json; echo "[mcp_servers.codexserver]" >>.codex/config.toml
   change "s/--since=/--until=/; s/git reset -q --hard .*/git add -A; git commit -qm x/" scripts/upkeep.sh'
-mistake "scripts/try.sh: shows nothing" 'echo true >scripts/try.sh'
-mistake "cleanup: a trial run" 'change "/git commit/d" scripts/upkeep.sh'
+mistake "cleanup: a trial run|Claude: deny rules missing: Bash(git commit -n), Bash(sh scripts/land.sh*), Bash(git push --force)|opencode: work that cannot" '
+  change "/git commit/d" scripts/upkeep.sh
+  edit "del(.permissions.deny[] | select(. == \"Bash(git push --force)\" or . == \"Bash(git commit -n)\" or . == \"Bash(sh scripts/land.sh*)\"))" .claude/settings.json
+  edit "del(.permission.bash[\"git push --force\"])" opencode.json'
 mistake "CLAUDE.md loads|no .env file is in git|workflow runs scripts/check.sh|workflow runs scripts/try.sh|workflow has read-only|workflow has a timeout|workflow has no if|actions are pinned|Claude: deny rules missing: Bash(git clean *)|Claude: commands run in the sandbox|Codex: commands run in the sandbox|Codex: work that cannot|Gemini: reads AGENTS.md|opencode: work that cannot|.codex/hooks.json is not valid JSON" '
   echo hello >CLAUDE.md
   echo A=1 >.env
@@ -185,8 +188,15 @@ mistake ".env and .env.local|Claude: no Stop hook|Codex: no Stop hook|Gemini: no
   echo x >.gitignore
   for f in .claude/settings.json .codex/hooks.json .gemini/settings.json; do edit "del(.hooks.Stop, .hooks.AfterAgent)" $f; done
   printf "#!/bin/sh\nexit 0\n" >.githooks/pre-push'
-mistake "Codex says done on red" 'edit ".hooks.Stop[0].hooks[0].command=\"sh /nowhere/stop.sh\"" .codex/hooks.json'
-mistake "Claude says done on red" 'change "s/decision/decided/" scripts/stop.sh'
+mistake "CLAUDE.md loads|AGENTS.md has a directory tree|does not work: npm run nothing|ticket: an epic becomes|Codex says done on red" '
+  git rm -q CLAUDE.md; printf "\nsrc/ - the code\n  main.js\n\n\140\140\140bash\nnpm run nothing\n\140\140\140\n" >>AGENTS.md
+  change "s/blocked_by\" -F/nothing\" -F/" scripts/upkeep.sh
+  edit ".hooks.Stop[0].hooks[0].command=\"sh /nowhere/stop.sh\"" .codex/hooks.json'
+mistake "workflow runs scripts/check.sh|workflow runs scripts/try.sh|MCP: AGENTS.md does not say what these are for: deep dotted git git.evil one|AGENTS.md has a directory tree|Claude says done on red" '
+  change "s/- run: sh scripts.check.sh/# &/; s/- run: \\(sh scripts.try.sh\\)/- name: \\1/" .github/workflows/check.yml; echo "        run: true" >>.github/workflows/check.yml
+  echo "{\"mcpServers\":{\"git\":{}}}" >.mcp.json; printf "[mcp_servers.\"git.evil\"]\n  [mcp_servers.deep.env]\n[mcp_servers.\\047one\\047]\n[x]\nmcp_servers.dotted.command = \"a\"\n" >>.codex/config.toml
+  printf "\nNever commit server secrets to git.\n\n\140\140\140\nsrc/\n  refund.js\n\140\140\140\n" >>AGENTS.md
+  change "s/decision/decided/" scripts/stop.sh'
 mistake "after three tries it may stop" 'change "s/-gt 3/-gt 99/" scripts/stop.sh'
 mistake "a change after green" 'change "s/git ls-files -o --exclude-standard -z/true/" scripts/stop.sh'
 mistake "node hangs: the agent is not sent back" 'change "s/^if \[ .result = 124.*/[ \$result != 124 ] || exit 0; &/" scripts/stop.sh'
@@ -205,11 +215,40 @@ look() { verify "$m" >"$out" 2>&1; }
 
 # Not mistakes, so they must not be reported as one
 only_claude() {
-  copy claude; rm -r .codex .gemini; sh "$here/snapshot.sh" .; echo "# mine" >>scripts/agent; git add -A; git commit -qm "Only Claude"; look
+  copy claude; rm -r .codex .gemini; sh "$here/snapshot.sh" .; echo "# mine" >>scripts/agent
+  echo '{"mcpServers":{"shop":{}}}' >.mcp.json; printf '\nYou MUST ask first.\n## MCP servers\n\n- `shop`: looks up orders.\n\n\140\140\140shell title=x\necho in-shell\n\140\140\140\n\n\140\140\140bash\n[[ 1 = 1 ]] && echo in-bash\n\140\140\140\n\n- src/\n  Holds the code. Never edit it by hand.\n' >>AGENTS.md
+  git add -A; git commit -qm "Only Claude"; look
   finds "an agent nobody uses is not a mistake" '^ +Codex is not set up'
   finds "a file the project changed is named, not blocked" "^clear  *snapshot: Leftlane .*, changed by this project: scripts/agent"
+  finds "capitals that shout are said" '^your turn  *AGENTS.md shouts: MUST$'
+  finds "a shell block runs" '^clear  *works: echo in-shell'
+  finds "a bash block runs in bash" '^clear  *works: .*echo in-bash'
+  finds "a folder with a sentence is no tree" '^clear  *AGENTS.md has no directory tree'
+  finds "and an MCP server with its reason is fine" '^clear  *MCP: no server without'
   finds "and nothing else is one" '^0 blocked'
   finds "no repository on GitHub: said" '^your turn  *GitHub: there is no repository'
+}
+update_kit() {
+  copy update_kit
+  echo "# mine" >>scripts/agent
+  mkdir -p "$tmp/kit"
+  cp -R "$here/VERSION" "$here/snapshot.sh" "$here/update.sh" "$here/scripts" "$here/.githooks" "$here/.agents" "$here/.github" "$here/.claude" "$here/.codex" "$here/.gemini" "$here/opencode.json" "$tmp/kit/" 2>/dev/null || true
+  echo "# updated" >>"$tmp/kit/scripts/land.sh"
+  echo "9.9.9" >"$tmp/kit/VERSION"
+  if sh "$tmp/kit/update.sh" "$m" >"$out" 2>&1; then
+    echo "ok    update.sh exits 0"
+  else
+    echo "WRONG update.sh failed"; cat "$out"
+  fi
+  if grep -q '# updated' "$m/scripts/land.sh"; then echo "ok    update.sh updates unchanged file"; else echo "WRONG update.sh did not update unchanged file"; cat "$out"; fi
+  finds "update.sh reports updated file" '^updated  scripts/land\.sh$'
+  finds "update.sh reports same file" '^same     scripts/limit$'
+  if grep -q '# mine' "$m/scripts/agent"; then echo "ok    update.sh keeps project edit"; else echo "WRONG update.sh overwrote project edit"; fi
+  finds "update.sh reports kept file" '^kept     scripts/agent \(changed by this project\)$'
+  if [ "$(head -n 1 "$m/.agents/installed")" = "Leftlane 9.9.9" ]; then echo "ok    update.sh updates .agents/installed version"; else echo "WRONG update.sh did not update .agents/installed version: $(head -n 1 "$m/.agents/installed")"; fi
+  mkdir -p "$tmp/empty"
+  sh "$tmp/kit/update.sh" "$tmp/empty" >/dev/null 2>&1; r=$?
+  if [ "$r" = 2 ]; then echo "ok    update.sh exits 2 without .agents/installed"; else echo "WRONG update.sh should exit 2 without .agents/installed (got $r)"; fi
 }
 # Settings of the person, for all their repositories
 own_hooks() {
@@ -271,19 +310,34 @@ protected() {
   finds "GitHub: Dependabot is on" '^clear  *Dependabot'
   finds "GitHub: without CODEOWNERS it says who has to look" '^  *GitHub: no CODEOWNERS'
 }
+# These only ask what is said about GitHub. Without agents, that takes a second instead of eight
+small_hub() { # <copy>
+  hub "$1"; git rm -rq .claude .codex .gemini opencode.json .agents scripts/upkeep.sh; git commit -qm "No agents"; git push -q origin main
+}
+look_small() { sh "$here/verify.sh" "$m" >"$out" 2>&1; }
 owners() { # <copy> <true or false>
-  hub "$1"; mkdir -p .github; echo '/scripts/ @someone' >.github/CODEOWNERS; git add .; git commit -qm owners; git push -q origin main
-  jq --argjson on "$2" '.rules | map(if .type == "pull_request" then .parameters.require_code_owner_review = $on else . end)' "$here/ruleset.json" >"$HUB/rules"; look
+  small_hub "$1"; mkdir -p .github; echo '/scripts/ @someone' >.github/CODEOWNERS; git add .; git commit -qm owners; git push -q origin main
+  jq --argjson on "$2" '.rules | map(if .type == "pull_request" then .parameters.require_code_owner_review = $on else . end)' "$here/ruleset.json" >"$HUB/rules"; look_small
 }
 owners_on() { owners owners_on true; finds "GitHub: owners have to approve" '^clear  *GitHub: the owners in CODEOWNERS'; }
 owners_off() { owners owners_off false; finds "GitHub: CODEOWNERS that nobody has to follow" '^your turn  *GitHub: CODEOWNERS is there'; }
 half() {
-  hub half; echo '[{"type":"pull_request"}]' >"$HUB/rules"; echo failure >"$HUB/run"; look
+  small_hub half; echo '[{"type":"pull_request"}]' >"$HUB/rules"; echo failure >"$HUB/run"; look_small
   finds "GitHub: a pull request without the check is not protection" '^your turn  *GitHub: a red pull request can be merged. To change'
   finds "GitHub: a red check on main is found" '^blocked  *GitHub: the check on'
 }
+rule_off() { # <copy> <label> <jq>
+  small_hub "$1"; jq "$3" "$here/ruleset.json" >"$HUB/rules"; touch "$HUB/alerts"; look_small
+  finds "GitHub: $2 is not protection" '^your turn  *GitHub: a red pull request can be merged. To change'
+}
+no_stale() { rule_off no_stale "without dismiss_stale_reviews_on_push" '.rules | map(if .type == "pull_request" then .parameters.dismiss_stale_reviews_on_push = false else . end)'; }
+no_thread() { rule_off no_thread "without required_review_thread_resolution" '.rules | map(if .type == "pull_request" then .parameters.required_review_thread_resolution = false else . end)'; }
+no_strict() { rule_off no_strict "without strict_required_status_checks_policy" '.rules | map(if .type == "required_status_checks" then .parameters.strict_required_status_checks_policy = false else . end)'; }
+no_delete() { rule_off no_delete "without deletion" '.rules | map(select(.type != "deletion"))'; }
+no_nff() { rule_off no_nff "without non_fast_forward" '.rules | map(select(.type != "non_fast_forward"))'; }
+(update_kit) >"$tmp/update_kit.log" 2>&1
 n=0
-for case in own_hooks signing color_always only_claude unknown_trunk trunk free protected half owners_on owners_off; do
+for case in own_hooks signing color_always only_claude unknown_trunk trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff; do
   n=$((n + 1)); ($case) >"$tmp/$case.log" 2>&1 &
   [ $((n % 4)) != 0 ] || wait
 done

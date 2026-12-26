@@ -15,6 +15,7 @@ die "usage: scripts/limit <seconds> <command> [argument ...]\n" unless $seconds 
 my $pid = fork // die "cannot start a process: $!\n";
 if (!$pid) {
     setpgrp(0, 0);
+    $ENV{LIMIT_DEADLINE} = time() + $seconds;
     { no warnings 'exec'; exec { $ARGV[0] } @ARGV; }
     print STDERR "$ARGV[0]: $!\n";
     POSIX::_exit(127);
