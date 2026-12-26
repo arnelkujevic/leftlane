@@ -251,6 +251,38 @@ want "Important heading mentioning Nit is kept and Nit heading mentioning Import
   'grep -q "check Nit fallback handling" "$HUB/input.4" && grep -q "Fails on empty input\." "$HUB/input.4" && ! grep -q "rename Important var" "$HUB/input.4"'
 want "subheading after standalone Important label stays in Important section" \
   'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "Fails on 1\.5" "$HUB/input.6" && ! grep -q "minor style note" "$HUB/input.6"'
+export FIX_DO='if [ -f c1 ]; then echo 2 >c2; else echo 1 >c1; fi'
+export LOOK_DO='
+  if [ -f c2 ]; then echo "Nothing found"; exit; fi
+  if [ -f c1 ]; then
+    printf "## Important: 1 finding\n\n### fee.sh:12: rounds down\nFails on 1.5\n"
+    exit
+  fi
+  printf "## Important findings (2)\n\n### fee.sh:12: rounds down\nFails on 1.5\n\n### fee.sh:20: crashes\nExits 1\n"
+  exit'
+rm -f "$HUB"/input.*; : >"$HUB/bytes"
+run 'echo x >chosen' ticket 12
+unset FIX_DO LOOK_DO
+want "Important section heading with trailing count keeps nested subheadings" \
+  'grep -q "fee\.sh:12: rounds down" "$HUB/input.4" && grep -q "Fails on 1\.5" "$HUB/input.4" && grep -q "fee\.sh:20: crashes" "$HUB/input.4" && grep -q "Exits 1" "$HUB/input.4"'
+want "Important section heading with colon count keeps nested subheading" \
+  'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "Fails on 1\.5" "$HUB/input.6"'
+export FIX_DO='if [ -f d1 ]; then echo 2 >d2; else echo 1 >d1; fi'
+export LOOK_DO='
+  if [ -f d2 ]; then echo "Nothing found"; exit; fi
+  if [ -f d1 ]; then
+    printf "1 finding (1 Important):\n\nImportant — fee.sh:12: rounds down\nFails on 1.5\n\nNit — fee.sh:40: style note\n"
+    exit
+  fi
+  printf "Important:\n\n### fee.sh:12: bug\n\n## Nit findings (1)\n\n### fee.sh:40: style note\n"
+  exit'
+rm -f "$HUB"/input.*; : >"$HUB/bytes"
+run 'echo x >chosen' ticket 12
+unset FIX_DO LOOK_DO
+want "Nit section heading with trailing count ends prior Important section" \
+  'grep -q "fee\.sh:12: bug" "$HUB/input.4" && ! grep -q "fee\.sh:40: style note" "$HUB/input.4"'
+want "em-dash severity prefix keeps Important finding and drops Nit finding" \
+  'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "Fails on 1\.5" "$HUB/input.6" && ! grep -q "fee\.sh:40: style note" "$HUB/input.6" && ! grep -q "1 finding (1 Important):" "$HUB/input.6"'
 rm -f "$HUB/bytes" "$HUB"/input.*
 export STATUS="CLOSED me"; refused 12 closed
 export STATUS="OPEN stranger"; refused 12 'not mine'; unset STATUS

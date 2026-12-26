@@ -163,6 +163,7 @@ important_findings() {
       return "other"     if $body =~ /[\[(`*](?:Nit|Pre-existing)\b/i;
       return "";
     };
+    my $sec_tail = qr/(?:\s+(?:findings?|issues?|items?))?[\]\)\`*_\s]*(?:(?:[:\-]|\xe2\x80[\x93\x94])[\]\)\`*_\s]*\d+(?:\s+(?:findings?|issues?|items?))?|\(\s*\d+(?:\s+(?:findings?|issues?|items?))?\s*\))?[\]\)\`*_:]*\s*$/i;
     for my $line (split /\n/, $raw) {
       if ($in_fence) {
         $cur_text .= "\n$line" if length $cur_sev;
@@ -177,9 +178,9 @@ important_findings() {
       if ($line =~ /^(#{1,6})\s+(.*)$/) {
         my ($level, $h) = (length($1), $2);
         $flush->();
-        if ($h =~ /^[\[\(`*_\s]*Important(?:\s+(?:findings?|issues?))?[\]\)\`*_:]*$/i) {
+        if ($h =~ /^[\[\(`*_\s]*Important$sec_tail/i) {
           ($section, $sec_level) = ("important", $level);
-        } elsif ($h =~ /^[\[\(`*_\s]*(?:Nit|Pre-existing)(?:\s+(?:findings?|issues?))?[\]\)\`*_:]*$/i) {
+        } elsif ($h =~ /^[\[\(`*_\s]*(?:Nits?|Pre-existing)$sec_tail/i) {
           ($section, $sec_level) = ("other", $level);
         } elsif ($h =~ /^[\[\(`*_\s]*Important\b/i) {
           ($cur_sev, $cur_text, $cur_kind) = ("important", $line, "heading");
@@ -208,7 +209,7 @@ important_findings() {
       }
       my $is_num = ($line =~ /^\d+[.)]\s+\S/);
       my $is_bul = ($line =~ /^[-*+]\s+\S/);
-      my $is_sev = ($line =~ /^(?:[\[\(`*_]+(?:Important|Nit|Pre-existing)\b[\]\)\`*_:]*|(?:Important|Nit|Pre-existing)\s*(?::|\x{2014}|\x{2013}|-\s))/i);
+      my $is_sev = ($line =~ /^(?:[\[\(`*_]+(?:Important|Nit|Pre-existing)\b[\]\)\`*_:]*|(?:Important|Nit|Pre-existing)\s*(?::|\xe2\x80[\x93\x94]|-\s))/i);
       if ($is_bul && ($cur_kind eq "num" || $cur_kind eq "heading") && $line !~ /^[-*+]\s+[\[\(`*_\s]*(?:Important|Nit|Pre-existing)\b/i) {
         $cur_text .= "\n$line" if length $cur_sev;
         next;
