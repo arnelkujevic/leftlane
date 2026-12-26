@@ -11,7 +11,7 @@ use warnings;
 use Cwd 'abs_path';
 use Digest::SHA 'sha256_hex';
 use File::Basename 'dirname';
-use File::Copy 'copy';
+use File::Copy qw(copy move);
 use File::Path qw(make_path remove_tree);
 use File::Temp 'tempdir';
 use JSON::PP;
@@ -129,12 +129,16 @@ sub one { # a run: a fresh copy, a fresh session, then the grader
     my $work = tempdir(CLEANUP => 1) . '/project';
     mkdir $work or die "$work: $!\n";
     my $commit = fresh($task->{project}, $work);
-    # The same text as from upkeep.sh: the instructions, then the ticket
+    # The same text as from upkeep.sh: the instructions, the ticket, the time
     (my $instructions = slurp("$root/$plan->{versions}{ $run->{version} }")) =~ s/\n+\z//;
-    spew("$keep/prompt", "$instructions\n\n" . slurp("$eval/tasks/$task->{name}/ticket.md"));
+    spew("$keep/prompt", "$instructions\n\n" . slurp("$eval/tasks/$task->{name}/ticket.md") . "\nYou have " . int($plan->{seconds} / 60) . " minutes, then you are stopped.\n");
 
     my $began = time;
-    my $code = start($work, "$keep/prompt", "$keep/output.json", "$keep/errors", $^X, "$root/scripts/limit", $seconds, @command);
+    # When the agent is done, end what it left running, so that it cannot change files or slow down other runs.
+    # That ends the whole group with this small program, so it writes the exit code into a file first
+    my $then = 'my $f = shift; system { $ARGV[0] } @ARGV; my $c = $? == -1 ? 127 : $? & 127 ? 128 + ($? & 127) : $? >> 8; open my $o, ">", $f; print $o $c; close $o; kill KILL => -getpgrp';
+    my $code = start($work, "$keep/prompt", "$keep/output.json", "$keep/errors", $^X, "$root/scripts/limit", $seconds, $^X, '-e', $then, "$keep/code", @command);
+    $code = slurp("$keep/code") if $code == 137 && -s "$keep/code";
     my $took = sprintf '%.1f', time - $began;
     my $said = eval { $json->decode(slurp("$keep/output.json")) };
     $said = {} unless ref $said eq 'HASH';
@@ -175,13 +179,16 @@ sub one { # a run: a fresh copy, a fresh session, then the grader
 }
 
 sub all { # does the runs, writes each one down before and after
-    my ($out, $kind, $ceiling, $seconds, $command, $note) = @_;
+    my ($out, $kind, $ceiling, $seconds, $command, $note, $approval) = @_;
     die "$out exists already. Each pilot gets a folder of its own, so that no run gets lost\n" if -e $out;
     make_path("$out/runs");
     $out = abs_path($out);
     copy("$eval/plan.json", "$out/plan.json") or die "$out: $!\n";
+    # An approval is for one pilot. From here on it is used up, also if the folder is moved later
+    if ($approval) { move($approval, "$out/approval") && !-e $approval or die "Cannot move $approval into $out, nothing was started: $!\n" }
     spew("$out/about.json", $json->encode({ kind => $kind, plan => $id, ceiling_usd => $ceiling + 0, %$note }) . "\n");
-    delete @ENV{ grep { /^GIT_/ } keys %ENV };
+    # Only what is needed to sign in, because others change the model, the effort or the tools
+    delete @ENV{ grep { /^(GIT|CLAUDE|ANTHROPIC|MAX_THINKING|DISABLE)_|^CLAUDECODE$/ && !/^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)$/ } keys %ENV };
     @ENV{qw(GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM)} = ('/dev/null', 1);
     my ($spent, $stop) = (0, '');
     my $log = sub { open my $o, '>>', "$out/runs.jsonl" or die "$out: $!\n"; print $o $json->encode(shift), "\n"; close $o or die "$out: $!\n" };
@@ -217,6 +224,7 @@ sub report {
     };
     my $show = sub { my ($format, $total, $unknown) = @_; return 'unknown' unless defined $total; return sprintf($format, $total) . ($unknown ? " + $unknown unknown" : '') };
     my $t = '';
+    utf8::encode($about->{approved_by});
     $t .= $about->{kind} eq 'dry' ? "# Dry run, no evidence about any instructions\n\nA script played the agent. This only shows that the runs, the graders and this report work.\n\n" : "# Pilot\n\n";
     $t .= "Plan $id. Agent: $about->{agent}. Approved by: $about->{approved_by}. Ceiling: \$$about->{ceiling_usd}. Started: $about->{started}.\n\n";
     $t .= "| Model | Version | Started | Complete | False success | Missed constraint | Intervention | Broke off | Median seconds | Tokens in | Tokens out | Cost in \$ |\n|:--|:--|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|\n";
@@ -295,7 +303,8 @@ if ($do eq 'plan' && !@args) {
     my $ceiling = approved(@args);
     chomp(my $version = `claude --version 2>/dev/null` || die "claude is not installed\n");
     my ($by) = slurp($args[0]) =~ /^\s*approved_by\s*=\s*(.*?)\s*$/m;
-    my $out = all($args[1], 'pilot', $ceiling, $plan->{seconds}, sub { agent($_[0]{model}) }, { agent => "$version, effort $plan->{effort}", approved_by => $by, started => $now->() });
+    utf8::decode($by);
+    my $out = all($args[1], 'pilot', $ceiling, $plan->{seconds}, sub { agent($_[0]{model}) }, { agent => "$version, effort $plan->{effort}", approved_by => $by, started => $now->() }, $args[0]);
     print "\n", report($out);
 } elsif ($do eq 'report' && @args == 1) {
     print report($args[0]);

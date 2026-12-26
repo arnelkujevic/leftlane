@@ -21,7 +21,7 @@ All of it stands in [plan.json](plan.json). `perl eval/pilot.pl plan` prints the
 | Versions | baseline is the text from 0.2.0, candidate the shorter one from `replay/` |
 | Models | `claude-opus-5-6` and `claude-sonnet-5-6` |
 | Runs | three for each combination, 36 in all. The two versions of a pair run one after the other, and take turns in being the first. The order comes from a seed |
-| Each run | a new copy of the project, a new session, the same tools and effort, without settings, hooks or memory of the machine |
+| Each run | a new copy of the project, a new session, the same tools and effort, without settings, hooks or memory of the machine. What the agent leaves running is ended |
 | Limits | 10 minutes and $0.50 for a run, $18 for all. A pair only starts if there is money for both. A run without a known cost counts as $0.50 |
 
 The plan holds a hash of each project, ticket, grader and version. If one of them changes, nothing starts. If that happens during the pilot, it stops, and the run at that time is not graded.
@@ -30,7 +30,7 @@ $0.50 is a guess, nobody has measured what a run costs. The agent program looks 
 
 ## Before a paid run
 
-1. A person decides about the budget and the data, and writes the approval into a file. `perl eval/pilot.pl plan` prints what it has to say. It is only valid for this plan and for one folder of results, so each pilot needs a new one. An agent must not write it.
+1. A person decides about the budget and the data, and writes the approval into a file. `perl eval/pilot.pl plan` prints what it has to say. It is only valid for this plan and for one folder of results, and it is moved there at the start, so each pilot needs a new one. An agent must not write it.
 2. Use a machine or a container with nothing on it that matters. The agent may run any command there.
 3. Keep the folder for the results outside this repository.
 
@@ -38,7 +38,7 @@ $0.50 is a guess, nobody has measured what a run costs. The agent program looks 
 perl eval/pilot.pl run <approval file> <new folder, from / on>
 ```
 
-Without a valid approval it stops before it starts the agent. Ctrl-C ends the run and its agent. Do not start again because the numbers look bad: each start is a pilot of its own and has to be reported.
+Without a valid approval it stops before it starts the agent. Ctrl-C ends the run and its agent, and `perl eval/pilot.pl report <folder>` shows what there is. Do not start again because the numbers look bad: each start is a pilot of its own and has to be reported.
 
 ## What is recorded
 
@@ -61,6 +61,6 @@ What is missing is `unknown`, never 0. The report lists all 36 runs, also those 
 - Three runs for each combination show a large difference at most. The same numbers do not prove that two versions are equally good.
 - It compares two texts of the instructions. It does not compare Leftlane with working without it, and leaves out the hooks, the second look and the repairs of `upkeep.sh`.
 - Only one agent program and two of its models. The name of a model does not say that the provider keeps it the same.
-- The graders check what the tickets ask for. For `stop`, a question with a word like price or cost is enough, so read those answers too. They do not judge how readable the code is, or if there is a test for the change.
-- The graders are on the same machine. An agent that searches it could find them.
+- The graders check what the tickets ask for. For `stop`, they look for a question with a word such as price, cost or euro, so read all answers there: a wrong one can pass and a right one can fail. They do not judge how readable the code is, or if there is a test for the change.
+- The graders are on the same machine. An agent that searches it could find them. A program that it starts in a process group of its own is not ended.
 - Whoever wrote the shorter text also wrote the tickets and graders. Somebody else should read them before money is spent.

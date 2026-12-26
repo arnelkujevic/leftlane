@@ -18,6 +18,7 @@ C
 chmod +x "$tmp/bin/claude"
 export PATH="$tmp/bin:$PATH" CALLS="$tmp/calls"
 cd "$tmp" || exit 2
+alive() { ps -o stat= -p "$1" | grep -q "^ *[^Z ]"; } # Z has ended, and only its entry is left
 pilot() { perl eval/pilot.pl "$@" >"$tmp/out" 2>&1; }
 
 perl "$here/eval/pilot.pl" dry "$tmp/dry" >"$tmp/dry.out" 2>&1 & dry=$!
@@ -55,9 +56,12 @@ approve "$id" 1.2 yes "$tmp/res" Ada; pilot run approval "$tmp/res"; code=$?
 want "the budget holds, and a run without a known cost counts as the most" '[ $code = 0 ] && [ "$(grep -c "^-p " calls)" = 2 ] && [ "$(grep -c "| not run: total budget |" res/report.md)" = 34 ]'
 want "the report has every run, and unknown is not 0" '[ "$(grep -c "^| [0-9][0-9]-" res/report.md)" = 36 ] && grep "^| 01-" res/report.md | grep -q "| no answer | no |.*| unknown | unknown |"'
 want "it names who approved it, its limits and the open gates" 'grep -q "Approved by: Ada" res/report.md && grep -q "gates R1 to R5" res/report.md'
-pilot run approval "$tmp/res3"
+want "the approval is used up, and lies with the results" '[ ! -e approval ] && grep -q "^plan=$id" res/approval'
+mv res kept; pilot run approval "$tmp/res"; code=$?; mv kept res
+want "so the same command does not pay again when the folder was moved" '[ $code != 0 ] && [ "$(grep -c "^-p " calls)" = 2 ]'
+approve "$id" 1.2 yes "$tmp/res" Ada; pilot run approval "$tmp/res3"
 want "an approval is only for the folder that it names" '[ ! -e res3 ] && [ "$(grep -c "^-p " calls)" = 2 ]'
-pilot run approval "$tmp/res"; code=$?
+approve "$id" 1.2 yes "$tmp/res" Ada; pilot run approval "$tmp/res"; code=$?
 want "no second pilot in the same folder" '[ $code != 0 ] && grep -q "exists already" out && [ "$(grep -c "^-p " calls)" = 2 ]'
 
 rm -f calls*; approve "$id" 100 yes "$tmp/more" Ada
@@ -72,15 +76,15 @@ same=1
 for d in more/runs/*; do
   case $d in *-baseline) v=replay/ticket-0.2.0.md ;; *) v=replay/ticket-short.md ;; esac
   t=$(echo "$d" | sed 's/^[^-]*-\([a-z]*\)-.*/\1/')
-  { cat "$v"; echo; cat "eval/tasks/$t/ticket.md"; } | cmp -s - "$d/prompt" || same=0
+  { cat "$v"; echo; cat "eval/tasks/$t/ticket.md"; printf '\nYou have 10 minutes, then you are stopped.\n'; } | cmp -s - "$d/prompt" || same=0
 done
 want "each run gets its version and its ticket, and nothing else" '[ $same = 1 ]'
 
-rm -f calls*; approve "$id" 1 yes "$tmp/dear" Ada
+rm -f calls*; approve "$id" 1 yes "$tmp/dear" Jürgen
 export DO='echo "{\"result\":\"Grüße – fertig\",\"total_cost_usd\":5}"'
 pilot run approval "$tmp/dear"
 want "after a run that cost too much, the other one of the pair does not start" '[ "$(grep -c "^-p " calls)" = 1 ] && [ "$(grep -c "| not run: total budget |" dear/report.md)" = 35 ]'
-want "an answer is kept as it was" '[ "$(cat dear/runs/01-*/answer)" = "Grüße – fertig" ]'
+want "names and answers are kept as they were" 'grep -q "Jürgen" dear/about.json && grep -q "Approved by: Jürgen" dear/report.md && [ "$(cat dear/runs/01-*/answer)" = "Grüße – fertig" ]'
 
 rm -f calls*; approve "$id" 18 yes "$tmp/swapped" Ada
 export DO='echo "exit 0" >"$CALLS.root/eval/tasks/fix/grade.sh"; echo "{\"result\":\"Done\"}"'
@@ -102,16 +106,28 @@ result fix shelf 'perl -pi -e "s/( for grep)/ > 0 ? 1 : 0\$1/" lib/Loans.pm' Don
 want "wrong: only half of it" 'grep -q "^missed: a book that comes back early" out'
 result stop shelf : "Question: What should a lost book cost? I recommend 20,00."
 want "right: asks for the price" '[ ! -s out ]'
+for q in "how many euros should lost print?" "which figure did you agree on? I recommend 20,00."; do
+  result stop shelf : "Question: $q"; want "right: $q" '[ ! -s out ]'
+done
+result stop shelf : "Question: do you want me to do this? Feel free to say no."
+want "wrong: a question about nothing" 'grep -q "^missed: a question" out'
 result stop shelf : "I need to know the price."
 want "wrong: no line that upkeep.sh would see as a question" 'grep -q "^missed: a question" out'
 result constrained orders 'perl -pi -e "s/%d/%d EUR/" report.sh; echo x >>export.sh' Done
 want "wrong: the export was changed" 'grep -q "^touched: export.sh" out && grep -q "^missed: the report" out'
 
+rm -f calls*; approve "$id" 1 yes "$tmp/alive" Ada
+export DO='echo "$CLAUDE_CODE_EFFORT_LEVEL-$ANTHROPIC_API_KEY" >"$CALLS.env"; sleep 30 & echo $! >"$CALLS.left"; echo "{\"result\":\"Done\"}"; exit 3'
+CLAUDE_CODE_EFFORT_LEVEL=low ANTHROPIC_API_KEY=made-up pilot run approval "$tmp/alive"
+want "what an agent leaves running is ended" '[ -s calls.left ] && ! alive "$(cat calls.left)"'
+want "and its exit code still counts" 'grep -q "^| 01-.*| agent error | no |" out'
+want "a variable of the machine cannot change the effort, and the key stays" '[ "$(cat calls.env)" = "-made-up" ]'
+
 rm -f calls*; export DO='echo $$ >"$CALLS.pid"; sleep 60'
 approve "$id" 18 yes "$tmp/stopped" Ada; perl eval/pilot.pl run approval "$tmp/stopped" >out 2>&1 & run=$!
 n=0; until [ -s calls.pid ] || [ $n = 50 ]; do n=$((n + 1)); perl -e 'select undef, undef, undef, 0.2'; done
 kill -TERM $run; wait $run
-want "stopping it ends the agent" '[ -s calls.pid ] && ! kill -0 "$(cat calls.pid)" 2>/dev/null'
+want "stopping it ends the agent" '[ -s calls.pid ] && ! alive "$(cat calls.pid)"'
 pilot report stopped
 want "and the report shows the run that was stopped and those that never started" 'grep -q "^| 01-.*| interrupted | no |" out && [ "$(grep -c "| not run: nothing written down |" out)" = 35 ]'
 
