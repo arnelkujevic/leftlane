@@ -253,9 +253,11 @@ again
 want "clean after two repairs" "[ \$code = 0 ] && grep -q 'Nothing found' '$HUB/body' && grep -q '2 repairs, no Important findings' '$HUB/body' && grep -q 'second bug' '$HUB/fix-prompt' && grep -q 'second bug' '$HUB/review-prompt'"
 LAST='Important: third bug'; again
 want "still open after two repairs" "[ \$(wc -l <'$HUB/fix-calls') -eq 2 ] && [ \$(wc -l <'$HUB/looks') -eq 3 ] && grep -q 'third bug' '$HUB/body' && grep -q '2 repairs, Important findings are still open' '$HUB/body'"
+rm -f "$runs" # isolate this run for the totals
 FIX_DO='if [ -f first ]; then touch red; else touch first; fi'; again
 want "a red second repair keeps the first" "has 'check.sh is red' && grep -q 'second bug' '$HUB/body' && grep -q '1 repair, Important findings are still open' '$HUB/body' && git -C '$tmp/remote.git' cat-file -e upkeep/cleanup:first && ! git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx red"
 want "a discarded second repair still counts the first" 'recorded "cleanup  opened yes yes"'
+want "runs counts the surviving repair once" 'sh scripts/upkeep.sh runs | grep -q "^1 runs, 1 opened, 1 Important found, 1 repairs kept, median [0-9][0-9]* seconds$"'
 FAIL=1; again
 want "a failed second look keeps the repair" "grep -q 'nobody has looked' '$HUB/body' && grep -q '1 repair' '$HUB/body' && [ \$(wc -l <'$HUB/fix-calls') -eq 1 ] && git -C '$tmp/remote.git' cat-file -e upkeep/cleanup:first"
 unset LOOK_DO LOOK_OUT FIX_DO FAIL LAST
