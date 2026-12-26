@@ -11,6 +11,10 @@ For a change:
 3. If you touched the stop hook or the settings of an agent, also run `sh agents.test.sh`.
 4. Open a pull request that says what went wrong before.
 
+Run `sh upkeep.test.sh | grep '^prompt '` before and after a prompt change.
+The offline agent counts calls and input bytes in order for a small ticket
+and its review. The repaired case adds a fix and another review.
+
 A new rule has to catch something that really happened. A new lock has to protect something that cannot be undone. Shorter wins. Pull requests written with an agent are fine, as long as you have run them yourself.
 
 By sending a contribution you say that you may do so, that it is your own work or its source and license are named, and that it is released under the [MIT license](LICENSE) of this project. The [code of conduct](CODE_OF_CONDUCT.md) applies.

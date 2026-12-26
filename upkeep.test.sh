@@ -7,6 +7,8 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.
 mkdir -p "$tmp/bin" "$tmp/hub/issues"; export HUB=$tmp/hub AGENT=$tmp/bin/agent PATH="$tmp/bin:$PATH"
 git init -q --bare -b trunk "$tmp/remote.git"; git clone -q "$tmp/remote.git" "$tmp/p" 2>/dev/null; cd "$tmp/p" || exit 2
 git checkout -q -B trunk; mkdir scripts; cp -R "$here/.agents" .; cp -p "$here"/scripts/* scripts/; rm scripts/try.sh
+perl -e 'print "unrelated-fixture-data\n" x 4096' >unrelated.txt
+echo optional-snippet-fixture >SNIPPETS.md
 echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT" ] && { [ -z "$CHECK_LOG" ] || echo run >>"$CHECK_LOG"; }' >scripts/check.sh; git add .; git commit -qm base; git push -q origin trunk; git remote set-head origin -a >/dev/null
 
 # gh: issues/<n> holds title and body, issues/<n>.comments one JSON list, open/<branch> an open pull request
@@ -51,6 +53,11 @@ esac
 G
 cat >"$tmp/bin/agent" <<'A'
 #!/bin/sh
+if [ -f "$HUB/bytes" ]; then
+  input=$HUB/input.$(( $(wc -l <"$HUB/bytes") + 1 ))
+  printf '%s' "$1" >"$input"
+  wc -c <"$input" >>"$HUB/bytes"
+fi
 case "$1" in
 *"git diff "*) echo "$1" >"$HUB/review-prompt"; [ -z "$LOOK_FAIL" ] || { echo "review broke" >&2; exit 1; }; echo z >looked; eval "$LOOK_DO"; echo "${LOOK_OUT:-Found: line 3}"; exit ;;
 *"Important findings from this review"*) echo "$1" >"$HUB/fix-prompt"; echo run >>"$HUB/fix-calls"; eval "$FIX_DO"; exit ;;
@@ -147,8 +154,37 @@ want "a numbered dry run stops before starting the agent" "[ \$code = 2 ] && has
 refused 3 'answer'
 mv "$i/3.comments" "$HUB/asked"
 echo '{"comments":[]}' >"$i/3.comments"
-run 'echo x >chosen' ticket 12
+# Count every argument delivered to the stub, including follow-up reviews.
+calls() { [ "$(wc -l <"$HUB/bytes")" -eq "$1" ]; }
+focused() { ! grep -E 'unrelated-fixture-data|optional-snippet-fixture' "$HUB"/input.* >/dev/null; }
+task() {
+  for path in 'Fee is 5' scripts/check.sh docs/ü.md NOTES.md 'lib/*.sh' README.md 'scripts/*.sh'; do
+    grep -Fq "$path" "$1" || return 1
+  done
+}
+measure() {
+  rm -f "$HUB"/input.*
+  : >"$HUB/bytes"
+  run 'echo x >chosen' ticket 12
+  echo "prompt $1 calls $(wc -l <"$HUB/bytes"), bytes per call $(paste -sd , "$HUB/bytes")"
+  want "$1 call count" "calls $2"
+  want "$1 excludes unrelated files" 'focused'
+  want "$1 worker and reviewer get criteria and protected paths" 'task "$HUB/input.1" && task "$HUB/input.2"'
+}
+export LOOK_OUT='Nothing found'
+measure clean 2
 want "choose 12 before eligible 3" "[ \$code = 0 ] && grep -q 'head ticket/12 ' '$HUB/created' && grep -q 'Closes #12' '$HUB/body'"
+export LOOK_OUT='1 finding (1 Important): rounding' FIX_DO='echo fixed >fixed.txt'
+export LOOK_DO='if [ -f fixed.txt ]; then echo "Nothing found"; exit; fi'
+measure repaired 4
+unset LOOK_OUT FIX_DO LOOK_DO
+want "repair gets the finding and follow-up review gets the ticket" 'grep -q rounding "$HUB/input.3" && task "$HUB/input.4" && recorded "ticket 12 opened yes yes"'
+DO=: "$AGENT" "$(cat SNIPPETS.md)"
+want "an extra call is detected" '! calls 4'
+want "snippet text is detected" '! focused'
+cat unrelated.txt >"$HUB/input.5"
+want "unrelated text is detected" '! focused'
+rm -f "$HUB/bytes" "$HUB"/input.*
 export STATUS="CLOSED me"; refused 12 closed
 export STATUS="OPEN stranger"; refused 12 'not mine'; unset STATUS
 echo url >"$HUB/open-ticket-12"; refused 12 'open pull request'; rm "$HUB/open-ticket-12"
