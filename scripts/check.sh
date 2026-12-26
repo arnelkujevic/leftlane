@@ -7,12 +7,14 @@ trap 'rm -rf "$out"' EXIT
 red=''
 step() { echo "== $1"; shift; "$@"; }
 tests() { # each prints "ok" for every test that passed. None is as bad as a failed one
-  for t in verify land stop upkeep; do
+  # These four have to exist, the others run when they are there. agents.test.sh needs the five programs
+  all=$( (printf '%s\n' verify land stop upkeep; ls *.test.sh | sed 's/\.test\.sh$//') | sort -u | grep -vx agents)
+  for t in $all; do
     (perl scripts/limit 240 sh $t.test.sh; echo $? >"$out/$t.code") >"$out/$t" 2>&1 &
   done
   wait
   bad=0
-  for t in verify land stop upkeep; do
+  for t in $all; do
     cat "$out/$t"
     [ "$(cat "$out/$t.code")" = 0 ] && grep -q '^ok' "$out/$t" || { echo "$t.test.sh is red"; bad=1; }
   done
