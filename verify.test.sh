@@ -216,11 +216,13 @@ look() { verify "$m" >"$out" 2>&1; }
 # Not mistakes, so they must not be reported as one
 only_claude() {
   copy claude; rm -r .codex .gemini; sh "$here/snapshot.sh" .; echo "# mine" >>scripts/agent
-  echo '{"mcpServers":{"shop":{}}}' >.mcp.json; printf '\nYou MUST ask first.\n## MCP servers\n\n- `shop`: looks up orders.\n\n- src/\n  Holds the code. Never edit it by hand.\n' >>AGENTS.md
+  echo '{"mcpServers":{"shop":{}}}' >.mcp.json; printf '\nYou MUST ask first.\n## MCP servers\n\n- `shop`: looks up orders.\n\n\140\140\140shell title=x\necho in-shell\n\140\140\140\n\n\140\140\140bash\n[[ 1 = 1 ]] && echo in-bash\n\140\140\140\n\n- src/\n  Holds the code. Never edit it by hand.\n' >>AGENTS.md
   git add -A; git commit -qm "Only Claude"; look
   finds "an agent nobody uses is not a mistake" '^ +Codex is not set up'
   finds "a file the project changed is named, not blocked" "^clear  *snapshot: Leftlane .*, changed by this project: scripts/agent"
   finds "capitals that shout are said" '^your turn  *AGENTS.md shouts: MUST$'
+  finds "a shell block runs" '^clear  *works: echo in-shell'
+  finds "a bash block runs in bash" '^clear  *works: .*echo in-bash'
   finds "a folder with a sentence is no tree" '^clear  *AGENTS.md has no directory tree'
   finds "and an MCP server with its reason is fine" '^clear  *MCP: no server without'
   finds "and nothing else is one" '^0 blocked'

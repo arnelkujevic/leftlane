@@ -37,7 +37,7 @@ save() {
   echo "saved to $dir"
 }
 check_secrets() {
-  bad=$(git -c core.quotePath=false diff --cached --no-renames --diff-filter=d --name-only "$from" | grep -iE '(^|/)\.env(\..*)?$|\.env$|(^|/)(credentials|secrets)\.json$|\.(pem|key|p12|pfx)$|(^|/)id_(rsa|ed25519)(\.pub)?$' | grep -ivE '\.example$' | paste -sd ' ' -)
+  bad=$(git -c core.quotePath=false diff --cached --no-renames --diff-filter=d --name-only "$from" | grep -iE '(^|/)\.env(\..*)?$|\.env$|(^|/)(credentials|secrets)\.json$|\.(pem|key|p12|pfx)$|(^|/)id_(rsa|ed25519)(\.pub)?$' | grep -ivE '\.example$|(^|[/._-])(example|sample|template)\.env$' | paste -sd ' ' -)
   [ -z "$bad" ] || { echo "refused secret-named file: $bad"; save; exit 1; }
 }
 run_checks() {
@@ -78,8 +78,8 @@ split_epic() {
 }
 has_important() {
   perl -0777 -ne '
-    if (/\b(\d+)[ \t]+Important\b/) { exit($1 > 0 ? 0 : 1); }
-    if (/^\W*\d+\s+findings?\s*\(([^)]*)\)/m && $1 !~ /Important/) { exit 1; }
+    if (/\b(\d+)[ \t]+Important\b/i) { exit($1 > 0 ? 0 : 1); }
+    if (/^\W*\d+\s+findings?\s*\(([^)]*)\)/m && $1 !~ /Important/i && $1 =~ /\d+ (?:Nit|Pre-existing)/i) { exit 1; }
     exit(/^\W*(?:\d+[.)]\W*)?Important\b|[\[(`*]Important\b/m ? 0 : 1);
   ' "$1"
 }

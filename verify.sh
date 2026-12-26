@@ -134,7 +134,7 @@ fi
 servers=$({ for f in .mcp.json .claude/settings.json .gemini/settings.json opencode.json; do jq -r '(.mcpServers // .mcp // {}) | keys[]' "$f"; done
   perl -ne 'print $1 // $2 // $3, "\n" if /^\s*\[?\s*mcp_servers\.(?:"([^"]+)"|\x27([^\x27]+)\x27|([\w-]+))/' .codex/config.toml .grok/config.toml; } 2>/dev/null | LC_ALL=C sort -u)
 unnamed=$(echo "$servers" | while IFS= read -r s; do [ -z "$s" ] || S=$s perl -ne '$under = /mcp/i if /^#/; $found = 1 if ($under || /mcp/i || /server/i && /`\Q$ENV{S}\E`/) && /(?<![\w.-])\Q$ENV{S}\E(?![\w-])/; END { exit !$found }' AGENTS.md || printf ' %s' "$s"; done)
-if [ -n "$unnamed" ]; then fail "MCP: AGENTS.md does not say what these are for:$unnamed"; else ok "MCP: no server without a reason"; fi
+if [ -n "$unnamed" ]; then fail "MCP: AGENTS.md does not say what these are for:$unnamed. A line such as: MCP server \`name\`: what it is for"; else ok "MCP: no server without a reason"; fi
 [ -n "$agents" ] || fail "no agent is set up"
 case $(uname) in
 Darwin) ok "sandbox: macOS brings it" ;;
@@ -263,10 +263,11 @@ if perl -ne '$tree = 1 if /├─|└─|\|-- |`-- /; my ($in, $name) = /^([ \t]
 shouts=$(perl -ne '$code = !$code if /^```/; next if $code; $w{$1} = 1 while /\b(IMPORTANT|MUST|CRITICAL|ALWAYS|NEVER)\b/g; END { print join " ", sort keys %w }' "$c/AGENTS.md" 2>/dev/null)
 [ -z "$shouts" ] || you "AGENTS.md shouts: $shouts"
 # Every line in a sh block is a command that has to work in a fresh clone
-awk '/^```(sh|bash|zsh)[ \t]*$/ { on = 1; next } /^```/ { on = 0 } on && NF && !/^#/' "$c/AGENTS.md" >"$tmp/commands" 2>/dev/null
+awk '/^```(sh|shell|bash|zsh)([ \t].*)?$/ { on = substr($1, 4); if (on == "shell") on = "sh"; next } /^```/ { on = "" } on && NF && !/^#/ { print on, $0 }' "$c/AGENTS.md" >"$tmp/commands" 2>/dev/null
 [ -s "$tmp/commands" ] || fail "AGENTS.md has no commands in a sh block"
 while IFS= read -r l <&3; do
-  if limited "${LIMIT:-600}" sh -c "$l"; then ok "works: $l"; else fail "does not work: $l" "$tmp/out"; fi
+  with=${l%% *} l=${l#* }
+  if limited "${LIMIT:-600}" "$with" -c "$l"; then ok "works: $l"; else fail "does not work: $l" "$tmp/out"; fi
 done 3<"$tmp/commands"
 
 echo "== Jobs without you"

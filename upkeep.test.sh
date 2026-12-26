@@ -87,7 +87,7 @@ run 'echo KEY >SECRET.PEM' cleanup; want "an uppercase secret-named file is refu
 echo old >old.pem; git add old.pem; git commit -qm "old key"; git push -q origin trunk
 run 'git rm -q old.pem' cleanup; want "deleting an already-committed secret-named file is allowed" "[ \$code = 0 ] && [ -f '$HUB/created' ]"
 git rm -qf old.pem; git commit -qm "remove old key"; git push -q origin trunk
-run 'echo "KEY=" >.env.example; echo "added example"' cleanup; want ".env.example is not refused" "[ \$code = 0 ] && [ -f '$HUB/created' ]"
+run 'echo "KEY=" >.env.example; echo "KEY=" >sample.env; echo "added example"' cleanup; want ".env.example and sample.env are not refused" "[ \$code = 0 ] && [ -f '$HUB/created' ]"
 run 'echo x >new' cleanup; want "and only then" "[ -f '$HUB/body' ] && ! grep -q 'read this first' '$HUB/body'"
 run 'echo "tried something"; echo "agent note" >&2; touch red' cleanup; want "red: no pull request, and transcript is saved" "[ \$code = 1 ] && has 'is red' && has 'saved to \.git/upkeep-last' && [ ! -f '$HUB/created' ] && grep -q 'tried something' .git/upkeep-last/answer && grep -q 'agent note' .git/upkeep-last/err"
 run 'echo "boom" >&2; exit 3' cleanup; want "an agent that fails is said, and stderr is saved" "[ \$code = 1 ] && has 'agent failed (3)' && has 'saved to \.git/upkeep-last' && grep -q 'boom' .git/upkeep-last/err && [ ! -f .git/upkeep-last/answer ]"
@@ -203,9 +203,10 @@ export LOOK_OUT='Important: bug' FIX_DO='touch red; git add red; git commit -qm 
 run 'echo x >b3' cleanup
 unset LOOK_OUT FIX_DO CHECK_LOG
 want "a fix pass that commits its own red change is taken back" "[ \$code = 0 ] && has 'check.sh is red' && grep -q 'findings are still open' '$HUB/body' && git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx b3 && ! git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx red"
-for l in '1 finding (Important): x' '### Important' '1. `Important` a.sh:3' '- **[Important]** a.sh:3' '**Important:** x'; do
+for l in '1 finding (Important): x' '### Important' '1. `Important` a.sh:3' '- **[Important]** a.sh:3' '**Important:** x' '2 findings (worst first):
+1. **Important** a.js:3' '2 findings (1 important, 1 Nit): x'; do
   rm -f "$HUB/fix-calls"; export LOOK_OUT="$l" FIX_DO='echo y >fixed'; run 'echo x >b4' cleanup; unset LOOK_OUT FIX_DO
-  want "goes back to the agent: $l" "[ -f '$HUB/fix-calls' ]"
+  want "goes back to the agent: $(echo "$l" | head -n 1)" "[ -f '$HUB/fix-calls' ]"
 done
 for l in 'Nothing found. No Important ones.' '1 finding (1 Nit): Nit: x is not Important' '1 finding (1 Nit): a.sh:3
 Important: why this is only a Nit'; do
