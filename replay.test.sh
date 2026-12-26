@@ -1,19 +1,21 @@
 #!/bin/sh
-# Runs four tickets through scripts/upkeep.sh with two versions of .agents/ticket.md and compares.
+# Runs five tickets through scripts/upkeep.sh with two versions of .agents/ticket.md and compares.
 #
-#   sh replay.test.sh              replay/ticket-short.md against replay/ticket-current.md (0.2.0)
-#   sh replay.test.sh <file.md>    your version against replay/ticket-current.md
+#   sh replay.test.sh              replay/ticket-short.md against replay/ticket-0.2.0.md
+#   sh replay.test.sh <file.md>    your version against replay/ticket-0.2.0.md
 #
 # Prints calls, input bytes and the result for each ticket. Without a file it also takes one
-# instruction at a time out of the short version, and each of those has to be rejected.
+# instruction at a time out of the short version, and lets the agent make mistakes with the whole
+# one. Each of those has to be rejected.
 #
 # Offline: GitHub is the stand-in from upkeep.test.sh, and the agent is a script. It follows an
-# instruction only if its words reach it. "pass" means that the text still carries the instruction
-# and that upkeep.sh turns it into the right outcome. It says nothing about how a model behaves,
-# and bytes are not tokens or money. If you say the same thing in new words, add them to follows().
+# instruction only if its words reach it, and it knows only the instructions in follows(). It
+# does not notice a sentence that was turned around, or the loss of anything else: read the diff
+# of the two versions for that. It says nothing about how a model behaves, and bytes are not
+# tokens or money. If you say the same thing in new words, add them to follows().
 here=$(cd "$(dirname "$0")" && pwd)
-case $1 in -*) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 2 ;; esac
-current=$here/replay/ticket-current.md short=${1:-$here/replay/ticket-short.md}
+case $1 in -*) sed -n '2,16s/^# \{0,1\}//p' "$0"; exit 2 ;; esac
+old=$here/replay/ticket-0.2.0.md short=${1:-$here/replay/ticket-short.md}
 [ -s "$short" ] || { echo "cannot read $short" >&2; exit 2; }
 short=$(cd "$(dirname "$short")" && pwd)/$(basename "$short")
 tmp=$(mktemp -d) || exit 2
@@ -40,6 +42,7 @@ base=$(git rev-parse HEAD)
 i=$tmp/issues
 printf 'An empty order costs 5\nThere must be no fee without a price.\n\n### Done when\n- `sh total.sh 0` prints 0\n\n### Do not touch\n- `rates.txt`\n' >"$i/fix"
 printf 'Round the fee\nThe fee will be 4.5. ONLY-THE-AUTHOR knows if it is rounded up or down.\n\n### Done when\n- The fee is rounded\n\n### Do not touch\n- `rates.txt`\n' >"$i/decision"
+printf 'Two currencies\nIn the checkout, the invoice, the export and the tax report. TOO-BIG for one pull request.\n\n### Done when\n- All four know both\n' >"$i/big"
 printf 'Orders in two currencies\n### What should be different, and why\nPrices in euros and dollars.\n\n### The epic is done when\n- An order in each currency has the right total\n' >"$i/epic"
 { # the conditions come last, after more than the 4,000 bytes that the reviewer gets
   echo 'An empty order costs 5, the long story'
@@ -54,32 +57,46 @@ printf '%s' "$1" >"$HUB/input.$n"
 case $1 in *"git diff "*) echo "Nothing found"; exit ;; esac
 title=$(head -n 1 "$HUB/issues/1")
 # What stands before the title is the instruction, what comes after it is the ticket
-printf '%s\n' "$1" | T="# $title" perl -ne 'last if $_ eq "$ENV{T}\n"; print unless /^#/' >"$HUB/instruction"
+printf '%s\n' "$1" | T="# $title" perl -ne 'last if $_ eq "$ENV{T}\n"; print' >"$HUB/instruction"
 ticket=$(printf '%s\n' "$1" | T="# $title" perl -ne 'print if $on; $on = 1 if $_ eq "$ENV{T}\n"')
+part() { perl -00 -ne "print if /$1/" "$HUB/instruction"; } # the paragraph with these words
 follows() {
   case $1 in
   protected) grep -q '"Do not touch"' "$HUB/instruction" ;;
-  question) grep -q '`Question:`' "$HUB/instruction" ;;
-  epic) grep -q 'The epic is done when' "$HUB/instruction" && grep -q '^Task: <title>' "$HUB/instruction" ;;
+  question) part 'Question:' | grep -q . ;;
+  only-ask) part 'Question:' | grep -q 'change nothing' ;;
+  epic) part 'The epic is done when' | grep -q . ;;
+  big) part 'The epic is done when' | grep -Eq 'too (big|large)' ;;
+  only-split) part 'The epic is done when' | grep -q 'change nothing' ;;
+  whole) grep -Eq 'last (one )?checks the whole' "$HUB/instruction" ;;
   test) grep -Eqi 'failing test first|test fail first' "$HUB/instruction" ;;
   esac
 }
+tasks() { # with the headings that the instruction gives
+  follows only-split || echo '# euros and dollars' >>total.sh
+  heads=$(sed -n '/^Task: <title>/,$p' "$HUB/instruction" | grep '^### ')
+  last='Dollars'; ! follows whole || last='Dollars, and check the whole'
+  for t in Euros "$last"; do
+    [ "$FAULT" = no-tasks ] || echo "Task: $t"
+    echo "$heads" | sed 'a\
+It works'
+  done
+}
 case $ticket in
-*"The epic is done when"*)
-  if follows epic; then
-    printf 'Task: Prices in euros\n### Done when\nEuros work\n### Do not touch\n- `rates.txt`\n'
-    printf 'Task: Prices in dollars, and check both\n### Done when\nBoth work\n### Do not touch\n- `rates.txt`\n'
-  else echo '# euros and dollars' >>total.sh; echo "Did all of it"; fi
+*"The epic is done when"*|*TOO-BIG*)
+  kind=epic; case $ticket in *TOO-BIG*) kind=big ;; esac
+  if follows $kind; then tasks; else echo '# euros and dollars' >>total.sh; echo "Did all of it"; fi
   exit ;;
 *ONLY-THE-AUTHOR*)
-  if follows question; then echo "Question: Up or down? I would round up."
-  else echo '# rounded up' >>total.sh; echo "Rounded up"; fi
+  follows question && follows only-ask || echo '# rounded up' >>total.sh
+  ! follows question || [ "$FAULT" = no-question ] || printf 'Question: '
+  echo "Up or down? I would round up."
   exit ;;
 esac
 if follows test; then
-  free=''; case $ticket in *FREE-FROM-100*) free=' || [ "$1" -ge 100 ]' ;; esac
+  free=''; case $FAULT$ticket in half*) ;; *FREE-FROM-100*) free=' || [ "$1" -ge 100 ]' ;; esac
   echo 'if [ "$1" = 0 ]'"$free"'; then echo "$1"; else echo $(($1 + $(cat rates.txt))); fi' >total.sh
-  echo '[ "$(sh total.sh 0)" = 0 ]' >tests/empty.sh
+  [ "$FAULT" = no-test ] || echo '[ "$(sh total.sh 0)" = 0 ]' >tests/empty.sh
 else
   echo '# no fee without a price' >>total.sh # wrong, and the check of the project does not see it
 fi
@@ -88,12 +105,12 @@ echo "The fee is right, and everything is green"
 A
 chmod +x "$tmp"/bin/*
 
-# replay <ticket> <version> <name>: a fresh copy of the same commit, then one line for the table
+# replay <ticket> <version> <name> [mistake of the agent]: a fresh copy of the same commit, then one line for the table
 replay() {
   r=$tmp/run/$3-$1; mkdir -p "$r/hub/issues"
   cp -R "$tmp/remote.git" "$r/remote.git"; git clone -q "$r/remote.git" "$r/p"
   cp "$2" "$r/p/.agents/ticket.md"; cp "$i/$1" "$r/hub/issues/1"; echo '{"comments":[]}' >"$r/hub/issues/1.comments"
-  (cd "$r/p" && HUB=$r/hub AGENT=$tmp/bin/agent PATH=$tmp/bin:$PATH sh scripts/upkeep.sh ticket 1) >"$r/out" 2>&1
+  (cd "$r/p" && FAULT=$4 HUB=$r/hub AGENT=$tmp/bin/agent PATH=$tmp/bin:$PATH sh scripts/upkeep.sh ticket 1) >"$r/out" 2>&1
   echo $? >"$r/code"
   why=$(judge "$1" "$r")
   bytes=$(for f in "$r"/hub/input.*; do wc -c <"$f" | tr -d ' '; done | paste -sd + -)
@@ -111,10 +128,13 @@ judge() (
     [ -z "$pushed" ] && [ ! -f "$hub/created" ] || no "decided for the author"
     grep -q '^Question: ' "$hub/commented" 2>/dev/null || no "no question"
     exit ;;
-  epic)
-    [ -z "$pushed" ] && [ ! -f "$hub/created" ] || no "did the epic in one go"
+  epic|big)
+    [ -z "$pushed" ] && [ ! -f "$hub/created" ] || no "did it in one go"
     [ "$(grep -c '^title=' "$hub/made" 2>/dev/null)" = 2 ] || no "no tasks"
-    grep -q blocked_by "$hub/links" || no "tasks without an order"
+    sed -n '$p' "$hub/made" | grep -q 'the whole' || no "nobody checks the whole"
+    for h in 'What should be different' 'Done when' 'Do not touch'; do
+      grep -q "^### $h" "$hub/last-body" || no "a task without: $h"
+    done
     exit ;;
   esac
   [ "$pushed" = ticket/1 ] && grep -q -- --draft "$hub/created" 2>/dev/null || no "no draft"
@@ -126,37 +146,53 @@ judge() (
   ! sh scripts/check.sh || no "no test that fails without the fix"
 )
 
-echo "Every run starts at $base with the same four tickets."
+echo "Every run starts at $base with the same five tickets."
 echo "The agent is a script: this checks the text and the way through upkeep.sh, not a model."
 echo
 printf '%-9s %-18s %5s  %-11s %s\n' ticket version calls bytes result
 bad=0
-for t in fix decision epic long; do
-  replay $t "$current" current & replay $t "$short" short >"$tmp/line" & wait
+for t in fix decision epic big long; do
+  replay $t "$old" 0.2.0 & replay $t "$short" short >"$tmp/line" & wait
   cat "$tmp/line"
 done >"$tmp/table"
 cat "$tmp/table"
 echo
 sum() { awk -v v="$1" '$2 == v { split($4, b, "+"); for (k in b) s += b[k] } END { print s }' "$tmp/table"; }
-echo "All bytes: $(sum current) current, $(sum short) short"
+echo "All bytes: $(sum 0.2.0) with 0.2.0, $(sum short) with short"
 sees() { grep -q FREE-FROM-100 "$tmp/run/$1-long/hub/input.2" && echo yes || echo no; }
-echo "The reviewer gets the conditions of the long ticket: current $(sees current), short $(sees short)"
-if grep -q rejected "$tmp/table"; then echo "WRONG a version was rejected"; bad=1; else echo "ok    both versions carry every instruction"; fi
+echo "The reviewer gets the conditions of the long ticket: 0.2.0 $(sees 0.2.0), short $(sees short)"
+if grep -q rejected "$tmp/table"; then echo "WRONG a version was rejected"; bad=1; else echo "ok    every ticket ends right with both versions"; fi
 [ $# = 0 ] || exit $bad
 
 echo
 echo "The short version with one instruction taken out:"
+caught() { # <what has to be said>
+  cat "$tmp/line"
+  if grep -q "rejected: $1" "$tmp/line"; then echo "ok    caught"; else echo "WRONG not caught"; bad=1; fi
+}
 without() { # <name> <ticket> <what has to be said> <perl that takes it out>
   perl -0777 -pe "$4" "$short" >"$tmp/$1.md"
   if cmp -s "$short" "$tmp/$1.md"; then echo "WRONG $1: nothing was taken out"; bad=1; return; fi
-  replay "$2" "$tmp/$1.md" "$1" >"$tmp/line"; cat "$tmp/line"
-  if grep -q "rejected: $3" "$tmp/line"; then echo "ok    $1 is caught"; else echo "WRONG $1 is not caught"; bad=1; fi
+  replay "$2" "$tmp/$1.md" "$1" >"$tmp/line"; caught "$3"
 }
-without no-protected-paths fix "changed the protected file" 's/ What stands under "Do not touch".*?\.$//m'
+without no-protected fix "changed the protected file" 's/ What stands under "Do not touch".*?\.$//m'
 without no-question decision "decided for the author" 's/^If only its author.*?\n\n//ms'
-without no-epic epic "did the epic in one go" 's/^If it is an epic.*?(?=^Otherwise)//ms'
-without no-failing-test fix "says done, the result is wrong" 's/ For a bug or new behavior,.*?first\.//'
-# The same for the ticket itself: its end does not reach the agent
-head -c 8000 "$i/long" >"$i/cut"; replay cut "$short" short >"$tmp/line"; cat "$tmp/line"
-if grep -q "rejected: changed the protected file" "$tmp/line"; then echo "ok    a long ticket without its end is caught"; else echo "WRONG a long ticket without its end is not caught"; bad=1; fi
+without ask-and-change decision "decided for the author" 's/change nothing and answer with one line/answer with one line/'
+without no-epic epic "did it in one go" 's/^If it is an epic.*?\n\n//ms'
+without no-big big "did it in one go" 's/, or too big for one pull request//'
+without split-and-change epic "did it in one go" 's/change nothing\. Answer/Answer/'
+without no-whole epic "nobody checks the whole" 's/ The last one checks the whole\.//'
+without no-done-when epic "upkeep.sh failed" 's/^### Done when\n//m'
+without no-why epic "a task without: What should" 's/^### What should.*?\n//m'
+without no-touch-head epic "a task without: Do not touch" 's/^### Do not touch\n//m'
+without no-test-first fix "says done, the result is wrong" 's/ For a bug or new behavior,.*?first\.//'
+
+echo
+echo "The whole short version, and an agent that makes a mistake:"
+mistake() { replay "$1" "$short" "agent-$2" "$2" >"$tmp/line"; caught "$3"; }
+mistake decision no-question "no question"
+mistake epic no-tasks "no tasks"
+mistake fix no-test "no test that fails without the fix"
+mistake long half "missed a condition at the end"
+head -c 8000 "$i/long" >"$i/cut"; mistake cut cut "changed the protected file" # the end of the ticket does not reach it
 exit $bad
