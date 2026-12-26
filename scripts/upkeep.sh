@@ -9,7 +9,8 @@
 # If a pull request of its own is red on GitHub, it repairs that first, three times at most, and
 # does nothing else. The same for one with a review by you that is newer than its last commit.
 # Before a pull request opens, a second agent looks at the change with .agents/review.md, and
-# its report goes into the text. That costs tokens each time. To switch it off, delete that file.
+# looks again after each green repair (two repairs at most). The last report goes into the
+# text. That costs tokens each time. To switch it off, delete that file.
 #
 # Works on a branch of its own in a folder of its own, and never merges. If its last pull
 # request for the same job is still open, it does nothing. If the agent has a question about a
@@ -18,7 +19,7 @@
 # Needs git and a signed-in gh. LIMIT=3600 seconds. DRY=1 opens nothing and needs no gh.
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/.." || exit 2
-usage() { sed -n '2,18s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() { sed -n '2,19s/^# \{0,1\}//p' "$0"; exit 2; }
 job=$1 requested=''
 git_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd) || exit 2
 runs=$git_dir/upkeep-runs.tsv
@@ -344,20 +345,37 @@ rm -f "$reds"
 : >"$tmp/look"
 if review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review" ]; then
   look_start=$(now) important=no
-  done=$(git rev-parse HEAD)
   # What was asked for, and what you said or an earlier look found since then
   intent=$(for f in intent-body comments review said; do
     [ ! -s "$tmp/$f" ] || { echo; perl -0777 -ne 'print length > 4000 ? substr($_, 0, 4000) . "\n[truncated]\n" : $_' "$tmp/$f"; }
   done)
-  look="$review
+  repairs=0
+  earlier=''
+  while :; do
+    green=$(git rev-parse HEAD)
+    look="$review
 
-The change: git diff $from $done
-What it is for: $title$intent"
-  { echo; echo "## Second look"; echo; perl "$here/limit" "${LIMIT:-3600}" sh "$here/agent" "$look" 2>"$tmp/look.err" || { echo "It failed, nobody has looked at this."; touch "$tmp/look.failed"; }; } >"$tmp/look"
-  [ ! -f "$tmp/look.failed" ] || { important=failed; save; }
-  git reset -q --hard "$done" && git clean -fdq # it reports, it does not change
-  if [ ! -f "$tmp/look.failed" ] && has_important "$tmp/look"; then
-    important=yes kept=no
+The change: git diff $from $green
+What it is for: $title$intent$earlier"
+    printf '\n## Second look\n\n' >"$tmp/look"
+    perl "$here/limit" "${LIMIT:-3600}" sh "$here/agent" "$look" >>"$tmp/look" 2>"$tmp/look.err"
+    code=$?
+    git reset -q --hard "$green" && git clean -fdq || exit 1
+    if [ "$code" != 0 ]; then
+      [ "$repairs" -gt 0 ] || important=failed
+      save
+      printf '\n## Second look\n\nIt failed, nobody has looked at this.\n' >"$tmp/look"
+      status="it is unknown whether Important findings are still open"
+      break
+    fi
+    if ! has_important "$tmp/look"; then
+      status="no Important findings remain"
+      break
+    fi
+    important=yes
+    [ "$repairs" -gt 0 ] || kept=no
+    status="Important findings are still open"
+    [ "$repairs" -lt 2 ] || break
     fix_prompt="Fix the Important findings from this review, with the smallest change. Leave Nit and Pre-existing findings alone. Do not skip a test or weaken the check.
 
 $(cat "$tmp/look")"
@@ -369,15 +387,25 @@ $(cat "$tmp/look")"
     if ! git diff --cached --quiet; then
       git commit -q --no-verify -m "Fix review findings" || exit 1
     fi
-    if [ $code != 0 ] || { [ "$(git rev-parse HEAD)" != "$done" ] && ! run_checks; }; then
-      git reset -q --hard "$done" && git clean -fdq || exit 1
-      { echo; echo "The agent tried to fix the Important findings and failed. That try was thrown away, the findings are still open."; } >>"$tmp/look"
-    elif [ "$(git rev-parse HEAD)" != "$done" ]; then
-      kept=yes
-      { echo; echo "The Important findings went back to the agent, and it changed something. The check is green, but nobody has looked again."; } >>"$tmp/look"
+    checked=$ran
+    if [ "$code" != 0 ] || { [ "$(git rev-parse HEAD)" != "$green" ] && ! run_checks; }; then
+      git reset -q --hard "$green" && git clean -fdq || exit 1
+      ran=$checked
+      echo "The failed repair was discarded." >>"$tmp/look"
+      break
     fi
-  fi
+    [ "$(git rev-parse HEAD)" != "$green" ] || break
+    kept=yes
+    repairs=$((repairs + 1))
+    earlier="$earlier
+
+Earlier findings:
+$(cat "$tmp/look")"
+  done
   look_end=$(now)
+  unit=repairs
+  [ "$repairs" != 1 ] || unit=repair
+  printf '\nAfter %s %s, %s.\n' "$repairs" "$unit" "$status" >>"$tmp/look"
 fi
 said="An agent wrote this change. Green before it was pushed: $ran. No person has read it yet."
 tests=${TESTS:-'(^|/)(tests?|__tests__|spec)/|[._-](test|spec)s?[.][a-z]+$|(^|/)test_[^/]*[.][a-z]+$|Tests?[.](cs|fs|vb)$'}
