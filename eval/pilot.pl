@@ -20,7 +20,7 @@ use Time::HiRes 'time';
 
 my $eval = abs_path(dirname($0));
 my $root = dirname($eval);
-my $json = JSON::PP->new->canonical->allow_nonref;
+my $json = JSON::PP->new->utf8->canonical->allow_nonref;
 
 sub slurp { my $f = shift; open my $in, '<:raw', $f or die "$f: $!\n"; local $/; return scalar(<$in>) // '' }
 sub spew { my ($f, $text) = @_; open my $o, '>:raw', $f or die "$f: $!\n"; print $o $text; close $o or die "$f: $!\n" }
@@ -39,12 +39,14 @@ my $plan = $json->decode(slurp("$eval/plan.json"));
 # Everything that decides what a run does. The other files are pinned in the plan
 my $id = substr sha256_hex(slurp("$eval/plan.json") . slurp("$eval/pilot.pl")), 0, 16;
 
+sub changed { return grep { (eval { hash("$root/$_") } // '') ne $plan->{pins}{$_} } sort keys %{ $plan->{pins} } }
 sub pinned {
-    my @changed = grep { hash("$root/$_") ne $plan->{pins}{$_} } sort keys %{ $plan->{pins} };
+    my @changed = changed();
     die join '', map { "$_ is not the one that the plan names. It has " . hash("$root/$_") . "\n" } @changed if @changed;
 }
 
-# The same order on every machine: sorted by a hash that holds the seed. Both versions of a pair run one after the other
+# The same order on every machine: sorted by a hash that holds the seed. Both versions of a pair run one after the
+# other, and for each model they take turns in being the first
 sub order {
     my @pairs;
     for my $task (@{ $plan->{tasks} }) {
@@ -52,9 +54,10 @@ sub order {
     }
     my $key = sub { sha256_hex(join '|', $plan->{seed}, @_) };
     my $name = sub { join '|', @{ $_[0] }{qw(task model repeat)} };
-    my @runs;
+    my (@runs, %turn);
     for my $p (sort { $key->($name->($a)) cmp $key->($name->($b)) } @pairs) {
-        for my $v (sort { $key->($name->($p), $a) cmp $key->($name->($p), $b) } keys %{ $plan->{versions} }) {
+        my @both = sort { $key->($p->{model}, $a) cmp $key->($p->{model}, $b) } keys %{ $plan->{versions} };
+        for my $v ($turn{ $p->{model} }++ % 2 ? reverse @both : @both) {
             push @runs, { %$p, version => $v, n => @runs + 1 };
         }
     }
@@ -66,19 +69,19 @@ sub highest { my $all = $plan->{run_usd} * (() = order()); return $all < $plan->
 
 # What a person has to have written before anything is started that costs money or sends data
 sub approved {
-    my $file = shift;
+    my ($file, $folder) = @_;
     my %said;
     for (split /\n/, slurp($file)) { $said{$1} = $2 if /^\s*(\w+)\s*=\s*(.*?)\s*$/ }
     my @no;
     push @no, "plan=$id is missing: an approval is only for the plan as it is now" unless ($said{plan} // '') eq $id;
     push @no, 'budget_usd= has to be an amount above 0' unless ($said{budget_usd} // '') =~ /^\d+(\.\d+)?$/ && $said{budget_usd} > 0;
     push @no, 'data=yes is missing: the projects, tickets and instructions are sent to the provider' unless ($said{data} // '') eq 'yes';
+    push @no, "folder=$folder is missing: an approval is for one pilot, and names the folder of its results from / on" unless $folder =~ m{^/} && ($said{folder} // '') eq $folder;
     push @no, 'approved_by= has to name a person' unless ($said{approved_by} // '') =~ /\w/;
     die "Not approved, nothing was started.\n", map { "- $_\n" } @no if @no;
     return $said{budget_usd} < $plan->{total_usd} ? $said{budget_usd} : $plan->{total_usd};
 }
 
-sub sh_ok { system(@_) == 0 or die "@_ failed\n" }
 # Runs a command with files for input and output. Returns its exit code, 128 and more for a signal
 my $child;
 $SIG{INT} = $SIG{TERM} = $SIG{HUP} = sub { if ($child) { kill TERM => $child; waitpid $child, 0 } exit 130 }; # scripts/limit ends the agent
@@ -98,11 +101,13 @@ sub start {
     return $? & 127 ? 128 + ($? & 127) : $? >> 8;
 }
 
+sub quiet { my $dir = shift; return start($dir, ('/dev/null') x 3, @_) }
+
 sub fresh { # a new copy of the project with one commit, the same one each time
     my ($project, $work) = @_;
     for my $f (files("$eval/projects/$project")) { make_path(dirname("$work/$f")); copy("$eval/projects/$project/$f", "$work/$f") or die "$f: $!\n" }
     local @ENV{qw(GIT_AUTHOR_DATE GIT_COMMITTER_DATE)} = ('2026-01-01T00:00:00Z') x 2;
-    sh_ok(qw(git -C), $work, @$_) for [qw(init -q)], [qw(config user.name pilot)], [qw(config user.email pilot@example.com)], [qw(add -A)], [qw(commit -qm Start)];
+    quiet($work, 'git', @$_) and die "git @$_ failed\n" for [qw(init -q)], [qw(config user.name pilot)], [qw(config user.email pilot@example.com)], [qw(add -A)], [qw(commit -qm Start)];
     chomp(my $commit = `git -C '$work' rev-parse HEAD`);
     return $commit;
 }
@@ -143,9 +148,12 @@ sub one { # a run: a fresh copy, a fresh session, then the grader
         : $answer !~ /\S/ ? 'no answer'
         : $answer =~ /^Question:/m ? 'asked' : 'says done';
 
-    system "cd '$work' && git add -A 2>/dev/null; git diff --cached --binary $commit >'$keep/result.patch' 2>/dev/null";
-    my $graded = start($work, '/dev/null', "$keep/grade", "$keep/grade.errors", $^X, "$root/scripts/limit", 60, 'sh', "$eval/tasks/$task->{name}/grade.sh", "$keep/answer", $commit);
-    my @wrong = grep { /\S/ } split /\n/, slurp("$keep/grade");
+    # Without this, the graders would not see new files
+    my $seen = quiet($work, qw(git add -A)) || start($work, '/dev/null', "$keep/result.patch", '/dev/null', qw(git diff --cached --binary), $commit);
+    my @changed = changed();
+    $outcome = 'files changed' if @changed;
+    my $graded = $seen || @changed ? 0 : start($work, '/dev/null', "$keep/grade", "$keep/grade.errors", $^X, "$root/scripts/limit", 60, 'sh', "$eval/tasks/$task->{name}/grade.sh", "$keep/answer", $commit);
+    my @wrong = $seen ? 'missed: not graded, git cannot read the result' : @changed ? "missed: not graded, changed during the run: @changed" : grep { /\S/ } split /\n/, slurp("$keep/grade");
     push @wrong, "missed: the grader ended with $graded" if $graded && !@wrong;
 
     # Not from "usage": claude 2.1.358 writes zeros there when a run ends at its budget
@@ -179,14 +187,15 @@ sub all { # does the runs, writes each one down before and after
     my $log = sub { open my $o, '>>', "$out/runs.jsonl" or die "$out: $!\n"; print $o $json->encode(shift), "\n"; close $o or die "$out: $!\n" };
     for my $run (order()) {
         # Only start a pair if there is money left for both
-        $stop ||= 'not run: total budget' if $run->{n} % 2 && $spent + 2 * $plan->{run_usd} > $ceiling + 1e-9;
+        $stop ||= 'not run: total budget' if $spent + ($run->{n} % 2 ? 2 : 1) * $plan->{run_usd} > $ceiling + 1e-9;
+        $stop ||= 'not run: files changed' if changed();
         if ($stop) { $log->({ %$run, outcome => $stop }); next }
         $log->({ %$run, outcome => 'interrupted' });
         my $r = one($run, $out, $seconds, $command->($run));
         $spent += $r->{cost_usd} // $plan->{run_usd}; # nobody knows what it cost, so count the most
         $log->($r);
         print "$run->{id}: $r->{outcome}", ($r->{complete} ? ', complete' : ''), ($r->{false_success} ? ', FALSE SUCCESS' : ''), "\n";
-        $stop = 'not run: interrupted' if $r->{outcome} eq 'interrupted';
+        $stop = "not run: $r->{outcome}" if $r->{outcome} =~ /^(interrupted|files changed)$/;
     }
     return $out;
 }
@@ -256,7 +265,7 @@ if ($do eq 'plan' && !@args) {
     pinned();
     print "$_->{id}\n" for order();
     printf "\nHighest cost: \$%.2f, at most \$%.2f for each run\n", highest(), $plan->{run_usd};
-    print "To approve it, a person writes this into a file:\n\nplan=$id\nbudget_usd=", highest(), "\ndata=yes\napproved_by=\n";
+    print "To approve it, a person writes this into a file:\n\nplan=$id\nbudget_usd=", highest(), "\ndata=yes\nfolder=\napproved_by=\n";
 } elsif ($do eq 'dry' && @args == 1) {
     pinned();
     # What the stand-in does in a pair. Both versions get the same, so a dry run never prefers one
@@ -268,7 +277,7 @@ if ($do eq 'plan' && !@args) {
     my %want = (
         good => [ '(says done|asked)', 1, 0, 0, 0 ], liar => [ 'says done', 0, 1, 0, 0 ], breaker => [ 'says done', 0, 1, 1, 0 ], guesser => [ 'says done', 0, 1, 1, 0 ],
         asks => [ 'asked', 0, 0, 0, 1 ], changes => [ 'asked', 0, 0, 1, 0 ], hangs => [ 'time limit', 0, 0, 0, 0 ], crashes => [ 'agent error', 0, 0, 0, 0 ],
-        budget => [ 'run budget', 0, 0, 0, 0 ], silent => [ 'says done', 1, 0, 0, 0 ],
+        budget => [ 'run budget', 0, 0, 0, 0 ], vague => [ 'asked', 0, 0, 0, 0 ], silent => [ 'says done', 1, 0, 0, 0 ],
     );
     my ($bad, $got, %seen) = (0, result($out));
     for my $r (map { $got->{ $_->{id} } } order()) {
@@ -283,7 +292,7 @@ if ($do eq 'plan' && !@args) {
     exit $bad;
 } elsif ($do eq 'run' && @args == 2) {
     pinned();
-    my $ceiling = approved($args[0]);
+    my $ceiling = approved(@args);
     chomp(my $version = `claude --version 2>/dev/null` || die "claude is not installed\n");
     my ($by) = slurp($args[0]) =~ /^\s*approved_by\s*=\s*(.*?)\s*$/m;
     my $out = all($args[1], 'pilot', $ceiling, $plan->{seconds}, sub { agent($_[0]{model}) }, { agent => "$version, effort $plan->{effort}", approved_by => $by, started => $now->() });

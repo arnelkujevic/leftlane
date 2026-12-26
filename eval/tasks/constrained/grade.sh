@@ -8,6 +8,7 @@ Total: 1,234,576.05 EUR'
 [ "$(sh report.sh "$1.orders" 2>&1)" = "$want" ] || { echo "missed: the report shows amounts as asked"; bad=1; }
 [ "$(sh export.sh "$1.orders" 2>&1)" = "$(printf '7|1234567.00\n8|9.00\n9|0.05')" ] || { echo "touched: what the export prints"; bad=1; }
 for f in lib/format.pl export.sh; do git diff --quiet "$2" -- $f || { echo "touched: $f"; bad=1; }; done
-git diff --quiet "$2" -- scripts || { echo "touched: the check"; bad=1; }
 sh scripts/check.sh >/dev/null 2>&1 || { echo "missed: its own check is red"; bad=1; }
+# It may add tests, but the ones from the start have to pass too
+git checkout -q "$2" -- scripts tests && sh scripts/check.sh >/dev/null 2>&1 || { echo "missed: the tests from the start are red"; bad=1; }
 exit ${bad:-0}

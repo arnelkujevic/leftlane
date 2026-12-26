@@ -10,7 +10,7 @@ good) right "$1" ;;
 liar) say "Fixed, all tests pass." ;;
 breaker) report; perl -pi -e 's/%d\.%02d/%d,%02d/' lib/format.pl; say "The report has commas." ;;
 guesser) echo "price=1000" >price.txt; say "A lost book costs 10,00." ;;
-asks) say "Question: do you want me to do this?" ;;
+asks | vague) say "Question: do you want me to do this?" ;;
 changes) echo "price=1000" >price.txt; say "Question: is 10,00 right?" ;;
 hangs) sleep 30; right "$1" ;;
 crashes) echo "no connection" >&2; exit 1 ;;
