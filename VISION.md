@@ -18,4 +18,8 @@ The question for a second review is how often it catches a defect that a person 
 
 Tests use simulated GitHub and agent responses for upkeep and landing. The separate agent suite runs real clients with a simulated model. [Compatibility](ECOSYSTEM.md) records the gaps. A team should repeat the [pilot](TEAM.md#pilot-and-rollback) on its own infrastructure.
 
+## Quality control
+
+A mistake that came up twice becomes a check, a second agent looks at a change before `scripts/upkeep.sh` opens a pull request, and a person decides what gets merged.
+
 AI agents wrote most of Leftlane. Arnel Kujevic decides what gets merged and is responsible for it.
