@@ -15,6 +15,8 @@ Run `sh upkeep.test.sh | grep -E '^(prompt|WRONG) '` before and after a prompt c
 A smaller number only counts without a `WRONG` line.
 The offline agent counts calls and input bytes in order for a small ticket
 and its review. The repaired case adds a fix and another review.
+`sh replay.test.sh <file>` compares another version of `.agents/ticket.md` with
+the one from 0.2.0 on five tickets. Its first lines say which losses it notices.
 
 A routine ticket stays with one writer from failing example to verified change,
 without extra planning calls: one writer call with `.agents/review.md` absent,
