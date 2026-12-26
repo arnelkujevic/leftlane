@@ -67,7 +67,7 @@ Put `perl scripts/limit <seconds>` in front of a step that could hang. The stop 
 
 **`.github/dependabot.yml`** with every package manager you found and `github-actions`, monthly, grouped into one pull request each. Start from [the one here](.github/dependabot.yml).
 
-**`AGENTS.md`**, at most 30 lines, only what `README.md` and the code do not say: one `sh` block with the non-standard commands for install, check and a single test, my answers from section 1, and the rules of this project that I want to keep. Only commands that end and work in a fresh clone go into the block. Do not add a folder tree, generic coding advice, or tools the agent does not need.
+**`AGENTS.md`**, at most 30 lines, only what `README.md` and the code do not say: one `sh` block with the non-standard commands for install, check and a single test, my section 1 answers, and each kept rule with a brief reason. Only commands that end and work in a fresh clone go into the block. Do not add a folder tree, generic coding advice, or tools the agent does not need.
 
 ## 4. Prove
 

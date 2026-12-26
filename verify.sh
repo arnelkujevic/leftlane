@@ -238,7 +238,7 @@ if [ -n "$tool" ]; then
     keep=$PATH; PATH=$tmp/bin; HOME=$tmp/home; export CHECK_LIMIT=${HANG:-5}
     wants_to_stop $first verify-hang; r=$?
     PATH=$keep; HOME=$home; unset CHECK_LIMIT
-    left=''; [ ! -f "$tmp/hung" ] || while read -r p; do case $(ps -o stat= -p "$p" 2>/dev/null) in ""|*Z*) ;; *) kill "$p"; left=1 ;; esac; done <"$tmp/hung"
+    left=''; [ ! -f "$tmp/hung" ] || while read -r p; do case $(ps -o stat= -p "$p" 2>/dev/null) in *Z*) continue ;; esac; if kill -0 "$p" 2>/dev/null; then kill "$p"; left=1; fi; done <"$tmp/hung"
     if [ ! -f "$tmp/hung" ]; then fail "$tool hangs: the check did not call it by that name"
     elif [ $r != 2 ]; then fail "$tool hangs: the agent is not sent back" "$tmp/out"
     elif [ -n "$left" ]; then fail "$tool hangs: something it started still runs"
