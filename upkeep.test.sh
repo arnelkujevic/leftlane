@@ -69,6 +69,8 @@ run 'echo x >new; echo "### Blocked on me"; echo; echo "Removed unused files"' c
 want "cleanup skips headings and blank lines" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Removed unused files'"
 run 'echo x >new; echo Summary; echo =======; echo; echo "Removed unused files"' cleanup
 want "cleanup skips underlined headings" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Removed unused files'"
+run 'echo x >new; echo "Summary of"; echo "the work"; echo ========; echo "Removed unused files"' cleanup
+want "cleanup skips multiline underlined headings" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Removed unused files'"
 run 'echo x >new; echo "# Summary"; echo' cleanup
 want "cleanup with only a heading uses the default title" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Upkeep: cleanup'"
 run 'echo y >new' cleanup; want "a second one after the first was closed" "[ \$code = 0 ] && [ -f '$HUB/created' ]"

@@ -267,13 +267,18 @@ if ! git diff --cached --quiet; then
   else
     msg=$(RED="$red" perl -CS -ne '
       s/^\s+|\s+$//g;
-      next unless length;
-      unless ($ENV{RED}) {
-        next if /^#{1,6}(?:\s|$)/;
-        my $underline = <STDIN>;
-        next if defined $underline && $underline =~ /^ {0,3}(?:=+|-+)\s*$/;
+      if (!length || (!$ENV{RED} && /^#{1,6}(?:\s|$)/)) {
+        last if defined $first;
+        next;
       }
-      print substr($_, 0, 72); last
+      # An underline turns the whole preceding paragraph into a heading.
+      if (defined $first && /^(?:=+|-+)$/) {
+        undef $first;
+        next;
+      }
+      $first //= $_;
+      last if $ENV{RED};
+      END { print substr($first, 0, 72) if defined $first }
     ' <"$tmp/answer")
     if [ -z "$msg" ]; then msg=$title
     elif [ -n "$red" ]; then msg="$title: $msg"; fi
