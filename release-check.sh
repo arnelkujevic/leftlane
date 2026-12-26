@@ -47,21 +47,27 @@ sh "$tmp/kit/snapshot.sh" "$tmp/project" >/dev/null 2>&1
 is=$(sed -n 1p "$tmp/project/.agents/installed" 2>/dev/null)
 [ "$is" = "Leftlane $version" ] || no "snapshot.sh: writes \"$is\" to .agents/installed, not \"Leftlane $version\""
 
-# The gates come from the scorecard of the commit: "The gates are isolation (I1–I5), ..."
+# The gates of scorecard v1. The one in the commit has to name the same: "The gates are isolation (I1–I5), ..."
+gates='G1 G2 G3 I1 I2 I3 I4 I5 R1 R2 R3 R4 R5'
 perl -0777 -ne '
   s/\xe2\x80\x93/-/g;
   my ($text) = /The gates are (.*?)\./s or exit;
   while ($text =~ /([A-Z])(\d+)(?:\s*-\s*\1?(\d+))?/g) { print "$1$_\n" for $2 .. ($3 || $2) }
 ' "$tmp/kit/SCORECARD.md" 2>/dev/null | sort -u >"$tmp/gates"
-[ -s "$tmp/gates" ] || no "SCORECARD.md: missing, or does not name its gates"
-F=$(basename "$evidence") C=$commit perl -e '
-  open my $g, "<", shift or die; chomp(my @gates = <$g>);
+is=$(paste -sd ' ' "$tmp/gates")
+[ "$is" = "$gates" ] || no "SCORECARD.md: the gates in it are \"${is:-missing}\", this script knows \"$gates\""
+GATES=$gates F=$(basename "$evidence") C=$commit perl -e '
+  my @gates = split / /, $ENV{GATES};
   open my $e, "<", shift or die;
   my @names = qw(check revision environment command expected observed status);
   my (%rows, %pass);
   while (<$e>) {
-    s/\r?\n\z//; next if !/\S/ || ($. == 1 && /^check\t/);
-    my %r; @r{@names} = split /\t/, $_, -1; $r{line} = $.;
+    s/\r?\n\z//; next if !/\S/ || $_ eq join "\t", @names;
+    my @f = split /\t/, $_, -1;
+    # A row that is left out could be the one that failed
+    if (@f != @names) { print "$ENV{F}:$.: has " . @f . " fields, not " . @names . "\n"; next }
+    if ($f[0] !~ /^[ACUVIGKSDR][1-5]$/) { print "$ENV{F}:$.: \"$f[0]\" is no check of the scorecard\n"; next }
+    my %r; @r{@names} = @f; $r{line} = $.;
     push @{$rows{$r{check}}}, \%r;
   }
   for my $id (sort keys %rows) {
@@ -69,18 +75,18 @@ F=$(basename "$evidence") C=$commit perl -e '
     print "$ENV{F}: $id stands there " . @r . " times\n" if @r > 1;
     for my $r (@r) {
       my @bad;
-      push @bad, "revision is " . ($r->{revision} || "missing") . ", not $ENV{C}" if ($r->{revision} // "") ne $ENV{C};
-      for (@names[2 .. 5]) { push @bad, "$_ is missing" if ($r->{$_} // "") !~ /[^\s-]/ }
-      push @bad, "status is " . ($r->{status} || "missing") . ", not Pass" if ($r->{status} // "") ne "Pass";
+      push @bad, "revision is " . ($r->{revision} || "empty") . ", not $ENV{C}" if $r->{revision} ne $ENV{C};
+      for (@names[2 .. 5]) { push @bad, "$_ is \"$r->{$_}\"" if $r->{$_} =~ m{^\s*(-*|\?*|unknown|n/?a|none|todo|tbd)\s*$}i }
+      push @bad, "status is " . ($r->{status} || "empty") . ", not Pass" if $r->{status} ne "Pass";
       $pass{$id} = 1 if !@bad && @r == 1;
       next unless grep { $_ eq $id } @gates; # the other checks only count for the score
       print "$ENV{F}:$r->{line}: $id $_\n" for @bad;
     }
   }
   for (@gates) { print "$ENV{F}: no result for gate $_\n" unless $rows{$_} }
-  my $n = grep { /^[ACUVIGKSDR][1-5]$/ } keys %pass;
+  my $n = keys %pass;
   print STDERR "Gates: " . join(" ", @gates) . "\nScore: " . 2 * $n . "/100 with passes for this commit. The target of 96 is not checked here\n";
-' "$tmp/gates" "$evidence" >>"$tmp/wrong" 2>"$tmp/score" || no "$(basename "$evidence"): cannot be read"
+' "$evidence" >>"$tmp/wrong" 2>"$tmp/score" || no "$(basename "$evidence"): cannot be read"
 
 echo "Version $version, commit $commit"
 cat "$tmp/score"

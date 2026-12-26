@@ -12,7 +12,7 @@ echo 9.8.7 >VERSION
 printf '# Changelog\n\n## Unreleased\n\n## 9.8.7, 2026-12-31\n\n- Made up\n\n## 9.8.6, 2026-12-01\n\n- Older\n' >CHANGELOG.md
 printf 'Readiness also requires every\ngate to pass. The gates are isolation (I1–I5), protected merge (G1 and G3),\nrollback (G2) and real-world evaluation (R1–R5).\n' >SCORECARD.md
 git add -A; git commit -qm release
-all='I1 I2 I3 I4 I5 G1 G2 G3 R1 R2 R3 R4 R5'
+all='G1 G2 G3 I1 I2 I3 I4 I5 R1 R2 R3 R4 R5'
 rows() { # evidence for this commit, made up
   printf 'check\trevision\tenvironment\tcommand\texpected\tobserved\tstatus\n'
   for g in $all; do printf '%s\t%s\tmade up\tsh example\tworks\tmade up output\tPass\n' "$g" "$(git rev-parse HEAD)"; done
@@ -44,12 +44,24 @@ for s in Fail Unknown Stale pass ''; do
 done
 for f in 2:environment 3:command 4:expected 5:observed; do
   row R5 '@f = split /\t/, $_, -1; $f['"${f%:*}"'] = "-"; $_ = join "\t", @f'
-  want "no ${f#*:}" 'only "R5 ${f#*:} is missing"'
+  want "no ${f#*:}" 'only "R5 ${f#*:} is \"-\""'
+done
+for t in '' unknown N/A TODO; do
+  row G3 "s,made up output,$t,"
+  want "observed \"$t\" is no evidence" 'only "G3 observed is \"$t\""'
 done
 row G1 '$_ .= $_'
 want "two rows for one gate" 'only "G1 stands there 2 times"'
 row G1 'my $f = $_; $f =~ s/Pass/Fail/; $_ .= $f'
 want "a pass does not hide a fail" '[ $code = 1 ] && grep -q "G1 status is Fail" "$tmp/out"'
+for f in 'G2 ' g2 G22; do
+  row G2 'my $f = $_; $f =~ s/^G2/'"$f"'/; $f =~ s/Pass/Fail/; $_ .= $f'
+  want "a failed row for \"$f\" is not left out" 'only "\"$f\" is no check of the scorecard"'
+done
+row G2 's/Pass/Pass\tFail/'
+want "nor is a field too many" '[ $code = 1 ] && grep -q "has 8 fields, not 7" "$tmp/out"'
+rows | sed '1s/observed.status/status	observed/' >"$tmp/e.tsv"; check
+want "another order of the fields" 'only "\"check\" is no check"'
 { rows; printf 'V1\t%s\tx\tx\tx\tx\tFail\n' "$(git rev-parse HEAD)"; } >"$tmp/e.tsv"; check
 want "a failed check that is no gate only costs points" '[ $code = 0 ] && grep -q "Score: 26/100" "$tmp/out"'
 { rows; for a in A C U V K S D; do for n in 1 2 3 4 5; do echo "$a$n"; done; done | sed 1,2d | while read -r id; do printf '%s\t%s\tx\tx\tx\tx\tPass\n' "$id" "$(git rev-parse HEAD)"; done; } >"$tmp/e.tsv"; check
@@ -70,9 +82,13 @@ want "the version is not the newest entry" 'only "the newest entry is \"9.9.0, 2
 commit 's/\$\(cat VERSION\)/1.0.0/' snapshot.sh
 want "an installation would write another version" 'only "snapshot.sh: writes \"Leftlane 1.0.0\""'
 commit 's/The gates are/Perhaps/' SCORECARD.md
-want "the scorecard names no gates" 'only "SCORECARD.md: missing, or does not name its gates"'
-git commit -q --allow-empty -m later; rows >"$tmp/e.tsv"; c=HEAD~1; check; c=''
-want "evidence for a later commit does not count for this one" '[ $code = 1 ] && [ "$(grep -c "revision is" "$tmp/out")" = 13 ]'
+want "the scorecard names no gates" 'only "SCORECARD.md: the gates in it are \"missing\""'
+for f in 'I1–I5/I1 to I5' 'I1–I5/I1—I5' 'I5\)/I5, all.)' ', protected merge \(G1 and G3\)/'; do
+  commit "s/$f/" SCORECARD.md
+  want "gates that are written differently or left out: $f" 'only "SCORECARD.md: the gates in it are"'
+done
+echo 9.9.9 >VERSION; git commit -qam later; rows >"$tmp/e.tsv"; c=HEAD~1; check; c=''
+want "evidence for a later commit does not count, and its files are not read" '[ $code = 1 ] && [ "$(grep -c ^WRONG "$tmp/out")" = 13 ] && [ "$(grep -c "revision is" "$tmp/out")" = 13 ]'
 git reset -q --hard HEAD~1; rows >"$tmp/e.tsv"; echo 1.1.1 >VERSION; check; git checkout -q VERSION
 want "files in the folder that are not committed do not count" '[ $code = 0 ]'
 c=nothing; check; c=''
