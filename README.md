@@ -68,4 +68,4 @@ For a manual change, run the first two commands yourself. For automated upkeep, 
 
 For an existing installation, run `sh <kit>/update.sh .` from your project using a reviewed copy of Leftlane as `<kit>`. Inspect preserved files and new files the updater skipped. [Repeat the pilot checks](TEAM.md#pilot-and-rollback) before rollout.
 
-[Architecture](ARCHITECTURE.md) · [Design decisions](VISION.md) · [Sources](SOURCES.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Support](SUPPORT.md) · [Disclaimer](DISCLAIMER.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [MIT license](LICENSE)
+[Architecture](ARCHITECTURE.md) · [Operate](OPERATE.md) · [Design decisions](VISION.md) · [Sources](SOURCES.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Support](SUPPORT.md) · [Disclaimer](DISCLAIMER.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [MIT license](LICENSE)
