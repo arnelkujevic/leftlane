@@ -1,23 +1,28 @@
 #!/bin/sh
-# Does one job without you, and opens a draft pull request if the check is green.
-#
-#   sh scripts/upkeep.sh cleanup    what .agents/cleanup.md says
-#   sh scripts/upkeep.sh ticket     your oldest open issue without a pull request, .agents/ticket.md
-#
-# If a pull request of its own is red on GitHub, it repairs that first, three times at most, and
-# does nothing else. The same for one with a review by you that is newer than its last commit.
-# Before a pull request opens, a second agent looks at the change with .agents/review.md, and
-# its report goes into the text. That costs tokens each time. To switch it off, delete that file.
-#
-# Works on a branch of its own in a folder of its own, and never merges. If its last pull
-# request for the same job is still open, it does nothing. If the agent has a question about a
-# ticket, it becomes a comment, and the ticket waits for your answer. An epic becomes sub-issues,
-# each blocked by the one before. A ticket with sub-issues or an open blocker is left out.
-# Needs git and a signed-in gh. LIMIT=3600 seconds. DRY=1 opens nothing and needs no gh.
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/.." || exit 2
 job=$1
-[ -n "$job" ] && [ "$job" != review ] && [ -f ".agents/$job.md" ] || { sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() {
+  cat <<'EOF'
+Does one job without you, and opens a draft pull request if the check is green.
+
+  sh scripts/upkeep.sh cleanup    what .agents/cleanup.md says
+  sh scripts/upkeep.sh ticket     your oldest open issue without a pull request, .agents/ticket.md
+
+If a pull request of its own is red on GitHub, it repairs that first, three times at most, and
+does nothing else. The same for one with a review by you that is newer than its last commit.
+Before a pull request opens, a second agent looks at the change with .agents/review.md, and
+its report goes into the text. That costs tokens each time. To switch it off, delete that file.
+
+Works on a branch of its own in a folder of its own, and never merges. If its last pull
+request for the same job is still open, it does nothing. If the agent has a question about a
+ticket, it becomes a comment, and the ticket waits for your answer. An epic becomes sub-issues,
+each blocked by the one before. A ticket with sub-issues or an open blocker is left out.
+Needs git and a signed-in gh. LIMIT=3600 seconds. DRY=1 opens nothing and needs no gh.
+EOF
+  exit 2
+}
+[ -n "$job" ] && [ "$job" != review ] && [ -f ".agents/$job.md" ] || usage
 export GIT_TERMINAL_PROMPT=0
 repair="Repair the red check"
 address="Address review comments"
@@ -44,6 +49,7 @@ run_checks() {
   ran=''
   for s in check try; do
     [ -f scripts/$s.sh ] || continue
+    # The check of a project must not see the settings of this script
     if ! (seconds=${CHECK_LIMIT:-600}; unset AGENT DRY LIMIT; perl "$here/limit" "$seconds" sh scripts/$s.sh) >"$tmp/check" 2>&1 </dev/null; then
       echo "scripts/$s.sh is red:"; tail -n 15 "$tmp/check"; save; return 1
     fi
@@ -192,7 +198,7 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
     ilock=$git_dir/upkeep-lock-ticket-$i; echo "$$" >"$ilock.$$"
     if ! ln "$ilock.$$" "$ilock" 2>/dev/null; then
       pid=$(cat "$ilock" 2>/dev/null)
-      if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then rm -f "$ilock"; fi # that run is dead
+      if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then rm -f "$ilock"; fi
       ln "$ilock.$$" "$ilock" 2>/dev/null || { rm -f "$ilock.$$"; continue; }
     fi
     rm -f "$ilock.$$"
@@ -244,7 +250,6 @@ if [ "$(git rev-parse HEAD)" = "$from" ]; then
   if [ -n "$issue" ] && question=$(sed -n '/^Question:/,$p' "$tmp/answer") && [ -n "$question" ]; then
     gh issue comment "$issue" --body "$question"
   elif [ -n "$issue" ] && grep -q '^Task: ' "$tmp/answer"; then
-    # One file for each task, the title in its first line
     T=$tmp/task perl -ne 'if (s/^Task: +//) { $n++; open F, ">", sprintf "%s-%03d", $ENV{T}, $n or die } print F $_ if $n' "$tmp/answer"
     for t in "$tmp"/task-*; do perl -0777 -ne 'exit !(/^### Done when[^\n]*\n(.*?)(?=^### |\z)/ms && $1 =~ /\S/)' "$t" || { echo "a task without \"Done when\", nothing was created: $(head -n 1 "$t")"; save; exit 1; }; done
     rm -rf "$split.new"; mkdir "$split.new" && cp "$tmp"/task-* "$split.new" && mv "$split.new" "$split" || exit 1
@@ -259,14 +264,12 @@ if [ "$(git rev-parse HEAD)" = "$from" ]; then
   else echo "nothing to do"; tail -n 5 "$tmp/answer"; fi
   exit
 fi
-# The check of a project must not see the settings of this script
 reds=$git_dir/upkeep-red-$(echo "$branch" | tr / -)
 run_checks || { red_here; exit 1; }
 rm -f "$reds"
 : >"$tmp/look"
 if review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review" ]; then
   done=$(git rev-parse HEAD)
-  # What was asked for, and what you said or an earlier look found since then
   intent=$(for f in intent-body comments review said; do
     [ ! -s "$tmp/$f" ] || { echo; perl -0777 -ne 'print length > 4000 ? substr($_, 0, 4000) . "\n[truncated]\n" : $_' "$tmp/$f"; }
   done)

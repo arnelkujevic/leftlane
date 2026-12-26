@@ -1,18 +1,18 @@
 # Ecosystem
 
-What Leftlane works with, and how far that has been tried, as of 24 December 2026.
+What Leftlane works with, and how far that has been tried.
 
 ## Agents
 
 "Yes" means that we saw the real program do it in a test on Linux.
 
-| Agent | Version | Reads `AGENTS.md` | Sent back on red, hears why | Works and commits without asking | Cannot write outside the project | `git reset --hard` refused |
-|:--|:--|:-:|:-:|:-:|:-:|:-:|
-| Claude Code | 2.1.358 | yes | yes | yes | yes | yes |
-| Codex | 0.180.0 | yes | yes | yes | yes | yes |
-| Gemini CLI | 0.74.1 | yes | yes | not tested | not tested | not possible |
-| opencode | 1.19.6 | yes | no | not tested | no sandbox | yes |
-| Grok Build, formerly Cursor | 1.0.116 | yes | yes | only with `--always-approve` | no sandbox | yes |
+| Agent | Reads `AGENTS.md` | Sent back on red, hears why | Works and commits without asking | Cannot write outside the project | `git reset --hard` refused |
+|:--|:--:|:--:|:--:|:--:|:--:|
+| Claude Code | yes | yes | yes | yes | yes |
+| Codex | yes | yes | yes | yes | yes |
+| Gemini CLI | yes | yes | not tested | not tested | not possible |
+| opencode | yes | no | not tested | no sandbox | yes |
+| Grok Build, formerly Cursor | yes | yes | only with `--always-approve` | no sandbox | yes |
 
 What you do once:
 
@@ -32,7 +32,7 @@ Any language with a command that runs its tests. Only `scripts/check.sh` knows w
 
 | Language | State |
 |:--|:--|
-| Rust | tested with a small project when the scripts change, and tried on a copy of [hexyl](https://github.com/sharkdp/hexyl) |
+| Rust | tested with a small project when the scripts change, and tried on a real Rust CLI |
 | JavaScript | tested with a small Node project on every change |
 | Python | tried once, starting from an empty project |
 | Everything else | should work, not tried. If it does not, [tell us](CONTRIBUTING.md) |
@@ -46,13 +46,6 @@ Any language with a command that runs its tests. Only `scripts/check.sh` knows w
 | Windows | only through WSL2, not tested |
 
 The sandbox is the one your agent brings. Leftlane turns it on and says if your machine cannot run it.
-
-## Optional companions
-
-Leftlane does not install these tools, and we have not tested them with it.
-
-- [ast-grep](https://github.com/ast-grep/ast-grep) searches and rewrites code by its syntax. An agent can use it to find every call of a function without matching comments or text.
-- [lean-ctx](https://github.com/yvgude/lean-ctx) sits between an agent and the files it reads, and selects what the agent gets to see.
 
 ## GitHub
 

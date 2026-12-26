@@ -11,9 +11,9 @@ A coding agent stops to ask about small things, or it says "done" and nobody not
 5. The rules are in `AGENTS.md`, git hooks and shell scripts. If you change the agent, you keep them.
 6. After the setup, no service or account of ours is involved. You have a few files that you can read, change and delete.
 
-## AI slop
+## Quality control
 
-The [No AI Slop Manifesto](https://www.slopmanifesto.com/) calls it slop when reading something takes more effort than its author put into it. Leftlane does three things against that. A mistake that came up twice becomes a check, a second agent looks at a change before `scripts/upkeep.sh` opens a pull request, and a person decides what gets merged.
+A mistake that came up twice becomes a check, a second agent looks at a change before `scripts/upkeep.sh` opens a pull request, and a person decides what gets merged.
 
 AI agents wrote most of Leftlane. Arnel Kujevic decides what gets merged and is responsible for it.
 

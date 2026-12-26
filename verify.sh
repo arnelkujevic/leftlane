@@ -1,24 +1,29 @@
 #!/bin/sh
-# Checks that a project is really set up, by trying each part instead of looking for the file.
-# It works in throwaway clones of the last commit and changes nothing.
-#
-#   sh verify.sh --tool cargo <project> no-tests.patch fault.patch ...
-#
-# --tool   the program that runs the project's tests, such as cargo, npm or dotnet
-# patches  mistakes that have to turn the check red. The first one switches off every test,
-#          the others plant a wrong result, such as the worst thing the project could do
-#
-# clear      tried, and it works
-# blocked    the setup has to be corrected
-# your turn  only you can turn it on, with the step that does it
-#
-# LIMIT=600 seconds for one run of the check. Needs git, jq and perl, and gh for GitHub.
-# Exit 0: nothing is blocked.
 
 here=$(cd "$(dirname "$0")" && pwd)
 cwd=$PWD tool=''
 [ "$1" != --tool ] || { tool=$2; shift 2; }
-[ -n "$1" ] || { sed -n '2,17s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() {
+  cat <<'EOF'
+Checks that a project is really set up, by trying each part instead of looking for the file.
+It works in throwaway clones of the last commit and changes nothing.
+
+  sh verify.sh --tool cargo <project> no-tests.patch fault.patch ...
+
+--tool   the program that runs the project's tests, such as cargo, npm or dotnet
+patches  mistakes that have to turn the check red. The first one switches off every test,
+         the others plant a wrong result, such as the worst thing the project could do
+
+clear      tried, and it works
+blocked    the setup has to be corrected
+your turn  only you can turn it on, with the step that does it
+
+LIMIT=600 seconds for one run of the check. Needs git, jq and perl, and gh for GitHub.
+Exit 0: nothing is blocked.
+EOF
+  exit 2
+}
+[ -n "$1" ] || usage
 project=$(git -C "$1" rev-parse --show-toplevel) || exit 2
 shift
 for t in git jq perl; do command -v $t >/dev/null || { echo "$t is needed"; exit 2; }; done
@@ -40,7 +45,6 @@ known=$(git -C "$project" symbolic-ref -q --short refs/remotes/origin/HEAD); kno
 [ -n "$default" ] || for b in main master; do git -C "$project" rev-parse -q --verify "refs/heads/$b" >/dev/null && default=$b && break; done
 : "${default:=main}"
 
-# A fresh clone in $c, with the files .worktreeinclude names
 fresh() {
   n=$((n + 1)); c=$tmp/$n
   git clone -q --no-local "$project" "$c" 2>/dev/null || { echo "cannot clone $project"; exit 2; }
@@ -215,7 +219,6 @@ if [ -n "$first" ]; then
   if [ $r2$r3$r4 = 220 ]; then ok "after three tries it may stop, and says that it is red"; else fail "after three tries it may stop: got $r2 $r3 $r4, needs 2 2 0"; fi
   rm "$c/verify-leak.txt"; echo >"$c/verify-new.txt"
   if wants_to_stop $first verify-green; then ok "done on green: may stop"; else fail "done on green: may not stop" "$tmp/out"; fi
-  # It may skip the check when nothing changed, but not when something did
   printf 'ghp_%s\n' "$(printf '%036d' 0 | tr 0 a)" >"$c/verify-leak.txt"
   wants_to_stop $first verify-again; r=$?
   if [ $r = 2 ]; then ok "a change after green: checked again"; else fail "a change after green: not checked again"; fi

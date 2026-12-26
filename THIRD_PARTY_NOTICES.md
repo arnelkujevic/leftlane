@@ -9,6 +9,4 @@ Leftlane contains no code copied from other projects, and has no dependencies th
 
 **Needed on your machine, not included:** git, perl, jq, and the agent you use. For CI, [actions/checkout](https://github.com/actions/checkout) by GitHub, under the MIT license. Each has terms of its own.
 
-**Ideas** come from the work listed in [SOURCES.md](SOURCES.md).
-
 Something missing or wrong? Please [tell us](CONTRIBUTING.md), and it gets corrected.

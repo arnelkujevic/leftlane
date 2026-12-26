@@ -213,7 +213,6 @@ finds() { if grep -Eq "$2" "$out"; then echo "ok    $1"; else echo "WRONG $1"; c
 copy() { m=$tmp/$1 out=$tmp/$1.out; cp -R "$good" "$m"; cd "$m" || exit 2; }
 look() { verify "$m" >"$out" 2>&1; }
 
-# Not mistakes, so they must not be reported as one
 only_claude() {
   copy claude; rm -r .codex .gemini; sh "$here/snapshot.sh" .; echo "# mine" >>scripts/agent
   echo '{"mcpServers":{"shop":{}}}' >.mcp.json; printf '\nYou MUST ask first.\n## MCP servers\n\n- `shop`: looks up orders.\n\n\140\140\140shell title=x\necho in-shell\n\140\140\140\n\n\140\140\140bash\n[[ 1 = 1 ]] && echo in-bash\n\140\140\140\n\n- src/\n  Holds the code. Never edit it by hand.\n' >>AGENTS.md
@@ -283,7 +282,6 @@ trunk() {
   finds "trunk is protected" '^clear  *push to trunk: refused'
   finds "and nothing is blocked" '^0 blocked'
 }
-# GitHub, with a gh that only pretends
 mkdir "$tmp/bin"; cat >"$tmp/bin/gh" <<'G'
 #!/bin/sh
 case $2 in
