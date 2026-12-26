@@ -11,7 +11,8 @@ What Leftlane works with, and how far that has been tried, as of 24 December 202
 | Claude Code | 2.1.358 | yes | yes | yes | yes | yes |
 | Codex | 0.180.0 | yes | yes | yes | yes | yes |
 | Gemini CLI | 0.74.1 | yes | yes | not tested | not tested | not possible |
-| opencode | 1.19.6 | yes | no | not tested | no sandbox | yes |
+| opencode | 1.19.6 | yes | no | yes | no sandbox | yes |
+| opencode | 2.6.7 with `--standalone` | yes | no | yes | no sandbox | yes |
 | Grok Build, formerly Cursor | 1.0.116 | yes | yes | only with `--always-approve` | no sandbox | yes |
 
 What you do once:
@@ -20,7 +21,7 @@ What you do once:
 - **Codex:** trust the folder, and approve the hooks with `/hooks`. Until then Codex skips them without saying so. Its rules see only how a command starts, so they miss `git push origin main --force` and `gh api <path> -X PUT`.
 - **Gemini CLI:** trust the folder, and start it with `--sandbox`. A project cannot give it rules about commands.
 - **Grok Build:** it uses the files of Claude Code. Start it with `--always-approve` if it should not ask.
-- **opencode:** it is not sent back when tests fail. The push guard and the check on GitHub still hold, but the report stays blocked if it is your only agent.
+- **opencode:** both versions refused `git push --force`. We tested version 2 with `opencode run --standalone` so it reads its own configuration. The shared server and writes outside the project were not tested. Neither version is sent back when tests fail. The push guard and the check on GitHub still hold, but the report stays blocked if it is your only agent.
 
 `sh agents.test.sh` starts the real programs with a model that is made up, so it costs nothing. GitHub runs it every Monday with the newest versions.
 
