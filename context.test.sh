@@ -1,6 +1,6 @@
 #!/bin/sh
-# Shows what stands in each request that scripts/upkeep.sh sends for a small ticket, and that
-# nothing else gets in.
+# Shows what stands in each request that scripts/upkeep.sh sends for a small ticket, and goes red
+# if more gets in.
 #
 #   sh context.test.sh
 #
@@ -83,33 +83,60 @@ cat >"$tmp/expected" <<'E'
 E
 names plain >"$tmp/names"; diff "$tmp/expected" "$tmp/names"
 want "each request has its instructions, the ticket and the findings that it needs, once" 'cmp -s "$tmp/expected" "$tmp/names"'
+rest() { parts "$1" | sed 's/.*rest //' | awk '$1 > 400 {bad = 1} END {exit bad}'; }
+want "besides those, at most 400 bytes in each: the title, the commits, the time and what to do" 'rest plain'
 want "nothing stands in a request twice" '[ "$(twice plain)" = 0,0,0,0,0,0 ]'
 
 # The same project with a lot to read in it
 notes() { mkdir -p "$1/notes"; perl -e 'print "What we once talked about, see the notes.\n" x 5000' >"$1/notes/old.md"
-  perl -e 'print "# Guide\n"; for (1..200) { print "\n## Section $_\n\n", "Advice number $_. " x 40, "\n" }' >"$1/GUIDE.md"; }
+  perl -e 'print "# Guide\n"; for (1..80) { print "\n## Section $_\n\n", "Advice number $_. " x 40, "\n" }' >"$1/GUIDE.md"
+  mkdir -p "$1/docs"; for f in README SETUP TEAM SNIPPETS CONTRIBUTING docs/guide .agents/guide; do cp "$1/GUIDE.md" "$1/$f.md"; done; }
 project notes; notes "$tmp/notes/p"; start notes
 echo "Bytes without notes and a guide: $(bytes plain). With $(cat "$tmp/notes/p/GUIDE.md" "$tmp/notes/p/notes/old.md" | wc -c | tr -d ' ') bytes of them: $(bytes notes)"
 want "notes and a large guide in the project do not change a request" '[ "$(bytes plain)" = "$(bytes notes)" ]'
 
-# Both looks have to notice something
-project guide; notes "$tmp/guide/p"; head -c 50000 "$tmp/guide/p/GUIDE.md" >>"$tmp/guide/p/.agents/ticket.md"; start guide
-want "a guide pasted into the instructions is noticed" '[ -s "$tmp/guide/hub/input.6" ] && [ "$(bytes plain)" != "$(bytes guide)" ]'
-project double; cat "$here/.agents/review.md" >>"$tmp/double/p/.agents/review.md"; start double
-want "instructions that stand there twice are noticed" '[ "$(twice double)" != 0,0,0,0,0,0 ] && names double | grep -q "review.md x2"'
+# What every request pays for stays short. A longer text there has to be worth it each time
+long() { for f in "$1"/.agents/*.md; do [ "$(wc -c <"$f")" -le 2000 ] || echo "$f"; done; }
+long "$here"
+want "each file in .agents has at most 2000 bytes" '[ -z "$(long "$here")" ]'
 
-# A line such as @GUIDE.md makes some agents load the whole file in every session
-imports() { grep -nE '^[[:space:]]*@' "$1/AGENTS.md" "$1/CLAUDE.md" 2>/dev/null | grep -v 'CLAUDE.md:[0-9]*:@AGENTS.md$'; }
+# A mention such as @GUIDE.md makes some agents load the whole file in every session, also inside a sentence
+imports() {
+  for f in AGENTS.md CLAUDE.md; do
+    [ ! -f "$1/$f" ] || (cd "$1" && F=$f perl -ne '
+      if (/^\s*(```|~~~)/) { $code = !$code; next } next if $code; s/`[^`]*`//g;
+      while (/(?:^|[\s(])@([\w.~\/-]*[\w\/])/g) { my $p = $1; $p =~ s{^~/}{$ENV{HOME}/}; print "$ENV{F}: \@$1\n" if -e $p && "$ENV{F} $1" ne "CLAUDE.md AGENTS.md" }' "$f")
+  done
+}
 imports "$here"
-want "AGENTS.md and CLAUDE.md load no other file" '! imports "$here" >/dev/null'
-echo '@GUIDE.md' >"$tmp/guide/p/AGENTS.md"
-want "one that does is noticed" 'imports "$tmp/guide/p" >/dev/null'
+want "AGENTS.md and CLAUDE.md load no other file" '[ -z "$(imports "$here")" ]'
+
+# Each of these has to be noticed
+g=$tmp/notes/p
+planted() { # <name> <perl for scripts/upkeep.sh>
+  project "$1"; notes "$tmp/$1/p"; perl -pi -e "$2" "$tmp/$1/p/scripts/upkeep.sh"
+  ! cmp -s "$tmp/$1/p/scripts/upkeep.sh" "$here/scripts/upkeep.sh" || { echo "WRONG $1: nothing was planted"; bad=1; }
+  start "$1"
+}
+planted files 's/^(prompt=.*"\.agents\/\$job\.md")\)/$1 README.md)/'
+want "noticed: upkeep.sh also sends README.md" '[ "$(bytes plain)" != "$(bytes files)" ] && ! rest files'
+planted text 's/^( +look="\$review)$/$1 . " x" x 250 . "\n"/e'
+want "noticed: 500 more bytes in each review" '! rest text'
+project double; cat "$here/.agents/review.md" >>"$tmp/double/p/.agents/review.md"; start double
+want "noticed: instructions that stand there twice" '[ "$(twice double)" != 0,0,0,0,0,0 ] && names double | grep -q "review.md x2"'
+want "noticed: a guide in .agents" '[ -n "$(long "$g")" ]'
+for l in '@GUIDE.md' 'Before you work, read @GUIDE.md and (@docs/guide.md).' '- @GUIDE.md'; do
+  echo "$l" >"$g/AGENTS.md"
+  want "noticed in AGENTS.md: $l" '[ -n "$(imports "$g")" ]'
+done
+printf 'Write to @someone, or me@GUIDE.md. `@GUIDE.md`\n```sh\necho @GUIDE.md\n```\n' >"$g/AGENTS.md"
+want "a name, an address and code load nothing" '[ -z "$(imports "$g")" ]'
 
 # The command from CONTRIBUTING.md that reads one section
 grep "^awk -v h=" "$here/CONTRIBUTING.md" | sed "s/## Tickets/## Section 7/; s/SETUP\.md/GUIDE.md/" >"$tmp/section"
 want "CONTRIBUTING.md says how to read one section" '[ -s "$tmp/section" ]'
-want "it prints that section and no other" '[ "$(cd "$tmp/guide/p" && sh "$tmp/section" | grep -c "^## ")" = 1 ] && (cd "$tmp/guide/p" && sh "$tmp/section") | grep -q "Advice number 7\." && ! (cd "$tmp/guide/p" && sh "$tmp/section") | grep -Eq "number (6|8|70)\."'
-echo "Reading section 7 gives $(cd "$tmp/guide/p" && sh "$tmp/section" | wc -c | tr -d ' ') of $(wc -c <"$tmp/guide/p/GUIDE.md" | tr -d ' ') bytes"
+want "it prints that section and no other" '[ "$(cd "$g" && sh "$tmp/section" | grep -c "^## ")" = 1 ] && (cd "$g" && sh "$tmp/section") | grep -q "Advice number 7\." && ! (cd "$g" && sh "$tmp/section") | grep -Eq "number (6|8|70)\."'
+echo "Reading section 7 gives $(cd "$g" && sh "$tmp/section" | wc -c | tr -d ' ') of $(wc -c <"$g/GUIDE.md" | tr -d ' ') bytes"
 sed 's/## Section 7/## Section 777/' "$tmp/section" >"$tmp/none"
-want "a heading that does not exist is an error" '! (cd "$tmp/guide/p" && sh "$tmp/none")'
+want "a heading that does not exist is an error" '! (cd "$g" && sh "$tmp/none")'
 exit $bad
