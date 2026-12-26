@@ -150,6 +150,53 @@ cap() {
   fi
   rm -f "$1.raw"
 }
+pack_comments() {
+  perl -MJSON::PP=decode_json -e '
+    my ($in, $out, $budget, $issue, $role) = @ARGV;
+    open my $rfh, "<:raw", $in or exit 2;
+    my @c;
+    while (my $line = <$rfh>) {
+      chomp $line;
+      my $arr = eval { decode_json("[$line]") };
+      exit 2 if $@ || ref($arr) ne "ARRAY" || @$arr != 1;
+      my $s = defined $arr->[0] ? $arr->[0] : "";
+      utf8::encode($s);
+      push @c, $s;
+    }
+    close $rfh;
+    my $res = "";
+    if (@c) {
+      my $all = join("\n", @c);
+      if (length($all) <= $budget) {
+        $res = $all;
+      } elsif (@c == 1) {
+        print STDERR "latest comment on issue #$issue is too large for the $role prompt (" . length($c[0]) . " bytes, limit $budget)\n";
+        exit 3;
+      } else {
+        my $marker = "[earlier comments omitted]\n";
+        my $avail = $budget - length($marker);
+        my $last_len = length($c[-1]);
+        if ($last_len > $avail) {
+          my $need = length($marker) + $last_len;
+          print STDERR "latest comment on issue #$issue is too large for the $role prompt ($need bytes, limit $budget)\n";
+          exit 3;
+        }
+        my @kept = ($c[-1]);
+        my $used = $last_len;
+        for (my $i = $#c - 1; $i >= 0; $i--) {
+          my $add = length($c[$i]) + 1;
+          last if $used + $add > $avail;
+          unshift @kept, $c[$i];
+          $used += $add;
+        }
+        $res = $marker . join("\n", @kept);
+      }
+    }
+    open my $wfh, ">:raw", $out or exit 2;
+    print $wfh $res;
+    close $wfh or exit 2;
+  ' "$@"
+}
 # A ticket that stays red would cost tokens in every run, so the third time it becomes a question
 red_here() {
   [ -z "$DRY" ] && [ -n "$issue$red" ] || return 0
@@ -254,10 +301,21 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
   for i in $candidates; do
     open=$(gh pr list --head "ticket/$i" --state open --json number --jq '.[].number') || exit 2
     [ -z "$open" ] || { skip "already has an open pull request"; continue; }
-    gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | .[]" >"$tmp/issue-comments" 2>/dev/null || comments_failed issue "$i"
-    cap "$tmp/comments" <"$tmp/issue-comments"
-    last_comment=$(gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"" 2>/dev/null) || comments_failed issue "$i"
-    case $last_comment in Question:*) skip "waiting for my answer"; continue ;; esac
+    gh issue view "$i" --json comments --jq ".comments[] | select(.author.login == \"$me\") | .body | @json" >"$tmp/issue-comments.json" 2>/dev/null || comments_failed issue "$i"
+    perl -MJSON::PP=decode_json -e '
+      open my $fh, "<:raw", $ARGV[0] or exit 2;
+      my $last;
+      while (my $line = <$fh>) {
+        chomp $line;
+        my $arr = eval { decode_json("[$line]") };
+        exit 2 if $@ || ref($arr) ne "ARRAY" || @$arr != 1;
+        $last = $arr->[0];
+      }
+      exit(defined $last && $last =~ /^Question:/ ? 3 : 0);
+    ' "$tmp/issue-comments.json"
+    rc=$?
+    [ "$rc" != 3 ] || { skip "waiting for my answer"; continue; }
+    [ "$rc" = 0 ] || comments_failed issue "$i"
     waits=$(gh api "repos/{owner}/{repo}/issues/$i" --jq '[.sub_issues_summary.total // 0, .issue_dependencies_summary.blocked_by // 0] | join(" ")') || exit 2
     split=$git_dir/upkeep-split-$i # left by a run that broke off
     if [ -n "$requested" ] || [ ! -d "$split" ]; then
@@ -276,6 +334,14 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
   done
   [ -n "$issue" ] || { echo "no ticket to do"; exit 0; }
   [ ! -d "$split" ] || { split_epic; exit; }
+  pack_comments "$tmp/issue-comments.json" "$tmp/comments" 16000 "$issue" writer
+  rc=$?
+  [ "$rc" = 0 ] || { [ "$rc" = 3 ] && exit 1 || comments_failed issue "$issue"; }
+  if review_check=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review_check" ]; then
+    pack_comments "$tmp/issue-comments.json" "$tmp/comments-review" 4000 "$issue" reviewer
+    rc=$?
+    [ "$rc" = 0 ] || { [ "$rc" = 3 ] && exit 1 || comments_failed issue "$issue"; }
+  fi
   title=$(gh issue view "$issue" --json title --jq .title) branch=ticket/$issue closes="Closes #$issue"
   gh issue view "$issue" --json body --jq .body >"$tmp/issue-body"
   cp "$tmp/issue-body" "$tmp/intent-body"
@@ -367,7 +433,11 @@ if review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n
   look_start=$(now) important=no
   # What was asked for, and what you said or an earlier look found since then
   intent=$(for f in intent-body comments review said; do
-    [ ! -s "$tmp/$f" ] || { echo; perl -0777 -ne 'print length > 4000 ? substr($_, 0, 4000) . "\n[truncated]\n" : $_' "$tmp/$f"; }
+    if [ "$f" = comments ]; then
+      [ ! -s "$tmp/comments-review" ] || { echo; cat "$tmp/comments-review"; }
+    else
+      [ ! -s "$tmp/$f" ] || { echo; perl -0777 -ne 'print length > 4000 ? substr($_, 0, 4000) . "\n[truncated]\n" : $_' "$tmp/$f"; }
+    fi
   done)
   repairs=0
   earlier=''
