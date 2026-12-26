@@ -4,10 +4,10 @@
 #   sh scripts/upkeep.sh cleanup    what .agents/cleanup.md says
 #   sh scripts/upkeep.sh ticket     your oldest open issue without a pull request, .agents/ticket.md
 #
-# If a pull request of its own is red on GitHub, or you requested changes on it, it works on
-# that one first and does nothing else, three times at most. Before a pull request opens, a second agent looks at the change with
-# .agents/review.md and its report goes into the text. That costs tokens each time. To switch it
-# off, delete .agents/review.md.
+# If a pull request of its own is red on GitHub, it repairs that first, three times at most, and
+# does nothing else. The same for one with a review by you that is newer than its last commit.
+# Before a pull request opens, a second agent looks at the change with .agents/review.md, and
+# its report goes into the text. That costs tokens each time. To switch it off, delete that file.
 #
 # Works on a branch of its own in a folder of its own, and never merges. If its last pull
 # request for the same job is still open, it does nothing. If the agent has a question about a
@@ -23,6 +23,7 @@ repair="Repair the red check"
 address="Address review comments"
 tmp=$(mktemp -d) || exit 2
 last=$(git rev-parse --git-path upkeep-last) || exit 2
+git_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd) || exit 2
 save() {
   dir="$last/$(date +%Y%m%d-%H%M%S)-$$"
   (cd "$here/.." &&
@@ -44,16 +45,41 @@ run_checks() {
   for s in check try; do
     [ -f scripts/$s.sh ] || continue
     if ! (seconds=${CHECK_LIMIT:-600}; unset AGENT DRY LIMIT; perl "$here/limit" "$seconds" sh scripts/$s.sh) >"$tmp/check" 2>&1 </dev/null; then
-      echo "scripts/$s.sh is red, no pull request:"; tail -n 15 "$tmp/check"; save; exit 1
+      echo "scripts/$s.sh is red:"; tail -n 15 "$tmp/check"; save; return 1
     fi
     ran="$ran${ran:+ and }scripts/$s.sh"
   done
 }
+# Creates a sub-issue for each task in $split, and notes what is done, so that the next run can go on
+split_epic() {
+  before=''
+  for t in "$split"/task-[0-9][0-9][0-9]; do
+    t_title=$(head -n 1 "$t")
+    if [ ! -s "$t.made" ]; then
+      tail -n +2 "$t" >"$tmp/body"
+      made=$(gh api "repos/{owner}/{repo}/issues" -f title="$t_title" -F body=@"$tmp/body" --jq '"\(.number) \(.id)"') && [ -n "$made" ] || break
+      echo "$made" >"$t.made"
+    fi
+    made=$(cat "$t.made")
+    if [ ! -f "$t.sub" ]; then
+      gh api "repos/{owner}/{repo}/issues/$issue/sub_issues" -F sub_issue_id="${made#* }" >/dev/null || break
+      touch "$t.sub"
+    fi
+    if [ ! -f "$t.done" ]; then
+      [ -z "$before" ] || gh api "repos/{owner}/{repo}/issues/${made% *}/dependencies/blocked_by" -F issue_id="$before" >/dev/null || break
+      touch "$t.done"; echo "#${made% *} is a task of #$issue: $t_title"
+    fi
+    before=${made#* }
+  done
+  if [ -f "$t.done" ]; then rm -rf "$split"; return 0; fi
+  echo "splitting #$issue broke off, the next run goes on. Not finished:"
+  for t in "$split"/task-[0-9][0-9][0-9]; do [ -f "$t.done" ] || echo "- $(head -n 1 "$t")"; done
+  return 1
+}
 has_important() {
   perl -0777 -ne '
     if (/\b(\d+)\s+Important\b/) { exit($1 > 0 ? 0 : 1); }
-    if (/^(?:[ \t]*(?:[-*]|\d+[.)])[ \t]*)?(?:\*\*|\[)?Important(?::\*\*|\*\*[: ]|\]:|:)/m) { exit 0; }
-    exit 1;
+    exit(/^\W*(?:\d+[.)]\W*)?Important\b|[\[(`*]Important\b/m ? 0 : 1);
   ' "$1"
 }
 cap() {
@@ -80,29 +106,32 @@ $(git log --since='30 days ago' -i -E --grep='^(revert|fix|bug)' --format='%h %s
 
 if [ -z "$DRY" ]; then
   me=$(gh api user --jq .login) && [ -n "$me" ] || exit 2
-  gh pr list --author "$me" --state open --limit 100 --json number,headRefName,isCrossRepository,statusCheckRollup,reviewDecision --jq '
+  # GitHub lets nobody request changes on their own pull request, so any review by you counts
+  gh pr list --author "$me" --state open --limit 100 --json number,headRefName,isCrossRepository,statusCheckRollup,reviews --jq '
     [.[]
       | select((.isCrossRepository | not) and (.headRefName | test("^(ticket|upkeep)/")))
       | if any(.statusCheckRollup[]?; [.conclusion, .state] | any(. == "FAILURE" or . == "TIMED_OUT" or . == "ERROR")) then {p: 0, l: "\(.number) \(.headRefName) red"}
-        elif .reviewDecision == "CHANGES_REQUESTED" and (any(.statusCheckRollup[]?; [.status, .state] | any(. == "IN_PROGRESS" or . == "QUEUED" or . == "PENDING")) | not) then {p: 1, l: "\(.number) \(.headRefName) review"}
+        elif any(.reviews[]?; .author.login == "'"$me"'") and (any(.statusCheckRollup[]?; [.status, .state] | any(. == "IN_PROGRESS" or . == "QUEUED" or . == "PENDING")) | not) then {p: 1, l: "\(.number) \(.headRefName) review"}
         else empty end]
     | sort_by(.p) | .[].l' >"$tmp/red" || exit 2
   while read -r pr head kind <&3; do
     [ -n "$kind" ] || kind=red
-    if [ "$kind" = review ]; then label=$address; else label=$repair; fi
-    if [ "$(git log --format=%s "refs/remotes/$main..refs/remotes/origin/$head" | grep -c "^$label")" -ge 3 ]; then
-      if [ "$kind" = review ]; then echo "still has requested changes after three tries, have a look: #$pr"
-      else echo "still red after three repairs, have a look: #$pr"; fi
-      continue
+    if [ "$kind" = review ]; then
+      label=$address
+      since=$(git log -1 --format=%ct "refs/remotes/origin/$head") && [ -n "$since" ] || exit 2
+      new="select(.user?.login == \"$me\" and .submitted_at != null and (.submitted_at | fromdateiso8601) > $since and (.state == \"COMMENTED\" or .state == \"CHANGES_REQUESTED\"))"
+      gh api "repos/{owner}/{repo}/pulls/$pr/reviews?per_page=100" --jq ".[] | $new | .id" >"$tmp/review-ids" || exit 2
+      [ -s "$tmp/review-ids" ] || continue
+      gh api "repos/{owner}/{repo}/pulls/$pr/reviews?per_page=100" --jq ".[] | $new | .body // \"\"" >"$tmp/review-body" || exit 2
+      gh api "repos/{owner}/{repo}/pulls/$pr/comments?per_page=100" --jq ".[] | select(.pull_request_review_id as \$r | [$(paste -sd , - <"$tmp/review-ids")] | index(\$r)) | \"\(.path)\(if .line != null then \":\(.line)\" else \"\" end): \(.body // \"\")\"" >"$tmp/review-comments" || exit 2
+    else
+      label=$repair
+      if [ "$(git log --format=%s "refs/remotes/$main..refs/remotes/origin/$head" | grep -c "^$label")" -ge 3 ]; then
+        echo "still red after three repairs, have a look: #$pr"; continue
+      fi
     fi
     said=$(gh pr view "$pr" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"")
     case $said in Question:*) continue ;; esac
-    if [ "$kind" = review ]; then
-      gh api "repos/{owner}/{repo}/pulls/$pr/reviews" --jq "[.[] | select(.user?.login == \"$me\" and (.state == \"CHANGES_REQUESTED\" or .state == \"APPROVED\" or .state == \"DISMISSED\"))] | last | if . == null then \"\" else (.state + (if (.body // \"\") != \"\" then \"\n\" + .body else \"\" end)) end" >"$tmp/review-raw" || exit 2
-      [ "$(head -n 1 "$tmp/review-raw")" = CHANGES_REQUESTED ] || continue
-      tail -n +2 "$tmp/review-raw" >"$tmp/review-body"
-      gh api "repos/{owner}/{repo}/pulls/$pr/comments" --jq ".[] | select(.user?.login == \"$me\") | \"\(.path)\(if .line != null then \":\(.line)\" else \"\" end): \(.body // \"\")\"" >"$tmp/review-comments" || exit 2
-    fi
     red=$pr branch=$head start=origin/$head title=$label pr_kind=$kind; break
   done 3<"$tmp/red"
 fi
@@ -123,7 +152,7 @@ if [ -n "$red" ]; then
       [ ! -s "$tmp/review-body" ] || { cat "$tmp/review-body"; echo; }
       cat "$tmp/review-comments"
     } | perl -e 'read(STDIN, my $buf, 8000); print $buf' >"$tmp/review"
-    prompt="The owner requested changes on your pull request below. Address them with the smallest change. Do not skip a test or weaken the check. If only its author can help, change nothing and answer with one line that starts with \`Question:\`.
+    prompt="The owner reviewed your pull request below. Do what the review asks, with the smallest change. Do not skip a test or weaken the check. If only its author can help, change nothing and answer with one line that starts with \`Question:\`.
 
 $(cat "$tmp/review")
 
@@ -148,7 +177,8 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
     last_comment=$(gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"")
     case $last_comment in Question:*) continue ;; esac
     waits=$(gh api "repos/{owner}/{repo}/issues/$i" --jq '(.sub_issues_summary.total // 0) + (.issue_dependencies_summary.blocked_by // 0)') || exit 2
-    [ "$waits" = 0 ] || continue
+    split=$git_dir/upkeep-split-$i # left by a run that broke off
+    [ "$waits" = 0 ] || [ -d "$split" ] || continue
     ilock=$(git rev-parse --git-path "upkeep-lock-ticket-$i") || exit 2
     if ! mkdir "$ilock" 2>/dev/null; then
       pid=$(cat "$ilock/pid" 2>/dev/null)
@@ -160,6 +190,7 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
     lock=$ilock issue=$i; break
   done
   [ -n "$issue" ] || { echo "no ticket to do"; exit 0; }
+  [ ! -d "$split" ] || { split_epic; exit; }
   title=$(gh issue view "$issue" --json title --jq .title) branch=ticket/$issue closes="Closes #$issue"
   gh issue view "$issue" --json body --jq .body >"$tmp/issue-body"
   cp "$tmp/issue-body" "$tmp/intent-body"
@@ -207,43 +238,11 @@ if [ "$(git rev-parse HEAD)" = "$from" ]; then
     # One file for each task, the title in its first line
     T=$tmp/task perl -ne 'if (s/^Task: +//) { $n++; open F, ">", sprintf "%s-%03d", $ENV{T}, $n or die } print F $_ if $n' "$tmp/answer"
     for t in "$tmp"/task-*; do grep -q '^### Done when' "$t" || { echo "a task without \"Done when\", nothing was created: $(head -n 1 "$t")"; save; exit 1; }; done
-    gh api "repos/{owner}/{repo}/issues/$issue/sub_issues" --jq '.[] | "\(.number) \(.id) \(.title)"' >"$tmp/existing" 2>/dev/null || :
-    before=''
-    for t in "$tmp"/task-*; do
-      t_title=$(head -n 1 "$t")
-      found=$(WANT="$t_title" awk '{ n=$1; id=$2; sub(/^[^ ]+ [^ ]+ /, ""); if ($0 == ENVIRON["WANT"]) { print n " " id; exit } }' "$tmp/existing")
-      if [ -n "$found" ]; then
-        before=${found#* }
-        echo "#${found% *} already exists for #$issue: $t_title"
-        continue
-      fi
-      tail -n +2 "$t" >"$tmp/body"
-      if ! { made=$(gh api "repos/{owner}/{repo}/issues" -f title="$t_title" -F body=@"$tmp/body" --jq '"\(.number) \(.id)"') &&
-        gh api "repos/{owner}/{repo}/issues/$issue/sub_issues" -F sub_issue_id="${made#* }" >/dev/null; }; then
-        echo "epic splitting failed; remaining tasks:"
-        rem=0
-        for r in "$tmp"/task-*; do
-          [ "$r" != "$t" ] || rem=1
-          [ "$rem" = 0 ] || echo "- $(head -n 1 "$r")"
-        done
-        save; exit 1
-      fi
-      if [ -n "$before" ]; then
-        if ! gh api "repos/{owner}/{repo}/issues/${made% *}/dependencies/blocked_by" -F issue_id="$before" >/dev/null; then
-          echo "epic linking failed for #${made% *}; remaining tasks:"
-          rem=0
-          for r in "$tmp"/task-*; do
-            [ "$r" != "$t" ] || rem=1
-            [ "$rem" = 0 ] || echo "- $(head -n 1 "$r")"
-          done
-          save; exit 1
-        fi
-      fi
-      before=${made#* }; echo "#${made% *} is a task of #$issue: $t_title"
-    done
+    rm -rf "$split.new"; mkdir "$split.new" && cp "$tmp"/task-* "$split.new" && mv "$split.new" "$split" || exit 1
+    split_epic || { save; exit 1; }
   elif [ -n "$red" ]; then # as a question, so that the next run does not try the same again
     if [ "$pr_kind" = review ]; then
-      { grep -q '^Question:' "$tmp/answer" || echo "Question: changes were requested and I found nothing to change. What now?"; sed -n '/^Question:/,$p' "$tmp/answer"; } >"$tmp/body"
+      { grep -q '^Question:' "$tmp/answer" || echo "Question: you wrote a review and I found nothing to change. What now?"; sed -n '/^Question:/,$p' "$tmp/answer"; } >"$tmp/body"
     else
       { grep -q '^Question:' "$tmp/answer" || echo "Question: this is red and I found nothing to change. What now?"; sed -n '/^Question:/,$p' "$tmp/answer"; } >"$tmp/body"
     fi
@@ -252,7 +251,7 @@ if [ "$(git rev-parse HEAD)" = "$from" ]; then
   exit
 fi
 # The check of a project must not see the settings of this script
-run_checks
+run_checks || exit 1
 : >"$tmp/look"
 if review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review" ]; then
   done=$(git rev-parse HEAD)
@@ -272,14 +271,16 @@ What it is for: $title$intent"
 $(cat "$tmp/look")"
     perl "$here/limit" "${LIMIT:-3600}" sh "$here/agent" "$fix_prompt" >"$tmp/fix.answer" 2>"$tmp/fix.err"
     code=$?
-    [ $code = 0 ] || { echo "the fix pass failed ($code)"; tail -n 5 "$tmp/fix.err"; save; exit 1; }
+    [ $code = 0 ] || { echo "the fix pass failed ($code)"; tail -n 5 "$tmp/fix.err"; save; }
     git add -A
     check_secrets
     if ! git diff --cached --quiet; then
       git commit -q --no-verify -m "Fix review findings" || exit 1
     fi
-    if [ "$(git rev-parse HEAD)" != "$done" ]; then
-      run_checks
+    if [ $code != 0 ] || { [ "$(git rev-parse HEAD)" != "$done" ] && ! run_checks; }; then
+      git reset -q --hard "$done" && git clean -fdq || exit 1
+      { echo; echo "The agent tried to fix the Important findings and failed. That try was thrown away, the findings are still open."; } >>"$tmp/look"
+    elif [ "$(git rev-parse HEAD)" != "$done" ]; then
       { echo; echo "The Important findings went back to the agent, and it changed something. The check is green, but nobody has looked again."; } >>"$tmp/look"
     fi
   fi

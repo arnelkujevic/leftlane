@@ -23,9 +23,11 @@ stop; want "red: sent back, with the output" 'is ".decision == \"block\" and (.r
 want "first red try: does not ask about a shared assumption" 'is ".reason | contains(\"assumption both shared\") | not"'
 printf 'broken \377 byte\n' >out
 stop; want "output that is not UTF-8 is still valid JSON" 'is ".decision == \"block\""'
-want "second red try: asks about the shared assumption" 'is ".reason | contains(\"assumption both shared\")"'
+want "second red try: only one fix has failed, does not ask either" 'is ".reason | contains(\"assumption both shared\") | not"'
+stop
+want "third red try: asks about the shared assumption" 'is ".reason | contains(\"assumption both shared\")"'
 stop two; want "another session has tries of its own" 'is ".decision == \"block\""'
-stop; stop; want "after three tries: may stop, and says that it is red" 'is ".decision == null and (.systemMessage | contains(\"still red\"))"'
+stop; want "after three tries: may stop, and says that it is red" 'is ".decision == null and (.systemMessage | contains(\"still red\"))"'
 perl -e 'print "line $_ " . ("x" x 110) . "\n" for 1..99; print "very last line\n"' >out
 stop trunc; want "red: long output is truncated and keeps the last line" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"very last line\"))"'
 rm red out; touch hang; began=$(date +%s); export CHECK_LIMIT=1; stop three

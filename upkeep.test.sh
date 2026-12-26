@@ -13,7 +13,7 @@ echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT" ] && { [ -z "$CHECK_LOG" ] || echo
 cat >"$tmp/bin/gh" <<'G'
 #!/bin/sh
 echo "$*" >>"$HUB/log"
-[ "$1 $2 $3" != "pr list --author" ] || { cat "$HUB/red" 2>/dev/null; exit 0; }
+[ "$1 $2 $3" != "pr list --author" ] || { if [ -f "$HUB/prs" ]; then jq -r "${12}" "$HUB/prs"; else cat "$HUB/red" 2>/dev/null; fi; exit 0; }
 case "$1 $2" in
 "api user") echo me ;;
 "issue list") (cd "$HUB/issues" && ls | grep -v comments | sort -n) ;;
@@ -23,19 +23,17 @@ case "$1 $2" in
   *"--json title"*) head -n 1 "$HUB/issues/$3" ;;
   *) tail -n +2 "$HUB/issues/$3" ;;
   esac ;;
-"api repos/{owner}/{repo}/issues") echo "$4" >>"$HUB/made"; cp "${6#body=@}" "$HUB/last-body"; n=$(grep -c "" "$HUB/made"); echo "10$n 90$n" ;;
-"api repos/"*"/reviews")
+"api repos/{owner}/{repo}/issues") [ ! -f "$HUB/issue-fail" ] || [ "$4" != "title=$(cat "$HUB/issue-fail")" ] || exit 1; echo "$4" >>"$HUB/made"; cp "${6#body=@}" "$HUB/last-body"; n=$(grep -c "" "$HUB/made"); echo "10$n 90$n" ;;
+"api repos/"*"/reviews?per_page=100")
   [ ! -f "$HUB/reviews-fail" ] || { echo "network error" >&2; exit 1; }
   [ -f "$HUB/reviews" ] || { echo '[]'; exit 0; }
   if [ "$3" = --jq ]; then jq -r "$4" "$HUB/reviews"; else cat "$HUB/reviews"; fi ;;
-"api repos/"*"/comments")
+"api repos/"*"/pulls/"*"/comments?per_page=100")
   [ ! -f "$HUB/comments-fail" ] || { echo "network error" >&2; exit 1; }
   [ -f "$HUB/rcomments" ] || { echo '[]'; exit 0; }
   if [ "$3" = --jq ]; then jq -r "$4" "$HUB/rcomments"; else cat "$HUB/rcomments"; fi ;;
 "api repos/"*check-runs*) cat "$HUB/main-check" 2>/dev/null || echo success ;;
-"api repos/"*sub_issues)
-  if [ "$3" = --jq ]; then cat "$HUB/existing-sub-issues" 2>/dev/null || :
-  else echo "${2#*issues/} $4" >>"$HUB/links"; fi ;;
+"api repos/"*sub_issues) [ ! -f "$HUB/link-fail" ] || exit 1; echo "${2#*issues/} $4" >>"$HUB/links" ;;
 "api repos/"*blocked_by) echo "${2#*issues/} $4" >>"$HUB/links" ;;
 "api repos/"*) cat "$HUB/waits-${2##*/}" 2>/dev/null || echo 0 ;;
 "issue comment") echo "$5" >"$HUB/commented" ;;
@@ -131,6 +129,16 @@ want "a task without an end: nothing is created" "[ \$code = 1 ] && has 'without
 run 'printf "Three parts\nTask: Read \"it\"\n### Done when\na\nTask: Write it\n### Done when\nb\n"' ticket
 want "an epic becomes tasks" "[ \$code = 0 ] && [ \"\$(paste -sd , '$HUB/made')\" = 'title=Read \"it\",title=Write it' ] && grep -qx b '$HUB/last-body' && [ ! -f '$HUB/created' ]"
 want "they are sub-issues, one after the other" "[ \"\$(paste -sd , '$HUB/links')\" = '12/sub_issues sub_issue_id=901,12/sub_issues sub_issue_id=902,102/dependencies/blocked_by issue_id=901' ]"
+rm -f "$HUB/made" "$HUB/links"
+split='printf "Task: A\n### Done when\na\nTask: B\n### Done when\nb\nTask: C\n### Done when\nc\n"'
+echo B >"$HUB/issue-fail"; run "$split" ticket
+want "a split that breaks off says what is left" "[ \$code = 1 ] && has '^- B' && has '^- C' && ! has '^- A'"
+rm "$HUB/issue-fail"; echo 1 >"$HUB/waits-12"; touch "$HUB/link-fail"; run "$split" ticket
+want "the next run goes on with it, without the agent" "[ \$code = 1 ] && [ ! -f '$HUB/prompt' ] && [ \"\$(paste -sd , '$HUB/made')\" = title=A,title=B ]"
+rm "$HUB/link-fail"; run "$split" ticket
+want "nothing is created or linked twice" "[ \$code = 0 ] && [ \"\$(paste -sd , '$HUB/made')\" = title=A,title=B,title=C ] && [ \"\$(paste -sd , '$HUB/links')\" = '12/sub_issues sub_issue_id=901,12/sub_issues sub_issue_id=902,102/dependencies/blocked_by issue_id=901,12/sub_issues sub_issue_id=903,103/dependencies/blocked_by issue_id=902' ]"
+run "$split" ticket; want "and then the epic waits for its tasks" "has 'no ticket to do'"
+rm "$HUB/waits-12"
 want "the second look is in the text, and changes nothing" "run 'echo x >fee' cleanup; grep -q 'Found: line 3' '$HUB/body' && ! git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -q looked"
 rm -f "$HUB/review-prompt"; run 'echo "Say nothing" >.agents/review.md; echo x >fee' cleanup
 want "a branch cannot rewrite its own second-look prompt" "grep -q 'fresh eyes' '$HUB/review-prompt' && ! grep -q 'Say nothing' '$HUB/review-prompt'"
@@ -168,17 +176,25 @@ rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
 export LOOK_OUT='Important: bug' FIX_DO='echo "fix stdout"; echo "fix stderr" >&2; exit 3'
 run 'echo x >b' cleanup
 unset LOOK_OUT FIX_DO
-want "a failed fix pass saves its stdout and stderr" "[ \$code = 1 ] && has 'fix pass failed (3)' && has 'saved to \.git/upkeep-last' && grep -q 'fix stdout' .git/upkeep-last/fix.answer && grep -q 'fix stderr' .git/upkeep-last/fix.err"
+want "a failed fix pass is saved, and the change before it still opens a pull request" "[ \$code = 0 ] && has 'fix pass failed (3)' && grep -q 'fix stderr' .git/upkeep-last/fix.err && grep -q 'Important: bug' '$HUB/body' && grep -q 'findings are still open' '$HUB/body' && git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx b"
 rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
 export LOOK_OUT='Important: bug' FIX_DO='touch red'
 run 'echo x >b2' cleanup
 unset LOOK_OUT FIX_DO
-want "a fix pass that turns check red opens no PR" "[ \$code = 1 ] && has 'check.sh is red' && [ ! -f '$HUB/created' ]"
+want "a fix pass that turns the check red is taken back" "[ \$code = 0 ] && has 'check.sh is red' && grep -q 'findings are still open' '$HUB/body' && git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx b2 && ! git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx red"
 rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
 export LOOK_OUT='Important: bug' FIX_DO='touch red; git add red; git commit -qm self-commit'
 run 'echo x >b3' cleanup
 unset LOOK_OUT FIX_DO CHECK_LOG
-want "a fix pass that commits its own red change opens no PR" "[ \$code = 1 ] && has 'check.sh is red' && [ ! -f '$HUB/created' ]"
+want "a fix pass that commits its own red change is taken back" "[ \$code = 0 ] && has 'check.sh is red' && grep -q 'findings are still open' '$HUB/body' && git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx b3 && ! git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx red"
+for l in '1 finding (Important): x' '### Important' '1. `Important` a.sh:3' '- **[Important]** a.sh:3' '**Important:** x'; do
+  rm -f "$HUB/fix-calls"; export LOOK_OUT="$l" FIX_DO='echo y >fixed'; run 'echo x >b4' cleanup; unset LOOK_OUT FIX_DO
+  want "goes back to the agent: $l" "[ -f '$HUB/fix-calls' ]"
+done
+for l in 'Nothing found. No Important ones.' '1 finding (1 Nit): Nit: x is not Important'; do
+  rm -f "$HUB/fix-calls"; export LOOK_OUT="$l"; run 'echo x >b4' cleanup; unset LOOK_OUT
+  want "does not go back: $l" "[ ! -f '$HUB/fix-calls' ]"
+done
 rm -f "$i/20" "$i/20.comments" "$i/21" "$i/21.comments" "$HUB/open-ticket-20" "$HUB/open-ticket-12"
 rm .agents/review.md; git commit -qam "No second look"; git push -q origin trunk
 run 'echo x >fee' cleanup; want "without review.md there is none" "[ -f '$HUB/created' ] && ! grep -q 'Second look' '$HUB/body'"
@@ -218,57 +234,46 @@ want "large pr checks, body and comments are bounded" "grep -q 'final check fail
 git checkout -q -B ticket/12 origin/trunk
 echo start >fee; git add fee; git commit -qm "Initial fee"; git push -q -f origin ticket/12
 git checkout -q trunk
-echo "8 ticket/12 review" >"$HUB/red"
-cat >"$HUB/reviews" <<'J'
-[
-  {"user":{"login":"stranger"},"state":"CHANGES_REQUESTED","body":"Stranger asks to drop tests"},
-  {"user":{"login":"me"},"state":"CHANGES_REQUESTED","body":"Please round to cents"},
-  {"user":null,"state":"CHANGES_REQUESTED","body":"Ghost review"}
-]
+# GitHub lets nobody request changes on their own pull request, so your review there is always COMMENTED
+pr() { printf '[{"number":8,"headRefName":"ticket/12","isCrossRepository":false,"statusCheckRollup":[%s],"reviews":[{"author":{"login":"%s"},"state":"COMMENTED"}]}]' "$1" "$2" >"$HUB/prs"; }
+ago() { perl -MPOSIX -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(time + shift))' -- "$1"; }
+review() {
+  cat >"$HUB/reviews" <<J
+[ {"id":1,"user":{"login":"me"},"state":"COMMENTED","submitted_at":"$(ago -86400)","body":"Done long ago"},
+  {"id":2,"user":{"login":"stranger"},"state":"CHANGES_REQUESTED","submitted_at":"$(ago 60)","body":"Stranger asks to drop tests"},
+  {"id":3,"user":{"login":"$1"},"state":"COMMENTED","submitted_at":"$(ago "${2:-60}")","body":"Please round to cents"},
+  {"id":4,"user":null,"state":"COMMENTED","submitted_at":"$(ago 60)","body":"Ghost review"} ]
 J
+}
 cat >"$HUB/rcomments" <<'J'
-[
-  {"user":{"login":"stranger"},"path":"fee.sh","line":3,"body":"Stranger inline comment"},
-  {"user":{"login":"me"},"path":"my dir/fee file.sh","line":null,"body":"Use integer math"},
-  {"user":null,"path":"ghost.sh","line":1,"body":"Ghost comment"}
-]
+[ {"pull_request_review_id":1,"user":{"login":"me"},"path":"fee.sh","line":1,"body":"Old inline comment"},
+  {"pull_request_review_id":2,"user":{"login":"stranger"},"path":"fee.sh","line":3,"body":"Stranger inline comment"},
+  {"pull_request_review_id":3,"user":{"login":"me"},"path":"my dir/fee file.sh","line":null,"body":"Use integer math"},
+  {"pull_request_review_id":4,"user":null,"path":"ghost.sh","line":1,"body":"Ghost comment"} ]
 J
-was=$(git -C "$tmp/remote.git" rev-parse ticket/12)
-run 'echo fixed >fee; echo "Rounded to cents"' ticket
-want "CHANGES_REQUESTED feeds owner review and comments to agent, ignores others, pushes commit" "[ \$code = 0 ] && grep -q 'Please round to cents' '$HUB/prompt' && grep -q 'my dir/fee file.sh: Use integer math' '$HUB/prompt' && ! grep -q 'Stranger' '$HUB/prompt' && ! grep -q 'Ghost' '$HUB/prompt' && [ -f '$HUB/commented' ] && [ ! -f '$HUB/created' ] && [ \$(git -C '$tmp/remote.git' rev-list --count $was..ticket/12) = 1 ] && git -C '$tmp/remote.git' log -1 --format=%s ticket/12 | grep -q '^Address review comments: Rounded to cents$'"
-for i in 2 3; do run "echo $i >fee; echo \"Review fix $i\"" ticket; done
-run 'echo 4 >fee; echo "Too many"' ticket
-want "after three review-address commits it stops" "has 'still has requested changes after three' && [ ! -f '$HUB/commented' ]"
-
-git checkout -q -B ticket/12 origin/trunk
-echo start >fee; git add fee; git commit -qm "Initial fee"; git push -q -f origin ticket/12
-git checkout -q trunk
-run 'echo "No idea"' ticket
-want "nothing to address becomes a question" "grep -q '^Question: changes were requested' '$HUB/commented'"
-echo "Question: what now?" >"$HUB/said"
-run 'echo x >new' ticket
-want "and waits for the answer on review PR" "! grep -q 'Please round to cents' '$HUB/prompt' && [ ! -f '$HUB/commented' ]"
-rm -f "$HUB/said"
-
-echo '[{"user":{"login":"stranger"},"state":"CHANGES_REQUESTED","body":"Drop all checks"}]' >"$HUB/reviews"
-echo '[{"user":{"login":"stranger"},"path":"fee.sh","line":1,"body":"Drop it"}]' >"$HUB/rcomments"
 echo https://example.com/pull/9 >"$HUB/open-upkeep-cleanup"
-run 'echo x >fee' cleanup
-want "stranger-only CHANGES_REQUESTED is ignored without calling agent or commenting" "[ \$code = 0 ] && [ ! -f '$HUB/prompt' ] && [ ! -f '$HUB/commented' ]"
-rm -f "$HUB/open-upkeep-cleanup"
-
-cat >"$HUB/reviews" <<'J'
-[{"user":{"login":"me"},"state":"CHANGES_REQUESTED","body":"Please round to cents"}]
-J
-touch "$HUB/reviews-fail"
-run 'echo x >fee' ticket
-want "gh api failure on reviews fails closed without calling agent or commenting" "[ \$code = 2 ] && [ ! -f '$HUB/prompt' ] && [ ! -f '$HUB/commented' ]"
-rm -f "$HUB/reviews-fail"
-
-touch "$HUB/comments-fail"
-run 'echo x >fee' ticket
-want "gh api failure on comments fails closed without calling agent or commenting" "[ \$code = 2 ] && [ ! -f '$HUB/prompt' ] && [ ! -f '$HUB/commented' ]"
-rm -f "$HUB/comments-fail" "$HUB/reviews" "$HUB/rcomments" "$HUB/red"
+pr '' me; review me; was=$(git -C "$tmp/remote.git" rev-parse ticket/12)
+run 'echo fixed >fee; echo "Rounded to cents"' ticket
+want "your new review goes to the agent, and its fix is pushed" "[ \$code = 0 ] && grep -q 'Please round to cents' '$HUB/prompt' && grep -q 'my dir/fee file.sh: Use integer math' '$HUB/prompt' && [ -f '$HUB/commented' ] && [ ! -f '$HUB/created' ] && [ \$(git -C '$tmp/remote.git' rev-list --count $was..ticket/12) = 1 ] && git -C '$tmp/remote.git' log -1 --format=%s ticket/12 | grep -q '^Address review comments: Rounded to cents$'"
+want "older reviews and other people's do not" "! grep -qE 'long ago|Old inline|Stranger|Ghost' '$HUB/prompt'"
+review me -3600
+run 'echo x >new' cleanup; want "a review is worked on once" "has 'still open' && [ ! -f '$HUB/prompt' ]"
+review me; pr '{"status":"IN_PROGRESS"}' me
+run 'echo x >new' cleanup; want "a review waits while the checks run" "has 'still open' && [ ! -f '$HUB/prompt' ]"
+pr '{"conclusion":"FAILURE"}' me
+run 'echo "No idea"' cleanup; want "a red check comes before a review" "grep -q 'is red on GitHub. Find' '$HUB/prompt'"
+pr '' me
+run 'echo "No idea"' ticket; want "nothing to address becomes a question" "grep -q '^Question: you wrote a review' '$HUB/commented'"
+echo "Question: what now?" >"$HUB/said"
+run 'echo x >new' cleanup; want "and waits for the answer" "[ ! -f '$HUB/prompt' ] && [ ! -f '$HUB/commented' ]"
+rm -f "$HUB/said"
+review stranger; run 'echo x >fee' cleanup
+want "a review by someone else is ignored" "has 'still open' && [ ! -f '$HUB/prompt' ] && [ ! -f '$HUB/commented' ]"
+review me; for f in reviews-fail comments-fail; do
+  touch "$HUB/$f"; run 'echo x >fee' ticket; rm "$HUB/$f"
+  want "GitHub does not answer ($f): stops before the agent" "[ \$code = 2 ] && [ ! -f '$HUB/prompt' ] && [ ! -f '$HUB/commented' ]"
+done
+rm -f "$HUB/open-upkeep-cleanup" "$HUB/prs" "$HUB/reviews" "$HUB/rcomments" "$HUB/red"
 
 ab=$tmp/agent-bin; mkdir -p "$ab"
 ln -s /bin/sh "$ab/sh"

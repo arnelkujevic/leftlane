@@ -76,7 +76,7 @@ opencode is not sent back when the check is red. The check on GitHub still runs.
 - A short `AGENTS.md` lists the commands of your project. Your agent ran each of them in a fresh clone first.
 - On GitHub you get CI, Dependabot, forms for tasks, bugs and epics, and rules for `main`. You turn the rules on with one command.
 - `sh scripts/land.sh 41 42` merges finished pull requests one after another, and your agent solves the conflicts.
-- `sh scripts/upkeep.sh ticket` turns your oldest open issue into a draft pull request, and an epic into smaller issues. If one of its pull requests is red, or you requested changes on it, it works on that first, three times at most.
+- `sh scripts/upkeep.sh ticket` turns your oldest open issue into a draft pull request, and an epic into smaller issues. If one of its pull requests is red, or you wrote a review on it, it works on that first.
 - Before `upkeep.sh` opens a pull request, a second agent reviews the change. This costs tokens each time. Delete `.agents/review.md` to turn it off.
 
 ## How it tests itself
