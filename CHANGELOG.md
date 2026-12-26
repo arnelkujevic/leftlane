@@ -4,7 +4,8 @@ What changes for people who use Leftlane, newest first. Versions follow [Semanti
 
 ## Unreleased
 
-- Gemini uses sandboxed auto_edit. Give each kept rule a brief reason. Verification detects surviving children when ps is unavailable.
+- The setup gives each rule it keeps in `AGENTS.md` a short reason.
+- `verify.sh` also finds processes left behind by a check where `ps` is not allowed, such as in the sandbox of Codex.
 
 ## 0.2.0, 2026-12-26
 

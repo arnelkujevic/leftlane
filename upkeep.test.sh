@@ -315,7 +315,7 @@ out=$(unset AGENT; PATH="$ab" /bin/sh "$here/scripts/agent" "fix it" 2>&1); code
 want "scripts/agent falls back to codex with expected flags" "[ \$code = 0 ] && [ \"\$out\" = 'codex|exec|-s|workspace-write|fix it' ]"
 rm "$ab/codex"
 out=$(unset AGENT; PATH="$ab" /bin/sh "$here/scripts/agent" "fix it" 2>&1); code=$?
-want "scripts/agent falls back to gemini with expected flags" "[ \$code = 0 ] && [ \"\$out\" = 'gemini|--sandbox|--approval-mode|auto_edit|-p|fix it' ]"
+want "scripts/agent falls back to gemini with expected flags" "[ \$code = 0 ] && [ \"\$out\" = 'gemini|--sandbox|--approval-mode|yolo|-p|fix it' ]"
 out=$(AGENT="custom --flag" PATH="$ab" /bin/sh "$here/scripts/agent" "fix it" 2>&1); code=$?
 want "scripts/agent respects AGENT override" "[ \$code = 0 ] && [ \"\$out\" = 'custom|--flag|fix it' ]"
 rm "$ab/gemini"
