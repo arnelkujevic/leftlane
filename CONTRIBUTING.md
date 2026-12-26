@@ -16,6 +16,21 @@ A smaller number only counts without a `WRONG` line.
 The offline agent counts calls and input bytes in order for a small ticket
 and its review. The repaired case adds a fix and another review.
 
+A routine ticket stays with one writer from failing example to verified change,
+without extra planning calls: one writer call with `.agents/review.md` absent,
+one writer plus one reviewer with clean review enabled, and one writer call
+that stops without publishing on an author-only `Question:`. Independent review
+remains mandatory whenever `.agents/review.md` is present on the default branch
+(a branch cannot disable or rewrite its own review prompt), and human review
+remains mandatory before merging changes to gate or policy files, deleted,
+emptied, disabled, or renamed-away test files, or pull requests with
+`CHANGES_REQUESTED` (`scripts/land.sh` refuses to auto-merge those, while edits
+to existing non-empty test files are merged and flagged for review).
+
+Run `sh cleanup.test.sh` to report before-and-after caller behavior for the
+offline wrapper-cleanup exercise (accepts equivalent simplifications, rejects
+dropped error codes, missing cleanup, or missing callers).
+
 A new rule has to catch something that really happened. A new lock has to protect something that cannot be undone. Shorter wins. Pull requests written with an agent are fine, as long as you have run them yourself.
 
 By sending a contribution you say that you may do so, that it is your own work or its source and license are named, and that it is released under the [MIT license](LICENSE) of this project. The [code of conduct](CODE_OF_CONDUCT.md) applies.
