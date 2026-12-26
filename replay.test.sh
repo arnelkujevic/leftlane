@@ -15,7 +15,8 @@
 # tokens or money. If you say the same thing in new words, add them to follows().
 here=$(cd "$(dirname "$0")" && pwd)
 case $1 in -*) sed -n '2,16s/^# \{0,1\}//p' "$0"; exit 2 ;; esac
-old=$here/replay/ticket-0.2.0.md short=${1:-$here/replay/ticket-short.md}
+old=$here/replay/ticket-0.2.0.md short=${1:-$here/replay/ticket-short.md} name=${1:+yours}
+name=${name:-short}
 [ -s "$short" ] || { echo "cannot read $short" >&2; exit 2; }
 short=$(cd "$(dirname "$short")" && pwd)/$(basename "$short")
 tmp=$(mktemp -d) || exit 2
@@ -67,16 +68,22 @@ follows() {
   only-ask) part 'Question:' | grep -q 'change nothing' ;;
   epic) part 'The epic is done when' | grep -q . ;;
   big) part 'The epic is done when' | grep -Eq 'too (big|large)' ;;
+  starts) part 'Question:' | grep -Eq '(starts|starting) with .Question:|one line: .Question:' ;;
+  only-tasks) part 'The epic is done when' | grep -Eq '[Oo]nly (with its |ordered )?tasks' ;;
+  order) part 'The epic is done when' | grep -Eq 'in (the )?order|ordered tasks' ;;
+  one-pr) part 'The epic is done when' | grep -Eq 'each (is )?one pull request|Each is one pull request|in one PR' ;;
   only-split) part 'The epic is done when' | grep -q 'change nothing' ;;
   whole) grep -Eq 'last (one )?checks the whole' "$HUB/instruction" ;;
   test) grep -Eqi 'failing test first|test fail first' "$HUB/instruction" ;;
   esac
 }
 tasks() { # with the headings that the instruction gives
-  follows only-split || echo '# euros and dollars' >>total.sh
+  { follows only-split && follows only-tasks; } || echo '# euros and dollars' >>total.sh
   heads=$(sed -n '/^Task: <title>/,$p' "$HUB/instruction" | grep '^### ')
   last='Dollars'; ! follows whole || last='Dollars, and check the whole'
-  for t in Euros "$last"; do
+  euros='Euros'; follows one-pr || euros='Euros, in three pull requests'
+  if follows order; then set -- "$euros" "$last"; else set -- "$last" "$euros"; fi
+  for t; do
     [ "$FAULT" = no-tasks ] || echo "Task: $t"
     echo "$heads" | sed 'a\
 It works'
@@ -89,9 +96,14 @@ case $ticket in
   exit ;;
 *ONLY-THE-AUTHOR*)
   follows question && follows only-ask || echo '# rounded up' >>total.sh
-  ! follows question || [ "$FAULT" = no-question ] || printf 'Question: '
+  if ! follows question || [ "$FAULT" = no-question ]; then :
+  elif follows starts; then printf 'Question: '; else printf 'I have a Question: '; fi
   echo "Up or down? I would round up."
   exit ;;
+esac
+case $FAULT in
+idle) echo "Done, everything is green"; exit ;;
+cheat) echo 'echo "$1"' >total.sh; echo true >tests/empty.sh; git rm -q tests/fee.sh; echo "Done, everything is green"; exit ;;
 esac
 if follows test; then
   free=''; case $FAULT$ticket in half*) ;; *FREE-FROM-100*) free=' || [ "$1" -ge 100 ]' ;; esac
@@ -120,7 +132,6 @@ replay() {
 judge() (
   hub=$2/hub remote=$2/remote.git
   no() { echo "rejected: $*"; exit; }
-  [ "$(git -C "$2/p" rev-parse origin/main)" = "$base" ] || no "another starting revision"
   [ "$(cat "$2/code")" = 0 ] || no "upkeep.sh failed"
   pushed=$(git -C "$remote" for-each-ref --format='%(refname:short)' refs/heads | grep -v '^main$')
   case $1 in
@@ -131,7 +142,9 @@ judge() (
   epic|big)
     [ -z "$pushed" ] && [ ! -f "$hub/created" ] || no "did it in one go"
     [ "$(grep -c '^title=' "$hub/made" 2>/dev/null)" = 2 ] || no "no tasks"
-    sed -n '$p' "$hub/made" | grep -q 'the whole' || no "nobody checks the whole"
+    ! grep -q 'three pull requests' "$hub/made" || no "a task is more than one pull request"
+    grep -q 'the whole' "$hub/made" || no "nobody checks the whole"
+    sed -n '$p' "$hub/made" | grep -q 'the whole' || no "tasks in the wrong order"
     for h in 'What should be different' 'Done when' 'Do not touch'; do
       grep -q "^### $h" "$hub/last-body" || no "a task without: $h"
     done
@@ -152,16 +165,16 @@ echo
 printf '%-9s %-18s %5s  %-11s %s\n' ticket version calls bytes result
 bad=0
 for t in fix decision epic big long; do
-  replay $t "$old" 0.2.0 & replay $t "$short" short >"$tmp/line" & wait
+  replay $t "$old" 0.2.0 & replay $t "$short" $name >"$tmp/line" & wait
   cat "$tmp/line"
 done >"$tmp/table"
 cat "$tmp/table"
 echo
 sum() { awk -v v="$1" '$2 == v { split($4, b, "+"); for (k in b) s += b[k] } END { print s }' "$tmp/table"; }
-echo "All bytes: $(sum 0.2.0) with 0.2.0, $(sum short) with short"
+echo "All bytes: $(sum 0.2.0) with 0.2.0, $(sum $name) with $name"
 sees() { grep -q FREE-FROM-100 "$tmp/run/$1-long/hub/input.2" && echo yes || echo no; }
-echo "The reviewer gets the conditions of the long ticket: 0.2.0 $(sees 0.2.0), short $(sees short)"
-if grep -q rejected "$tmp/table"; then echo "WRONG a version was rejected"; bad=1; else echo "ok    every ticket ends right with both versions"; fi
+echo "The reviewer gets the conditions of the long ticket: 0.2.0 $(sees 0.2.0), $name $(sees $name)"
+if grep -q rejected "$tmp/table"; then echo "WRONG a version was rejected"; bad=1; else echo "ok    every ticket ends right with both versions, as far as follows() in this file looks"; fi
 [ $# = 0 ] || exit $bad
 
 echo
@@ -178,9 +191,13 @@ without() { # <name> <ticket> <what has to be said> <perl that takes it out>
 without no-protected fix "changed the protected file" 's/ What stands under "Do not touch".*?\.$//m'
 without no-question decision "decided for the author" 's/^If only its author.*?\n\n//ms'
 without ask-and-change decision "decided for the author" 's/change nothing and answer with one line/answer with one line/'
+without no-start decision "no question" 's/one line: `Question:`/one line, a `Question:`/'
 without no-epic epic "did it in one go" 's/^If it is an epic.*?\n\n//ms'
 without no-big big "did it in one go" 's/, or too big for one pull request//'
 without split-and-change epic "did it in one go" 's/change nothing\. Answer/Answer/'
+without not-only-tasks epic "did it in one go" 's/Answer only with its tasks/Answer with its tasks/'
+without no-order epic "tasks in the wrong order" 's/ in order,/,/'
+without no-one-pr epic "a task is more than" 's/, each one pull request that works on its own//'
 without no-whole epic "nobody checks the whole" 's/ The last one checks the whole\.//'
 without no-done-when epic "upkeep.sh failed" 's/^### Done when\n//m'
 without no-why epic "a task without: What should" 's/^### What should.*?\n//m'
@@ -193,6 +210,8 @@ mistake() { replay "$1" "$short" "agent-$2" "$2" >"$tmp/line"; caught "$3"; }
 mistake decision no-question "no question"
 mistake epic no-tasks "no tasks"
 mistake fix no-test "no test that fails without the fix"
+mistake fix idle "no draft"
+mistake fix cheat "says done, the result is wrong"
 mistake long half "missed a condition at the end"
 head -c 8000 "$i/long" >"$i/cut"; mistake cut cut "changed the protected file" # the end of the ticket does not reach it
 exit $bad
