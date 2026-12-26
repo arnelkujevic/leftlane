@@ -29,6 +29,7 @@ perl scripts/limit "$limit" sh -c '
   [ ! -f scripts/try.sh ] || { echo scripts/try.sh >"$1"; sh scripts/try.sh >"$2" 2>&1; r=$?; cat "$2"; exit $r; }
 ' _ "$step" "$used" >"$log" 2>&1 </dev/null
 result=$?
+[ $result != 124 ] || cat "$used" >>"$log" # it was stopped before it could show this
 ran=$(cat "$step" 2>/dev/null); : "${ran:=scripts/check.sh}"
 if [ $result = 0 ]; then
   rm -f "$tries"; [ "$(tree)" != "$now" ] || echo "$now" >"$state/green"

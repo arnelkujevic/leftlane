@@ -43,11 +43,11 @@ rm .agents/ü.md; git reset -q --hard
 echo x >AGENTS.md; echo x >CLAUDE.md; echo x >REVIEW.md; mkdir -p docs; echo x >docs/CODEOWNERS; stop
 want "changed rule and owner files are named too" 'is ".systemMessage | contains(\"AGENTS.md CLAUDE.md REVIEW.md docs/CODEOWNERS\")"'
 rm -rf AGENTS.md CLAUDE.md REVIEW.md docs; git reset -q --hard
-printf 'echo "try failed"\n[ ! -f try_hang ] || sleep 1000\n[ ! -f try_red ]\n' >scripts/try.sh
+printf 'echo "try failed"\n[ ! -f try_hang ] || { echo "waiting for port 5"; sleep 1000; }\n[ ! -f try_red ]\n' >scripts/try.sh
 touch try_red; stop try1
 want "red try.sh: sent back, with the output" 'is ".decision == \"block\" and (.reason | contains(\"scripts/try.sh\") and contains(\"try failed\"))"'
 rm try_red; touch try_hang; began=$(date +%s); export CHECK_LIMIT=1; stop try2
-want "try.sh that hangs is ended, and the agent told why" 'is ".reason | contains(\"scripts/try.sh did not finish in 1 seconds\")" && [ $(($(date +%s) - began)) -lt 10 ]'
+want "try.sh that hangs is ended, and the agent told why" 'is ".reason | contains(\"scripts/try.sh did not finish in 1 seconds\") and contains(\"waiting for port 5\")" && [ $(($(date +%s) - began)) -lt 10 ]'
 unset CHECK_LIMIT; rm try_hang; stop try3
 want "green try.sh: may stop, and its output is shown" 'is ".decision == null and (.systemMessage | contains(\"try failed\"))"'
 echo x >AGENTS.md; stop try4
@@ -111,6 +111,9 @@ for k in sk-proj- xoxb- xoxp- ghp_; do
 done
 { printf 'a\000b\n'; fake ghp_; } >token.txt; a=$(sh scripts/check.sh 2>&1)
 want "check.sh finds a key in a binary file" 'printf "%s" "$a" | grep -qx token.txt'
+pem() { printf '%s %s KEY-----%b' '-----BEGIN' PRIVATE "$1"; }
+for after in '\n' '\\nMIIE'; do pem "$after" >token.txt; a=$(sh scripts/check.sh 2>&1); want "check.sh finds a private key, followed by $after" 'printf "%s" "$a" | grep -qx token.txt'; done
+pem '\0000x' >token.txt; a=$(sh scripts/check.sh 2>&1); want "but not the name of one inside a program" '! printf "%s" "$a" | grep -qx token.txt'
 rm token.txt; echo 'exit 1' >land.test.sh; echo 'echo nothing' >upkeep.test.sh; a=$(sh scripts/check.sh 2>&1)
 want "check.sh names every test file that is red" 'printf "%s" "$a" | grep -q "^land.test.sh is red" && printf "%s" "$a" | grep -q "^upkeep.test.sh is red"'
 
@@ -118,5 +121,6 @@ git init -q --bare "$tmp/remote.git"; git commit -qm base; git remote add o "$tm
 push() { git add -A; git commit -q --no-verify -m x; a=$(git push o topic 2>&1); code=$?; git reset -q --hard HEAD~1; }
 fake sk-proj- >token.txt; push; want "the push hook refuses an sk-proj- key" '[ $code != 0 ] && printf "%s" "$a" | grep -q "a key in commit"'
 { printf 'a\000b\n'; fake ghp_; } >token.bin; push; want "and one in a binary file" '[ $code != 0 ] && printf "%s" "$a" | grep -q "a key in commit"'
-printf 'a\000b\n' >fine.bin; push; want "but not a binary file without one" '[ $code = 0 ]'
+{ pem '\n'; } >k; push; want "and a private key" '[ $code != 0 ] && printf "%s" "$a" | grep -q "a key in commit"'
+{ printf 'a\000b'; pem '\0000x\n'; } >fine.bin; push; want "but not a binary file without one" '[ $code = 0 ]'
 exit $bad

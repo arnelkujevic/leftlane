@@ -6,9 +6,9 @@ prefix_rule(pattern = ["git", "checkout", "--", "."], decision = "forbidden", ju
 prefix_rule(pattern = ["git", "restore", "."], decision = "forbidden", justification = "Throws work away. Name the files.")
 prefix_rule(pattern = ["git", "stash", ["drop", "clear"]], decision = "forbidden", justification = "Throws work away.")
 prefix_rule(pattern = ["git", ["commit", "push"], "--no-verify"], decision = "forbidden", justification = "The hook keeps keys from leaving.")
-prefix_rule(pattern = ["git", "commit", "-n"], decision = "forbidden", justification = "The hook keeps keys from leaving.")
+prefix_rule(pattern = ["git", "commit", ["-n", "-nm", "-anm"]], decision = "forbidden", justification = "The hook keeps keys from leaving.")
 prefix_rule(pattern = ["gh", "pr", "merge"], decision = "forbidden", justification = "A person merges.")
-prefix_rule(pattern = ["gh", "api", ["-X", "--method"], "PUT"], decision = "forbidden", justification = "A person merges.")
+prefix_rule(pattern = ["gh", "api", ["-X", "--method"], "PUT"], decision = "forbidden", justification = "This is how a merge looks, and a person merges.")
 prefix_rule(pattern = ["sh", "scripts/land.sh"], decision = "forbidden", justification = "A person merges.")
 
 # The sandbox keeps .git read-only. These may write to it without a question.

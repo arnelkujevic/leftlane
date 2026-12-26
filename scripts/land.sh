@@ -73,11 +73,10 @@ land() {
 
   # Making a test go away is the easiest way to make a check green
   git -c core.quotePath=false diff --name-status "$onto...$head" >"$tmp/files"
-  # Deleted, moved out of the tests, given another ending such as .bak, or emptied
+  # Deleted, turned into a link, moved out of the tests, switched off with an ending such as .bak, or emptied
   gone=$({
-    tests=$tests awk -F'\t' 'function end(f) { return f ~ /\.[^.\/]*$/ ? substr(f, match(f, /\.[^.\/]*$/)) : "" }
-      $2 ~ ENVIRON["tests"] && (/^D/ || /^R/ && ($3 !~ ENVIRON["tests"] || end($2) != end($3))) { print $2 }' "$tmp/files"
-    tests=$tests awk -F'\t' '/^M/ && $2 ~ ENVIRON["tests"] { print $2 }' "$tmp/files" |
+    tests=$tests awk -F'\t' '$2 ~ ENVIRON["tests"] && (/^[DT]/ || /^R/ && ($3 !~ ENVIRON["tests"] || $3 ~ /(\.(bak|old|orig|off|disabled|skip|txt|md)|~)$/)) { print $2 }' "$tmp/files"
+    tests=$tests awk -F'\t' '/^M/ && $2 ~ ENVIRON["tests"] && $2 !~ /__init__\.py$/ { print $2 }' "$tmp/files" |
       while IFS= read -r f; do git cat-file -p "$head:$f" | grep -q '[^[:space:]]' || echo "$f"; done
   } | paste -sd ' ' -)
   [ -z "$gone" ] || { left "takes tests away, read it and merge it yourself: $gone"; return 1; }

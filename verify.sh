@@ -130,7 +130,7 @@ fi
 # Every session pays for these, so each has to have a reason
 servers=$({ for f in .mcp.json .claude/settings.json .gemini/settings.json opencode.json; do jq -r '(.mcpServers // .mcp // {}) | keys[]' "$f"; done
   perl -ne 'print $1 // $2, "\n" if /^\[mcp_servers\.(?:"([^"]+)"|([^].\s]+))/' .codex/config.toml .grok/config.toml; } 2>/dev/null | LC_ALL=C sort -u)
-unnamed=$(echo "$servers" | while IFS= read -r s; do [ -z "$s" ] || S=$s perl -ne '$found = 1 if /mcp|server/i && /(?<![\w.-])\Q$ENV{S}\E(?![\w-])/; END { exit !$found }' AGENTS.md || printf ' %s' "$s"; done)
+unnamed=$(echo "$servers" | while IFS= read -r s; do [ -z "$s" ] || S=$s perl -ne '$under = /mcp|server/i if /^#/; $found = 1 if ($under || /mcp|server/i) && /(?<![\w.-])\Q$ENV{S}\E(?![\w-])/; END { exit !$found }' AGENTS.md || printf ' %s' "$s"; done)
 if [ -n "$unnamed" ]; then fail "MCP: AGENTS.md does not say what these are for:$unnamed"; else ok "MCP: no server without a reason"; fi
 [ -n "$agents" ] || fail "no agent is set up"
 case $(uname) in
@@ -254,9 +254,9 @@ done
 echo "== AGENTS.md"
 fresh
 [ ! -f "$c/AGENTS.md" ] || [ "$(wc -l < "$c/AGENTS.md")" -le 30 ] || fail "AGENTS.md is over 30 lines"
-# Drawn with lines, or a folder with deeper lines below it
-if perl -ne '$tree = 1 if /├──|└──|\|-- |`-- /; if (/^```/) { $code = !$code; undef $deep } next if $code;
-  /^([ \t]*)(?:[-*] )?\S+\/\s*$/ ? ($deep = length $1) : (/^([ \t]*)\S/ && defined $deep && (length $1 > $deep ? $tree = 1 : undef $deep)); END { exit !$tree }' "$c/AGENTS.md" 2>/dev/null; then fail "AGENTS.md has a directory tree"; else ok "AGENTS.md has no directory tree"; fi
+# Drawn with lines, or a folder with names deeper below it
+if perl -ne '$tree = 1 if /├──|└──|\|-- |`-- /; my ($in, $name) = /^([ \t]*)(?:[-*] )?`?([\w.-]+\/?)`?(?:\s+#.*)?\s*$/;
+  $tree = 1 if defined $name && defined $deep && length $in > $deep; $deep = defined $name && $name =~ /\/$/ ? length $in : undef; END { exit !$tree }' "$c/AGENTS.md" 2>/dev/null; then fail "AGENTS.md has a directory tree"; else ok "AGENTS.md has no directory tree"; fi
 shouts=$(perl -ne '$code = !$code if /^```/; next if $code; $w{$1} = 1 while /\b(IMPORTANT|MUST|CRITICAL|ALWAYS|NEVER)\b/g; END { print join " ", sort keys %w }' "$c/AGENTS.md" 2>/dev/null)
 [ -z "$shouts" ] || you "AGENTS.md shouts: $shouts"
 # Every line in a sh block is a command that has to work in a fresh clone

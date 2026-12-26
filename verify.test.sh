@@ -192,7 +192,7 @@ mistake "Codex says done on red" 'edit ".hooks.Stop[0].hooks[0].command=\"sh /no
 mistake "workflow runs scripts/check.sh|workflow runs scripts/try.sh|MCP: AGENTS.md does not say what these are for: git git.evil|AGENTS.md has a directory tree|Claude says done on red" '
   change "s/- run:/# &/" .github/workflows/check.yml
   echo "{\"mcpServers\":{\"git\":{}}}" >.mcp.json; echo "[mcp_servers.\"git.evil\"]" >>.codex/config.toml
-  printf "\nNever break git history.\n\n  src/\n    refund.js\n" >>AGENTS.md
+  printf "\nNever break git history.\n\n\140\140\140\nsrc/\n  refund.js\n\140\140\140\n" >>AGENTS.md
   change "s/decision/decided/" scripts/stop.sh'
 mistake "after three tries it may stop" 'change "s/-gt 3/-gt 99/" scripts/stop.sh'
 mistake "a change after green" 'change "s/git ls-files -o --exclude-standard -z/true/" scripts/stop.sh'
@@ -213,11 +213,12 @@ look() { verify "$m" >"$out" 2>&1; }
 # Not mistakes, so they must not be reported as one
 only_claude() {
   copy claude; rm -r .codex .gemini; sh "$here/snapshot.sh" .; echo "# mine" >>scripts/agent
-  echo '{"mcpServers":{"shop":{}}}' >.mcp.json; printf '\nYou MUST ask first.\nThe MCP server `shop` looks up orders.\n' >>AGENTS.md
+  echo '{"mcpServers":{"shop":{}}}' >.mcp.json; printf '\nYou MUST ask first.\n## MCP servers\n\n- `shop`: looks up orders.\n\n- src/\n  Holds the code. Never edit it by hand.\n' >>AGENTS.md
   git add -A; git commit -qm "Only Claude"; look
   finds "an agent nobody uses is not a mistake" '^ +Codex is not set up'
   finds "a file the project changed is named, not blocked" "^clear  *snapshot: Leftlane .*, changed by this project: scripts/agent"
   finds "capitals that shout are said" '^your turn  *AGENTS.md shouts: MUST$'
+  finds "a folder with a sentence is no tree" '^clear  *AGENTS.md has no directory tree'
   finds "and an MCP server with its reason is fine" '^clear  *MCP: no server without'
   finds "and nothing else is one" '^0 blocked'
   finds "no repository on GitHub: said" '^your turn  *GitHub: there is no repository'

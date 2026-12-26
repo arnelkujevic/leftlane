@@ -19,7 +19,7 @@ tests() { # each prints "ok" for every test that passed. None is as bad as a fai
   return $bad
 }
 keys() {
-  found=$(git ls-files -co --exclude-standard -z | xargs -0 grep -alE '(ghp_|github_pat_|sk-ant-|sk-proj-|AKIA|xox[bp]-)[A-Za-z0-9_-]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----')
+  found=$(git ls-files -co --exclude-standard -z | xargs -0 grep -alE '(ghp_|github_pat_|sk-ant-|sk-proj-|AKIA|xox[bp]-)[A-Za-z0-9_-]{16}|-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----([^[:cntrl:]]|[[:space:]]|$)')
   [ -z "$found" ] && return 0
   printf '%s\n' "$found"
   echo "Fix: remove the key from tracked/new files; keep real keys in an ignored .env and use fake placeholders in tests."

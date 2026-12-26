@@ -92,7 +92,12 @@ want "changed tests are merged, but named" "merged 15 && has '#15, changed exist
 git fetch -q origin; git reset -q --hard origin/main
 pr 29 tests/one.sh ' '
 pr 30 p 1; git checkout -q b30; git mv tests/three.sh tests/three.sh.bak; git commit -qm "Switches a test off"; git push -q origin b30 2>/dev/null; git checkout -q main
-out=$(sh "$here/scripts/land.sh" 29 30 2>&1)
+pr 31 tests/four.js 1; sh "$here/scripts/land.sh" 31 >/dev/null 2>&1; git fetch -q origin; git reset -q --hard origin/main
+pr 32 q other; git checkout -q b32; git mv tests/four.js tests/four.ts; git commit -qm "To TypeScript"; git push -q origin b32 2>/dev/null; git checkout -q main
+pr 33 r 1; git checkout -q b33; rm tests/three.sh; ln -s /dev/null tests/three.sh; git add .; git commit -qm "Links a test to nothing"; git push -q origin b33 2>/dev/null; git checkout -q main
+out=$(sh "$here/scripts/land.sh" 29 30 33 32 2>&1)
+want "a test in another language is merged" "merged 32"
+want "a test that became a link is left" "! merged 33 && has '#33: takes tests away.*tests/three.sh'"
 want "an emptied test is left" "! merged 29 && has '#29: takes tests away.*tests/one.sh'"
 want "a test with another ending is left" "! merged 30 && has '#30: takes tests away.*tests/three.sh'"
 out=$(sh "$here/scripts/land.sh" 24 25 27 2>&1)
