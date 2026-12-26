@@ -177,7 +177,15 @@ important_findings() {
       if ($line =~ /^(#{1,6})\s+(.*)$/) {
         my ($level, $h) = (length($1), $2);
         $flush->();
-        if ($sec_level && $level > $sec_level) {
+        if ($h =~ /^[\[\(`*_\s]*Important(?:\s+(?:findings?|issues?))?[\]\)\`*_:]*$/i) {
+          ($section, $sec_level) = ("important", $level);
+        } elsif ($h =~ /^[\[\(`*_\s]*(?:Nit|Pre-existing)(?:\s+(?:findings?|issues?))?[\]\)\`*_:]*$/i) {
+          ($section, $sec_level) = ("other", $level);
+        } elsif ($h =~ /^[\[\(`*_\s]*Important\b/i) {
+          ($cur_sev, $cur_text, $cur_kind) = ("important", $line, "heading");
+        } elsif ($h =~ /^[\[\(`*_\s]*(?:Nit|Pre-existing)\b/i) {
+          ($cur_sev, $cur_text, $cur_kind) = ("other", $line, "heading");
+        } elsif ($sec_level && $level > $sec_level) {
           $cur_sev = $classify->($h);
           if (length $cur_sev) {
             $cur_text = $line;
@@ -195,12 +203,12 @@ important_findings() {
       if ($line =~ /^\W*(Important|Nit|Pre-existing)\W*$/i) {
         $flush->();
         $section = lc($1) eq "important" ? "important" : "other";
-        $sec_level = 0;
+        $sec_level = 0.5;
         next;
       }
       my $is_num = ($line =~ /^\d+[.)]\s+\S/);
       my $is_bul = ($line =~ /^[-*+]\s+\S/);
-      my $is_sev = ($line =~ /^[\[\(`*_\s]*(?:Important|Nit|Pre-existing)\b/i);
+      my $is_sev = ($line =~ /^(?:[\[\(`*_]+(?:Important|Nit|Pre-existing)\b[\]\)\`*_:]*|(?:Important|Nit|Pre-existing)\s*(?::|\x{2014}|\x{2013}|-\s))/i);
       if ($is_bul && ($cur_kind eq "num" || $cur_kind eq "heading") && $line !~ /^[-*+]\s+[\[\(`*_\s]*(?:Important|Nit|Pre-existing)\b/i) {
         $cur_text .= "\n$line" if length $cur_sev;
         next;
