@@ -177,6 +177,10 @@ fi
 
 This is an unattended dry run; nobody will answer questions."
 
+prompt="$prompt
+
+You have $((${LIMIT:-3600} / 60)) minutes, then you are stopped."
+
 if [ -z "$DRY$red" ]; then
   open=$(gh pr list --head "$branch" --state open --json url --jq '.[].url') || exit 2
   [ -z "$open" ] || { echo "still open: $open"; exit 0; }
@@ -276,6 +280,7 @@ $(cat "$tmp/look")"
     fi
     if [ "$(git rev-parse HEAD)" != "$done" ]; then
       run_checks
+      { echo; echo "The Important findings went back to the agent, and it changed something. The check is green, but nobody has looked again."; } >>"$tmp/look"
     fi
   fi
 fi

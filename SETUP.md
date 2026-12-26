@@ -4,7 +4,7 @@ Instructions for the agent, whichever one you are. "I" is the person you work fo
 
 ## 1. Look, then ask
 
-Find out yourself: the languages and package managers, the commands for install, test, format, lint and types, the default branch, the CI, how it is deployed, which agents I use, what the last ten merged pull requests changed. Leave .env files and ~/.claude.json closed; run git ls-files --others --ignored --exclude-standard --directory to find other secret files that need Read deny rules, and use fake values for tests.
+Find out yourself: the languages and package managers, the commands for install, test, format, lint and types, the default branch, the CI, how it is deployed, which agents I use, what the last ten merged pull requests changed. Leave `.env` files and `~/.claude.json` closed. `git ls-files --others --ignored --exclude-standard --directory` shows other secret files, which need a deny rule for reading. Use fake values in tests.
 
 Then ask me what the files do not answer, one question at a time, each with your best guess:
 
@@ -14,7 +14,7 @@ Then ask me what the files do not answer, one question at a time, each with your
 
 An empty project: ask what it will be, suggest a language, and build the smallest version that runs, with one real test. Commit that first.
 
-If there is a setup already, show me what you would keep, replace and delete. Old rules go when they repeat what the code shows, fix a mistake that no longer happens, or block something that can be undone. A ban somebody set on purpose stays. Classify every old never/always/must/don't line into a deny rule, hook, CI check, or delete it (including terse-writing rules).
+If there is a setup already, show me what you would keep, replace and delete. Old rules go when they repeat what the code shows, fix a mistake that no longer happens, or block something that can be undone. A ban somebody set on purpose stays. Each old line with never, always or must becomes a deny rule, a hook or a check, or it goes.
 
 If the project forbids agents to edit `scripts/`, `.githooks/`, `.github/` or the folders of the agents, ask me once, with that list, if you may do it for this setup. Without my yes, change nothing there and stop.
 
@@ -29,7 +29,7 @@ for f in task bug epic; do cp -p <kit>/.github/ISSUE_TEMPLATE/$f.yml .github/ISS
 git remote set-head origin -a   # if there is a remote: the hooks protect its default branch
 ```
 
-Then for the agents I use, merged into what is there. Keep every setting that exists, such as `env`. Drop old allow rules that skip safety (such as Bash(git push *)), and add deny rules last in one edit so they do not block the setup itself. If one has to go, show me each line you removed:
+Then for the agents I use, merged into what is there. Keep every setting that exists, such as `env`. Broad old allow rules such as `Bash(git push *)` go, because they let a forced push through without asking. Add the deny rules last, in one edit, so that they do not block the setup. If one has to go, show me each line you removed:
 
 | Agent | Copy | Also |
 |---|---|---|
@@ -47,7 +47,7 @@ If the project has git hooks already (`git config core.hooksPath`, husky), add t
 
 ## 3. Write
 
-**`scripts/check.sh`** is the only file that knows the language. It runs the tests, and format, lint and types if the project has tools for them. It works in a fresh clone, runs every step, and ends with a list of what failed, and say how to fix each failure. Aim for under two minutes. It is red when
+**`scripts/check.sh`** is the only file that knows the language. It runs the tests, and format, lint and types if the project has tools for them. It works in a fresh clone, runs every step, and ends with a list of what failed and how to fix it. Aim for under two minutes. It is red when
 
 - a step fails or its tool is missing
 - no test passed. Count them in the output: many runners exit 0 without a single test
@@ -55,25 +55,25 @@ If the project has git hooks already (`git config core.hooksPath`, husky), add t
 
 Put `perl scripts/limit <seconds>` in front of a step that could hang. The stop hook ends the whole check after 300 seconds. If it honestly needs longer, raise `limit` in `scripts/stop.sh` and keep it below the timeout in the agent's file.
 
-**`scripts/try.sh`** uses the project like a user: it starts the real program, does the most important thing once, shows the answer, stops what it started and fails if the answer is wrong. Then it does one thing that has to be refused, such as a wrong input, and fails if it goes through. For a library, a small program that uses it. It finds its tools the way `scripts/check.sh` does, because my shell may not have the PATH of yours. No real data, nothing outside. Isolate ports and temp state so try.sh works in a worktree; for performance work, measure before and after.
+**`scripts/try.sh`** uses the project like a user: it starts the real program, does the most important thing once, shows the answer, stops what it started and fails if the answer is wrong. Then it does one thing that has to be refused, such as a wrong input, and fails if it goes through. For a library, a small program that uses it. It finds its tools the way `scripts/check.sh` does, because my shell may not have the PATH of yours. No real data, nothing outside. It uses a free port and a temporary folder, so that two copies can run at once.
 
 **Tools:** a command line program such as `gh` before an MCP server, because a server can cost tokens in every session. Take out servers nobody needs. For each that stays, `AGENTS.md` says what it is for.
 
 **Second look:** before a pull request, a fresh agent reads the change and reports. It costs tokens each time. Ask me if I want it. If not, delete `.agents/review.md`.
 
-**`.github/workflows/check.yml`** installs the tools and runs `sh scripts/check.sh` and `sh scripts/try.sh` on pull requests and on the default branch, in a job called `check`. Read-only, with a timeout, actions pinned to a commit, no `if:`, because a skipped job counts as passed. Start from [the one here](.github/workflows/check.yml). Keep deploy keys in a GitHub environment restricted to the default branch, and turn off GitHub auto-merge if you run upkeep.sh.
+**`.github/workflows/check.yml`** installs the tools and runs `sh scripts/check.sh` and `sh scripts/try.sh` on pull requests and on the default branch, in a job called `check`. Read-only, with a timeout, actions pinned to a commit, no `if:`, because a skipped job counts as passed. Start from [the one here](.github/workflows/check.yml). Deploy keys belong in a GitHub environment that only the default branch can use. And leave GitHub auto-merge off if I use `scripts/upkeep.sh`.
 
 **`.github/CODEOWNERS`**, only if a second person can approve pull requests. It names who has to approve a change to what decides what passes: `/scripts/`, `/.github/`, `/.githooks/`, `/.agents/`, the folders of the agents, `opencode.json`, `AGENTS.md` and `CLAUDE.md`. If I work alone, leave it out: GitHub lets nobody approve their own pull request, and yours are opened with my account. Then the stop hook names such a change, `scripts/land.sh` does not merge it, and I have to look at it myself.
 
 **`.github/dependabot.yml`** with every package manager you found and `github-actions`, monthly, grouped into one pull request each. Start from [the one here](.github/dependabot.yml).
 
-**AGENTS.md**, at most 30 lines: only what is not already in `README.md` or the code — one `sh` block with the non-standard commands for install, check and a single test, my answers from section 1, and only project-specific rules I want kept. Only commands that end and work in a fresh clone go into the block. Do not add a folder tree, generic coding advice, or tools the agent does not need.
+**`AGENTS.md`**, at most 30 lines, only what `README.md` and the code do not say: one `sh` block with the non-standard commands for install, check and a single test, my answers from section 1, and the rules of this project that I want to keep. Only commands that end and work in a fresh clone go into the block. Do not add a folder tree, generic coding advice, or tools the agent does not need.
 
 ## 4. Prove
 
 Write patches that plant mistakes, and keep them outside the project. The first one switches off every test. The others give a wrong result, one of them the worst thing I named.
 
-`sh <kit>/snapshot.sh .` writes the version and what was installed to `.agents/installed`, so that a later version can tell my changes from its own. Commit, then:
+`sh <kit>/snapshot.sh .` writes the version and what was installed to `.agents/installed`, so that `sh <kit>/update.sh .` of a later version replaces only what I did not change. Commit, then:
 
 ```sh
 sh <kit>/verify.sh --tool <program that runs the tests> . no-tests.patch fault.patch

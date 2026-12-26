@@ -149,6 +149,8 @@ rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
 export LOOK_OUT='1 finding (1 Important): bug' FIX_DO='echo fixed >fixed.txt; echo "Fix bug"'
 run 'echo x >buggy' cleanup
 unset LOOK_OUT FIX_DO
+want "the text says that nobody looked again after the fix" "grep -q 'nobody has looked again' '$HUB/body'"
+want "the agent hears how long it has" "grep -q 'You have 60 minutes' '$HUB/prompt'"
 want "Important finding triggers one fix pass and re-runs check before PR" "[ \$code = 0 ] && [ -f '$HUB/created' ] && [ \$(wc -l <'$HUB/fix-calls') -eq 1 ] && [ \$(wc -l <'$HUB/check-runs') -eq 2 ] && git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -q fixed.txt"
 rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
 export LOOK_OUT='2 findings (0 Important, 2 Nit): minor things' FIX_DO='echo touched >nitfix'
