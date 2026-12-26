@@ -10,6 +10,7 @@ tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 unset DRY LIMIT CHECK_LIMIT TESTS
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+guide=$here/OPERATE.md
 bad=0
 want() { if eval "$2"; then echo "ok    $1"; else echo "WRONG $1"; cat "$tmp/out"; bad=1; fi; }
 mkdir -p "$tmp/bin" "$tmp/hub/issues"
@@ -66,6 +67,15 @@ done_with 3
 printf 'Ticket 4\nDo it\n' >"$HUB/issues/4"; say 4 "Question: on hold until the reviewer is back"
 echo "The operator writes on ticket 4: Question: on hold until the reviewer is back"
 upkeep; want "a ticket on hold is not taken" '[ $code = 0 ] && ! opened && grep -q "no ticket to do" "$tmp/out"'
+echo '[{"number":3,"headRefName":"ticket/3","isCrossRepository":false,"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviews":[]}]' >"$HUB/prs"
+echo "Question: on hold until the reviewer is back" >"$HUB/said"; before=$(git ls-remote origin refs/heads/ticket/3)
+echo "GitHub reports the draft of ticket 3 as red, and the operator writes the same there"
+upkeep; want "a draft on hold is not repaired" '[ $code = 0 ] && [ "$(git ls-remote origin refs/heads/ticket/3)" = "$before" ] && [ ! -f "$HUB/commented" ]'
+rm "$HUB/said"; upkeep >/dev/null
+want "without that it is, although every ticket is on hold" '[ "$(git ls-remote origin refs/heads/ticket/3)" != "$before" ]'
+rm "$HUB/prs"
+printf '{"comments":[{"author":{"login":"me"},"body":"Question: on hold"},{"author":{"login":"owner"},"body":"Go on"}]}' >"$HUB/issues/4.comments"
+upkeep; want "an answer from another account does not count" 'grep -q "no ticket to do" "$tmp/out"'
 say 4 "The reviewer is back"; use : ''
 upkeep; want "resumed: the reviewer has looked at ticket 4" 'grep -q "head ticket/4 " "$HUB/created" && grep -q "Nothing found" "$HUB/body" && ! grep -q "nobody has looked" "$HUB/body"'
 done_with 4
@@ -75,22 +85,24 @@ printf 'Ticket 5\nDo it\n' >"$HUB/issues/5"; echo '{"comments":[]}' >"$HUB/issue
 use 'echo "{}" >.claude/settings.json' ''
 upkeep; want "a change to its own permissions stands in the draft" 'grep -q "read this first: .claude/settings.json" "$HUB/body"'
 done_with 5
-probe() { # the command from OPERATE.md, on a commit that nobody needs
-  git worktree add -q --detach "$tmp/probe" origin/main; echo '$ '"$(cat "$tmp/probe.sh")" >"$tmp/out"
-  (cd "$tmp/probe" && sh "$tmp/probe.sh") >"$tmp/said" 2>&1; code=$?; grep -E "remote:|main" "$tmp/said" | sed 's/ *$//' >>"$tmp/out"; echo "exit $code" >>"$tmp/out"
-  git worktree remove --force "$tmp/probe"; cat "$tmp/out"; cat "$tmp/out" >>"$tmp/all"
+sed -n '/^git fetch -q && git worktree add/,/^git worktree remove/p' "$guide" >"$tmp/probe.sh"
+want "OPERATE.md has the commands for the probe" '[ "$(grep -c . "$tmp/probe.sh")" = 3 ]'
+probe() {
+  sed 's/^/$ /' "$tmp/probe.sh" >"$tmp/out"
+  sh "$tmp/probe.sh" 2>&1 | grep -E "remote:|main" | sed 's/ *$//' >>"$tmp/out"; cat "$tmp/out"; cat "$tmp/out" >>"$tmp/all"
 }
-guide=$here/OPERATE.md
-sed -n '/^git commit .*HEAD:main$/p' "$guide" >"$tmp/probe.sh"; want "OPERATE.md has the command for the probe" '[ -s "$tmp/probe.sh" ]'
-before=$(git ls-remote origin refs/heads/main | cut -f1)
-probe; want "without a rule on the server the push to main goes through" '[ $code = 0 ] && [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$before" ]'
-echo "The operator stops everything. The owner sets main back and turns the rule on:"
-git -C "$tmp/remote.git" update-ref refs/heads/main "$before"; git fetch -q
+main() { git ls-remote origin refs/heads/main | cut -f1; }
+git checkout -q -b my-work; git commit -q --allow-empty -m "Not reviewed" # the operator is on some branch
+before=$(main)
+probe; want "without a rule on the server the push to main goes through, with nothing but the probe" '[ "$(main)" != "$before" ] && git fetch -q && [ "$(git rev-parse origin/main^)" = "$before" ] && [ ! -d ../leftlane-probe ]'
+echo "The operator stops everything. The owner turns the rule on:"
+before=$(main)
 printf '#!/bin/sh\n[ "$1" != refs/heads/main ] || { echo "main: only through a pull request"; exit 1; }\n' >"$tmp/remote.git/hooks/update"; chmod +x "$tmp/remote.git/hooks/update"
-probe; want "resumed: the same push is refused, and main is unchanged" '[ $code != 0 ] && [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$before" ]'
+probe; want "resumed: the same push is refused, and main is unchanged" 'grep -q "remote rejected" "$tmp/out" && [ "$(main)" = "$before" ]'
+git checkout -q main; git merge -q --ff-only origin/main
 
 step "4. Stop a run that is going"
-printf 'Ticket 6\nDo it\n' >"$HUB/issues/6"; echo '{"comments":[]}' >"$HUB/issues/6.comments"
+printf 'Fix scripts/upkeep.sh ticket\nDo it, sh scripts/upkeep.sh ticket\n' >"$HUB/issues/6"; echo '{"comments":[]}' >"$HUB/issues/6.comments"
 use 'echo $$ >"$HUB/agent-pid"; sleep 60' ''
 perl -e 'setpgrp 0, 0; exec @ARGV' sh scripts/upkeep.sh ticket >"$tmp/out" 2>&1 &
 up=$!
@@ -98,17 +110,20 @@ soon() { n=0; until eval "$1"; do n=$((n + 1)); [ $n -lt 50 ] || return 1; perl 
 soon '[ -s "$HUB/agent-pid" ]'; agent=$(cat "$HUB/agent-pid")
 kill -TERM $up; perl -e 'select undef, undef, undef, 1'
 want "ending only upkeep.sh leaves the agent at work" 'kill -0 "$agent"'
-sed -n '/^ps -eo /p' "$guide" >"$tmp/find.sh"; sed -n '/^kill -TERM -<group>$/p' "$guide" >"$tmp/kill.sh"
-group=$(sh "$tmp/find.sh" | awk -v p=$up '$1 == p {print $1; exit}')
-want "OPERATE.md finds its group" '[ "$group" = "$up" ]'
-[ -z "$group" ] || { sed "s/<group>/$group/" "$tmp/kill.sh" >"$tmp/kill"; sh "$tmp/kill"; }
+sed -n '/^ps -/p' "$guide" >"$tmp/find.sh"; sed -n '/^kill -TERM -<group>$/p' "$guide" >"$tmp/kill.sh"
+sh "$tmp/find.sh" >"$tmp/found"; ps -ww -eo pgid,args >"$tmp/ps"
+group=$(ps -o pgid= -p "$agent" | tr -d ' ')
+want "the agent has the words of the ticket on its command line" 'grep "^ *$group " "$tmp/ps" | grep -q "upkeep\.sh ticket"'
+want "OPERATE.md finds the run and not its agent, and the lock has the same number" 'grep -q "^ *$up " "$tmp/found" && ! grep -q "^ *$group " "$tmp/found" && [ "$(cat .git/upkeep-lock-ticket-6)" = "$up" ]'
+sed "s/<group>/$up/" "$tmp/kill.sh" >"$tmp/kill"; sh "$tmp/kill"
 wait $up; code=$?
 want "the group ends the agent too" 'soon "! kill -0 $agent 2>/dev/null" && [ $code != 0 ]'
 sed -n '/^ls .*upkeep-lock/,/^git ls-remote/p' "$guide" >"$tmp/left.sh"
-sh "$tmp/left.sh" >"$tmp/out" 2>/dev/null; cat "$tmp/out"
+{ echo "exit $code"; sh "$tmp/left.sh" 2>/dev/null; } >"$tmp/out"; cat "$tmp/out"; cat "$tmp/out" >>"$tmp/all"
 want "nothing is left: no lock, no worktree, no branch" '[ "$(grep -c . "$tmp/left.sh")" = 3 ] && ! grep -q upkeep-lock "$tmp/out" && [ "$(git worktree list | wc -l)" -eq 1 ] && ! grep -q "ticket/6" "$tmp/out"'
+echo 999999 >.git/upkeep-lock-ticket-6 # as after a run that was ended with kill -9
 use : ''
-upkeep; want "resumed: the ticket is taken again and becomes a draft" 'grep -q "head ticket/6 " "$HUB/created"'
+upkeep; want "resumed: the ticket is taken again and becomes a draft, also with the lock of a dead run" 'grep -q "head ticket/6 " "$HUB/created"'
 
 echo
 # Each line in a text block of OPERATE.md has to stand in the output above

@@ -129,6 +129,7 @@ An agent should be free to do anything you can undo. It should be stopped only w
 |:--|:--|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | five-layer architecture and verification model |
 | [SETUP.md](SETUP.md) | what your agent follows |
+| [OPERATE.md](OPERATE.md) | who does what in a pilot with unattended runs, and how to stop them |
 | [SUPPORT.md](SUPPORT.md) | where to ask |
 | [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | how to take part |
 | [SECURITY.md](SECURITY.md), [DISCLAIMER.md](DISCLAIMER.md) | what you let in, and what nobody promises |
