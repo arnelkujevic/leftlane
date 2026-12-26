@@ -33,3 +33,15 @@ These are design references. The choices in the last column are Leftlane's own. 
 | [Google knowledge-graph](https://github.com/google/knowledge-graph) | Structural queries and node-level diffs | A candidate for finding relevant symbols. Its README describes a staging skeleton. Shared memory and access control remain separate concerns. |
 
 The earlier [14-article review](https://github.com/arnelkujevic/leftlane/pull/5) and [55-requirement follow-up](https://github.com/arnelkujevic/leftlane/pull/8) summarize prior work. They do not provide a complete scoring rubric. For a reproducible assessment, record the source revision, criterion, test, platform, result and weight for each item. Mark missing evidence as unknown.
+
+## Prompt choices
+
+| Reference | What to keep |
+| --- | --- |
+| [Claude Code best practices](https://code.claude.com/docs/en/best-practices) and [Anthropic on agent evaluations](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | Give the agent a way to verify the result. Evaluate the resulting state and leave room for different valid approaches. |
+| [OpenAI's Astra guide](https://developers.openai.com/api/docs/guides/latest-model) and [prompting guide](https://learn.chatgpt.com/docs/prompting) | Remove broad defaults one at a time. Preserve the output formats consumed by upkeep. Compare the same tasks at the same reasoning effort. |
+| [Lauren Tan's pstack principles](https://github.com/cursor/plugins/blob/main/pstack/docs/guide/08-principles.md) | Check for reuse before adding code. Demonstrate the actual result. Keep [occasional corrections](TEAM.md#when-an-agent-does-too-much) outside the default prompt. |
+| [Matt Pocock on writing for agents](https://www.aihero.dev/skills-writing-for-agents) and [Simon Willison on red/green TDD](https://simonwillison.net/guides/agentic-engineering-patterns/red-green-tdd/) | Keep the ticket short. Show that the regression test detects the original failure. |
+| [Theo's catch-up workflow](https://github.com/t3dotgg/tstack/blob/main/skills/catch-up/SKILL.md) and [Mario Zechner on Pi](https://mariozechner.at/posts/2025-11-30-pi-coding-agent/) | Restore only the context needed to continue. Keep permissions explicit. A recap request alone grants no permission to publish or close work. |
+
+The [short troubleshooting prompts](TEAM.md#when-an-agent-does-too-much) adapt [Lauren Tan on earlier checks](https://x.com/poteto/status/2134680206749352047), [Theo on recurring failures](https://x.com/theo/status/2136193760891724100), [tool latency](https://x.com/theo/status/2136193757372686745) and [cleanup](https://x.com/theo/status/2136193762397438207), and [Matt Pocock on comments](https://x.com/mattpocockuk/status/2123798388227403983). Limit the input to an approved example or the current diff. Keep private histories out of the prompt.
