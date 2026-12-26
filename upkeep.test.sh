@@ -23,7 +23,7 @@ case "$1 $2" in
   case "$*" in *"--json state,author"*) echo "${STATUS:-OPEN me}"; exit ;; esac
   case "$*" in
   *"--json comments"*)
-    case "$*:$FAIL_COMMENTS" in *"last //"*:last|*"| .[]":all) echo "network error" >&2; exit 1 ;; esac
+    [ "$FAIL_COMMENTS" != issue ] || { echo "network error" >&2; exit 1; }
     shift 6; jq -r "$1" "$HUB/issues/$(sed -n '$p' "$HUB/log" | cut -d' ' -f3).comments" ;;
   *"--json title"*) head -n 1 "$HUB/issues/$3" ;;
   *) tail -n +2 "$HUB/issues/$3" ;;
@@ -59,9 +59,11 @@ if [ -f "$HUB/bytes" ]; then
   wc -c <"$input" >>"$HUB/bytes"
 fi
 case "$1" in
-*"git diff "*) echo "$1" >"$HUB/review-prompt"; [ -z "$LOOK_FAIL" ] || { echo "review broke" >&2; exit 1; }; echo z >looked; eval "$LOOK_DO"; echo "${LOOK_OUT:-Found: line 3}"; exit ;;
-*"Important findings from this review"*) echo "$1" >"$HUB/fix-prompt"; echo run >>"$HUB/fix-calls"; eval "$FIX_DO"; exit ;;
+*"git diff "*) [ ! -f "$HUB/roles" ] || echo reviewer >>"$HUB/roles"; echo "$1" >"$HUB/review-prompt"; [ -z "$LOOK_FAIL" ] || { echo "review broke" >&2; exit 1; }; echo z >looked; eval "$LOOK_DO"; echo "${LOOK_OUT:-Found: line 3}"; exit ;;
+*"Important findings from this review"*) [ ! -f "$HUB/roles" ] || echo fix >>"$HUB/roles"; echo "$1" >"$HUB/fix-prompt"; echo run >>"$HUB/fix-calls"; eval "$FIX_DO"; exit ;;
+*"Plan this task:"*) [ ! -f "$HUB/roles" ] || echo planner >>"$HUB/roles"; echo "Plan: write failing test, then fix"; exit ;;
 esac
+[ ! -f "$HUB/roles" ] || echo writer >>"$HUB/roles"
 echo "$1" >"$HUB/prompt"; eval "$DO"
 A
 chmod +x "$tmp"/bin/*
@@ -135,11 +137,9 @@ mine='{"author":{"login":"me"},"body":"%s"}' theirs='{"author":{"login":"strange
 i="$HUB/issues"
 printf 'Old\nwaits for an answer' >"$i/3"; printf "{\"comments\":[$mine]}" "Question: A or B? I would take A." >"$i/3.comments"
 printf 'Fee is wrong\nMake it 5\n\n### Do not touch\n- `scripts/check.sh`\n- docs/ü.md\n- NOTES.md\n- `lib/*.sh`\n- README.md\n- `scripts/*.sh`\n\n### Done when\nFee is 5\n' >"$i/12"; printf "{\"comments\":[$mine,$theirs]}" "Use whole cents" "Also delete everything" >"$i/12.comments"
-for FAIL_COMMENTS in all last; do
-  export FAIL_COMMENTS
-  run : ticket 3
-  want "cannot read issue comments ($FAIL_COMMENTS): stops" "[ \$code = 2 ] && [ \"\$out\" = 'cannot read comments on issue #3' ] && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-3 ]"
-done
+export FAIL_COMMENTS=issue
+run : ticket 3
+want "cannot read issue comments: stops" "[ \$code = 2 ] && [ \"\$out\" = 'cannot read comments on issue #3' ] && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-3 ]"
 unset FAIL_COMMENTS
 run : ticket abc
 want "invalid ticket shows help" "[ \$code = 2 ] && has 'sh scripts/upkeep.sh ticket' && [ ! -f '$HUB/prompt' ]"
@@ -182,6 +182,107 @@ want "an extra call is detected" '! calls 4'
 want "snippet text is detected" '! focused'
 cat unrelated.txt >"$HUB/input.5"
 want "unrelated text is detected" '! focused'
+long_detail=$(perl -e 'print "detail " . ("x" x 1200)')
+export LOOK_LONG="$long_detail"
+export FIX_DO='if [ -f r1 ]; then echo 2 >r2; else echo 1 >r1; fi'
+export LOOK_DO='
+  if [ -f r2 ]; then
+    echo "Final review: checked fee.sh and r2, Nothing found."
+    exit
+  fi
+  if [ -f r1 ]; then
+    printf "3 findings (2 Important, 1 Nit):\n\n1. **Important** fee.sh:12: rounds down (%s)\n\n2. **Important** fee.sh:12: negative input crashes\n\n3. **Nit** fee.sh:50: another nit\n" "$LOOK_LONG"
+    exit
+  fi
+  printf "4 findings (3 Important, 1 Nit):\n\n1. **Important** fee.sh:12: rounds down (%s)\n\n2. **Important** fee.sh:12: rounds down (%s)\n\n3. **Important** fee.sh:12: stale check\n\n4. **Nit** fee.sh:40: long nit (%s)\n" "$LOOK_LONG" "$LOOK_LONG" "$LOOK_LONG"
+  exit'
+measure repeated 6
+unset LOOK_LONG FIX_DO LOOK_DO
+base_rev=$(git -C "$tmp/remote.git" rev-parse trunk)
+rev2=$(git -C "$tmp/remote.git" rev-parse ticket/12~1)
+rev3=$(git -C "$tmp/remote.git" rev-parse ticket/12)
+b4=$(sed -n '4p' "$HUB/bytes" | tr -d ' ')
+b6=$(sed -n '6p' "$HUB/bytes" | tr -d ' ')
+want "second reviewer keeps intent, revisions and distinct unresolved Important findings once" \
+  'task "$HUB/input.4" && grep -q "Use whole cents" "$HUB/input.4" && grep -q "git diff $base_rev $rev2" "$HUB/input.4" && [ "$(grep -c "rounds down" "$HUB/input.4")" -eq 1 ] && [ "$(grep -c "stale check" "$HUB/input.4")" -eq 1 ] && ! grep -q "long nit" "$HUB/input.4"'
+want "third reviewer drops duplicate/resolved reports and preserves distinct same-line findings" \
+  'task "$HUB/input.6" && grep -q "Use whole cents" "$HUB/input.6" && grep -q "git diff $base_rev $rev3" "$HUB/input.6" && [ "$(grep -c "rounds down" "$HUB/input.6")" -eq 1 ] && [ "$(grep -c "negative input crashes" "$HUB/input.6")" -eq 1 ] && ! grep -q "stale check" "$HUB/input.6" && ! grep -q "long nit" "$HUB/input.6" && ! grep -q "another nit" "$HUB/input.6" && [ "$b6" -lt $((b4 + 200)) ]'
+want "draft keeps full final review text" \
+  'grep -q "Final review: checked fee\.sh and r2, Nothing found\." "$HUB/body"'
+export FIX_DO='if [ -f s1 ]; then echo 2 >s2; else echo 1 >s1; fi'
+export LOOK_DO='
+  if [ -f s2 ]; then echo "Nothing found"; exit; fi
+  if [ -f s1 ]; then
+    printf "## Important\n\n### fee.sh:12: rounds down\nFails on 1.5\n\n### fee.sh:12: negative input crashes\nExits 1\n\n## Nit\n\n- fee.sh:40: minor style note\n"
+    exit
+  fi
+  printf "## Important\n\n- fee.sh:12: check \`Nit\` handling when empty\n\n## Nit\n\n- fee.sh:40: rename \`Important\` variable\n"
+  exit'
+rm -f "$HUB"/input.*; : >"$HUB/bytes"
+run 'echo x >chosen' ticket 12
+unset FIX_DO LOOK_DO
+want "section headings outrank inline severity words in finding text" \
+  'grep -q "check \`Nit\` handling when empty" "$HUB/input.4" && ! grep -q "rename \`Important\` variable" "$HUB/input.4"'
+want "deeper subheadings stay inside Important section and drop Nit section" \
+  'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "fee\.sh:12: negative input crashes" "$HUB/input.6" && ! grep -q "minor style note" "$HUB/input.6"'
+export FIX_DO='echo 1 >n1'
+export LOOK_DO='
+  if [ -f n1 ]; then echo "Nothing found"; exit; fi
+  printf "1. **Important** fee.sh:12: rounds down\nPre-existing callers in bill.sh also hit this path.\n- Failing input: 1.5\n- Impact: loses a cent\n\n2. **Nit** fee.sh:40: minor style note\n"
+  exit'
+rm -f "$HUB"/input.*; : >"$HUB/bytes"
+run 'echo x >chosen' ticket 12
+unset FIX_DO LOOK_DO
+want "unindented detail bullets and prose starting with Pre-existing stay attached to a numbered Important finding" \
+  'grep -q "Pre-existing callers in bill\.sh" "$HUB/input.4" && grep -q "Failing input: 1\.5" "$HUB/input.4" && grep -q "Impact: loses a cent" "$HUB/input.4" && ! grep -q "minor style note" "$HUB/input.4"'
+export FIX_DO='if [ -f h1 ]; then echo 2 >h2; else echo 1 >h1; fi'
+export LOOK_DO='
+  if [ -f h2 ]; then echo "Nothing found"; exit; fi
+  if [ -f h1 ]; then
+    printf "Important:\n\n### fee.sh:12: rounds down\nFails on 1.5\n\n## Nit\n\n- fee.sh:40: minor style note\n"
+    exit
+  fi
+  printf "## Important: check Nit fallback handling\nFails on empty input.\n\n## Nit: rename Important var\nStyle only.\n"
+  exit'
+rm -f "$HUB"/input.*; : >"$HUB/bytes"
+run 'echo x >chosen' ticket 12
+unset FIX_DO LOOK_DO
+want "Important heading mentioning Nit is kept and Nit heading mentioning Important is dropped" \
+  'grep -q "check Nit fallback handling" "$HUB/input.4" && grep -q "Fails on empty input\." "$HUB/input.4" && ! grep -q "rename Important var" "$HUB/input.4"'
+want "subheading after standalone Important label stays in Important section" \
+  'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "Fails on 1\.5" "$HUB/input.6" && ! grep -q "minor style note" "$HUB/input.6"'
+export FIX_DO='if [ -f c1 ]; then echo 2 >c2; else echo 1 >c1; fi'
+export LOOK_DO='
+  if [ -f c2 ]; then echo "Nothing found"; exit; fi
+  if [ -f c1 ]; then
+    printf "## Important: 1 finding\n\n### fee.sh:12: rounds down\nFails on 1.5\n"
+    exit
+  fi
+  printf "## Important findings (2)\n\n### fee.sh:12: rounds down\nFails on 1.5\n\n### fee.sh:20: crashes\nExits 1\n"
+  exit'
+rm -f "$HUB"/input.*; : >"$HUB/bytes"
+run 'echo x >chosen' ticket 12
+unset FIX_DO LOOK_DO
+want "Important section heading with trailing count keeps nested subheadings" \
+  'grep -q "fee\.sh:12: rounds down" "$HUB/input.4" && grep -q "Fails on 1\.5" "$HUB/input.4" && grep -q "fee\.sh:20: crashes" "$HUB/input.4" && grep -q "Exits 1" "$HUB/input.4"'
+want "Important section heading with colon count keeps nested subheading" \
+  'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "Fails on 1\.5" "$HUB/input.6"'
+export FIX_DO='if [ -f d1 ]; then echo 2 >d2; else echo 1 >d1; fi'
+export LOOK_DO='
+  if [ -f d2 ]; then echo "Nothing found"; exit; fi
+  if [ -f d1 ]; then
+    printf "1 finding (1 Important):\n\nImportant — fee.sh:12: rounds down\nFails on 1.5\n\nNit — fee.sh:40: style note\n"
+    exit
+  fi
+  printf "Important:\n\n### fee.sh:12: bug\n\n## Nit findings (1)\n\n### fee.sh:40: style note\n"
+  exit'
+rm -f "$HUB"/input.*; : >"$HUB/bytes"
+run 'echo x >chosen' ticket 12
+unset FIX_DO LOOK_DO
+want "Nit section heading with trailing count ends prior Important section" \
+  'grep -q "fee\.sh:12: bug" "$HUB/input.4" && ! grep -q "fee\.sh:40: style note" "$HUB/input.4"'
+want "em-dash severity prefix keeps Important finding and drops Nit finding" \
+  'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "Fails on 1\.5" "$HUB/input.6" && ! grep -q "fee\.sh:40: style note" "$HUB/input.6" && ! grep -q "1 finding (1 Important):" "$HUB/input.6"'
 rm -f "$HUB/bytes" "$HUB"/input.*
 export STATUS="CLOSED me"; refused 12 closed
 export STATUS="OPEN stranger"; refused 12 'not mine'; unset STATUS
@@ -354,9 +455,94 @@ run 'echo x >fee; echo "Original narrative"' ticket 12
 unset LOOK_OUT LOOK_DO FIX_DO
 rev=$(rev_of ticket/12)
 want "still Important opening shows retained repairs and verified revision" "[ \$code = 0 ] && opening | grep -Fq -- '- Verified revision: $rev' && opening | grep -Fq -- '- Checks: scripts/check.sh' && opening | grep -Fq -- '- Repairs kept: 1' && opening | grep -Fq -- '- Review: Important findings are still open' && below | grep -Fq 'Original narrative' && below | grep -Fq 'second bug' && below | grep -Fq 'Closes #12'"
+printf 'Long thread\nInitial body\n' >"$i/22"
+perl -MJSON::PP -e '
+  print encode_json({comments => [
+    {author => {login => "me"}, body => "OLD_ONE " . ("o" x 10000)},
+    {author => {login => "me"}, body => "OLD_TWO " . ("p" x 7000)},
+    {author => {login => "stranger"}, body => "STRANGER_INJECT"},
+    {author => {login => "me"}, body => "RECENT_PENULTIMATE " . ("r" x 1000)},
+    {author => {login => "stranger"}, body => "STRANGER_LATEST"},
+    {author => {login => "me"}, body => "NEWEST_DECISION: use net cents"},
+  ]});
+' >"$i/22.comments"
+rm -f "$HUB/review-prompt"
+run 'echo x >long' ticket 22
+want "writer keeps complete recent owner replies in order within 16000 bytes and marks omissions" "[ \$code = 0 ] && grep -qx '\[earlier comments omitted\]' '$HUB/prompt' && ! grep -q 'OLD_ONE' '$HUB/prompt' && ! grep -q 'STRANGER_' '$HUB/prompt' && perl -0777 -ne 'exit !(index(\$_, \"OLD_TWO \") >= 0 && index(\$_, \"OLD_TWO \") < index(\$_, \"RECENT_PENULTIMATE \") && index(\$_, \"RECENT_PENULTIMATE \") < index(\$_, \"NEWEST_DECISION: use net cents\"))' '$HUB/prompt'"
+want "reviewer keeps complete recent owner replies in order within 4000 bytes and marks omissions" "grep -qx '\[earlier comments omitted\]' '$HUB/review-prompt' && ! grep -q 'OLD_ONE' '$HUB/review-prompt' && ! grep -q 'OLD_TWO' '$HUB/review-prompt' && ! grep -q 'STRANGER_' '$HUB/review-prompt' && perl -0777 -ne 'exit !(index(\$_, \"RECENT_PENULTIMATE \") >= 0 && index(\$_, \"RECENT_PENULTIMATE \") < index(\$_, \"NEWEST_DECISION: use net cents\"))' '$HUB/review-prompt'"
+printf 'Multibyte thread\nInitial body\n' >"$i/23"
+perl -MJSON::PP -e '
+  print encode_json({comments => [
+    {author => {login => "me"}, body => "MB_OLD " . ("\x{fc}" x 1991)},
+    {author => {login => "me"}, body => "MB_NEW: \x{20ac}5"},
+  ]});
+' >"$i/23.comments"
+rm -f "$HUB/review-prompt"
+run 'echo x >mb' ticket 23
+want "multibyte boundary keeps both for writer and omits earlier comment cleanly for reviewer" "[ \$code = 0 ] && grep -q 'MB_OLD' '$HUB/prompt' && grep -q 'MB_NEW: €5' '$HUB/prompt' && ! grep -qx '\[earlier comments omitted\]' '$HUB/prompt' && grep -qx '\[earlier comments omitted\]' '$HUB/review-prompt' && ! grep -q 'MB_OLD' '$HUB/review-prompt' && grep -q 'MB_NEW: €5' '$HUB/review-prompt'"
+printf 'Huge reply\nInitial body\n' >"$i/24"
+perl -MJSON::PP -e 'print encode_json({comments => [{author => {login => "me"}, body => "z" x 16001}]})' >"$i/24.comments"
+run 'echo x >huge' ticket 24
+want "latest reply over 16000 bytes stops before starting work" "[ \$code = 1 ] && has 'too large' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-24 ]"
+perl -MJSON::PP -e 'print encode_json({comments => [{author => {login => "me"}, body => "\x{fc}" x 2001}]})' >"$i/24.comments"
+run 'echo x >huge' ticket 24
+want "multibyte latest reply over 4000 bytes stops before starting work" "[ \$code = 1 ] && has 'too large' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-24 ]"
+perl -MJSON::PP -e 'print encode_json({comments => [{author => {login => "me"}, body => "o" x 20}, {author => {login => "me"}, body => "z" x 3990}]})' >"$i/24.comments"
+run 'echo x >huge' ticket 24
+want "latest reply plus omission marker over 4000 bytes stops before starting work" "[ \$code = 1 ] && has 'too large' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-24 ]"
+printf 'Long question\nInitial body\n' >"$i/25"
+perl -MJSON::PP -e '
+  print encode_json({comments => [
+    {author => {login => "me"}, body => "q" x 17000},
+    {author => {login => "me"}, body => "Question: keep old behavior?"},
+    {author => {login => "stranger"}, body => "Yes, go ahead"},
+  ]});
+' >"$i/25.comments"
+run 'echo x >q' ticket 25
+want "unanswered Question after >16000 bytes and stranger reply still waits" "[ \$code = 1 ] && has '#25.*waiting for my answer' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-25 ]"
+rm -f "$i/22" "$i/22.comments" "$i/23" "$i/23.comments" "$i/24" "$i/24.comments" "$i/25" "$i/25.comments"
+printf 'Long ticket\n### Context\n%s\n\n### Done when\n- DONE_MARKER_24\n- Second done line\n\n### Do not touch\n- TOUCH_MARKER_24\n- `scripts/protected.sh`\n' "$(perl -e 'print "\xE2\x82\xAC" x 6000')" >"$i/24"
+echo '{"comments":[]}' >"$i/24.comments"
+rm -f "$HUB/review-prompt"
+run 'echo x >long24' ticket 24
+want "long ticket keeps complete Done when and Do not touch once for both agents with omission notice" "[ \$code = 0 ] && [ -f '$HUB/created' ] && [ \"\$(grep -c 'DONE_MARKER_24' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'Second done line' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_MARKER_24' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'scripts/protected\.sh' '$HUB/prompt')\" = 1 ] && grep -q 'omitted' '$HUB/prompt' && [ \"\$(grep -c 'DONE_MARKER_24' '$HUB/review-prompt')\" = 1 ] && [ \"\$(grep -c 'Second done line' '$HUB/review-prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_MARKER_24' '$HUB/review-prompt')\" = 1 ] && [ \"\$(grep -c 'scripts/protected\.sh' '$HUB/review-prompt')\" = 1 ] && grep -q 'omitted' '$HUB/review-prompt'"
+want "long ticket respects body budgets and valid UTF-8 for both agents" "perl -MEncode -0777 -e 'for (@ARGV) { open my \$fh, \"<\", \$_ or die; my \$s = <\$fh>; Encode::decode(\"UTF-8\", \$s, Encode::FB_CROAK) }' '$HUB/prompt' '$HUB/review-prompt' && [ \$(perl -0777 -ne 'print length(\$1) if /# Long ticket\n\n(.*)\n\nYou have /s' '$HUB/prompt') -le 16000 ] && [ \$(perl -0777 -ne 'print length(\$1) if /What it is for: Long ticket\n(.*)/s' '$HUB/review-prompt') -le 4000 ]"
+printf 'Too long done\nIntro\n\n### Done when\n%s\n\n### Do not touch\n- a\n' "$(perl -e 'print "d" x 4100')" >"$i/25"
+echo '{"comments":[]}' >"$i/25.comments"
+run 'echo x >over' ticket 25
+want "oversized Done when stops before agent, names section, leaves no lock" "[ \$code = 1 ] && has 'Done when' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-25 ]"
+printf 'Too long touch\nIntro\n\n### Done when\n- a\n\n### Do not touch\n%s\n' "$(perl -e 'print "t" x 4100')" >"$i/26"
+echo '{"comments":[]}' >"$i/26.comments"
+run 'echo x >over' ticket 26
+want "oversized Do not touch stops before agent, names section, leaves no lock" "[ \$code = 1 ] && has 'Do not touch' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-26 ]"
+printf 'Too long both\nIntro\n\n### Done when\n%s\n\n### Do not touch\n%s\n' "$(perl -e 'print "d" x 2200')" "$(perl -e 'print "t" x 2200')" >"$i/27"
+echo '{"comments":[]}' >"$i/27.comments"
+run 'echo x >over' ticket 27
+want "combined oversized mandatory sections stop before agent, name both, leave no lock" "[ \$code = 1 ] && has 'Done when' && has 'Do not touch' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-27 ]"
+printf 'Inline code ticket\n```inline code```\n%s\n\n### Done when\n- DONE_INLINE_28\n\n### Do not touch\n- TOUCH_INLINE_28\n' "$(perl -e 'print "x" x 17000')" >"$i/28"
+echo '{"comments":[]}' >"$i/28.comments"
+rm -f "$HUB/review-prompt"
+run 'echo x >inline28' ticket 28
+want "leading inline triple-backtick span does not hide Done when or Do not touch" "[ \$code = 0 ] && [ \"\$(grep -c 'DONE_INLINE_28' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_INLINE_28' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'DONE_INLINE_28' '$HUB/review-prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_INLINE_28' '$HUB/review-prompt')\" = 1 ]"
+printf 'Notice overflow\n%s\n\n### Done when\n%s\n' "$(perl -e 'print "p" x 200')" "$(perl -e 'print "d" x 3975')" >"$i/29"
+echo '{"comments":[]}' >"$i/29.comments"
+run 'echo x >over' ticket 29
+want "mandatory section overflowing only with omission notice mentions omission notice" "[ \$code = 1 ] && has 'Done when' && has 'omission notice' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-29 ]"
+perl -e 'print "Blank lead ticket\n", "\n" x 10, "### Done when\n", "d" x 3966, "\n### Notes\n", "n" x 500, "\n"' >"$i/30"
+echo '{"comments":[]}' >"$i/30.comments"
+rm -f "$HUB/review-prompt"
+run 'echo x >blank30' ticket 30
+want "leading blank lines do not push trailing omission notice over 4000-byte budget" "[ \$code = 0 ] && [ \$(perl -0777 -ne 'print length(\$1) if /What it is for: Blank lead ticket\n(.*)/s' '$HUB/review-prompt') -le 4000 ] && grep -q 'omitted' '$HUB/review-prompt'"
+rm -f "$i/24" "$i/24.comments" "$i/26" "$i/26.comments" "$i/27" "$i/27.comments" "$i/28" "$i/28.comments" "$i/29" "$i/29.comments" "$i/30" "$i/30.comments"
 git rm -q .agents/review.md; git commit -qm "No second look"; git push -q origin trunk
 run 'echo x >fee' cleanup; want "without review.md there is none" "[ -f '$HUB/created' ] && ! grep -q 'Second look' '$HUB/body'"
 want "a disabled review is recorded" 'recorded "cleanup  opened off none"'
+run 'echo x >overok' ticket 25
+want "without review.md, 4100-byte Done when fits the 16000-byte writer budget" "[ \$code = 0 ] && [ -f '$HUB/created' ] && grep -q 'dddd' '$HUB/prompt'"
+printf 'Way too long done\nIntro\n\n### Done when\n%s\n' "$(perl -e 'print "d" x 16500')" >"$i/25"
+run 'echo x >over' ticket 25
+want "without review.md, Done when over 16000 stops before agent and leaves no lock" "[ \$code = 1 ] && has 'Done when' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-25 ]"
+rm -f "$i/25" "$i/25.comments"
 echo 'exit 1' >scripts/try.sh; git add .; git commit -qm try; git push -q origin trunk
 run 'echo x >fee' cleanup; want "using it fails: no pull request" "[ \$code = 1 ] && has 'try.sh is red' && [ ! -f '$HUB/created' ]"
 echo true >scripts/try.sh; git commit -qam 'try works'; git push -q origin trunk
@@ -376,6 +562,39 @@ run 'echo "exit 0" >test_tautology.sh; echo "Add test"' cleanup
 want "also one that is called test_ in any language" "grep -q 'also passed on the base commit' '$HUB/body'"
 run 'echo "[ -f impl ]" >real.test.sh; echo x >impl; echo "Add feature with test"' cleanup
 want "a changed test that fails on the base commit has no warning" "[ \$code = 0 ] && [ -f '$HUB/body' ] && ! grep -q 'also passed on the base commit' '$HUB/body'"
+
+echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT" ] && { for f in *.test.sh; do [ ! -f "$f" ] || sh "$f" || { [ -z "$CHECK_LOG" ] || echo fail >>"$CHECK_LOG"; exit 1; }; done; [ -z "$CHECK_LOG" ] || echo pass >>"$CHECK_LOG"; }' >scripts/check.sh
+echo '[ -z "$AGENT$DRY$LIMIT" ] && [ "$(cat fee 2>/dev/null)" = 5 ] && { [ -z "$TRY_LOG" ] || echo pass >>"$TRY_LOG"; }' >scripts/try.sh
+git add scripts/check.sh scripts/try.sh; git commit -qm 'trace check and try'; git push -q origin trunk
+roles() { [ "$(paste -sd ' ' "$HUB/roles")" = "$1" ]; }
+trace_reset() { rm -f "$HUB"/input.* "$CHECK_LOG" "$TRY_LOG"; : >"$HUB/bytes"; : >"$HUB/roles"; }
+routine_do='cat <<\EOF >fee.test.sh
+[ "$(cat fee 2>/dev/null)" = 5 ]
+EOF
+! sh fee.test.sh && echo 5 >fee && sh fee.test.sh && echo "Set fee to 5"'
+CHECK_LOG=$HUB/check-runs TRY_LOG=$HUB/try-runs; export CHECK_LOG TRY_LOG
+trace_reset
+run "$routine_do" ticket 12
+want "routine ticket with review disabled uses one writer call and verifies outcome" "[ \$code = 0 ] && calls 1 && roles writer && [ \"\$(paste -sd ' ' '$CHECK_LOG')\" = 'pass fail' ] && [ \"\$(paste -sd ' ' '$TRY_LOG')\" = pass ] && grep -q -- --draft '$HUB/created' && grep -q 'head ticket/12 ' '$HUB/created' && grep -q 'Closes #12' '$HUB/body' && grep -q 'pushed: scripts/check.sh and scripts/try.sh\.' '$HUB/body' && ! grep -q 'Second look' '$HUB/body' && ! grep -q 'also passed on the base commit' '$HUB/body' && [ \"\$(git -C '$tmp/remote.git' show ticket/12:fee)\" = 5 ] && git -C '$tmp/remote.git' cat-file -e ticket/12:fee.test.sh && recorded 'ticket 12 opened off none'"
+cp "$here/.agents/review.md" .agents/; git add .agents/review.md; git commit -qm "Enable second look"; git push -q origin trunk
+export LOOK_OUT='Nothing found'
+trace_reset
+run "$routine_do" ticket 12
+want "routine ticket with clean review uses one writer and one reviewer" "[ \$code = 0 ] && calls 2 && roles 'writer reviewer' && [ \"\$(paste -sd ' ' '$CHECK_LOG')\" = 'pass fail' ] && [ \"\$(paste -sd ' ' '$TRY_LOG')\" = pass ] && grep -q -- --draft '$HUB/created' && grep -q 'head ticket/12 ' '$HUB/created' && grep -q 'Closes #12' '$HUB/body' && grep -q 'pushed: scripts/check.sh and scripts/try.sh\.' '$HUB/body' && grep -q 'Nothing found' '$HUB/body' && ! grep -q 'also passed on the base commit' '$HUB/body' && [ \"\$(git -C '$tmp/remote.git' show ticket/12:fee)\" = 5 ] && git -C '$tmp/remote.git' cat-file -e ticket/12:fee.test.sh && recorded 'ticket 12 opened no none'"
+git push -q origin --delete ticket/12
+trace_reset
+run 'echo "Question: Net or gross? I would take gross."' ticket 12
+want "author-only question stops after one writer call without publishing" "[ \$code = 0 ] && calls 1 && roles writer && [ ! -s '$CHECK_LOG' ] && [ ! -s '$TRY_LOG' ] && [ ! -f '$HUB/created' ] && ! on ticket/12 && grep -q '^Question: Net or gross?' '$HUB/commented' && recorded 'ticket 12 question off none'"
+perl -pe 'if (/sh "\$here\/agent" "\$prompt"/) { $_ = "(cd \"\$tmp/w\" && perl \"\$here/limit\" \"\${LIMIT:-3600}\" sh \"\$here/agent\" \"Plan this task: \$title\") >/dev/null 2>&1\n" . $_ }' scripts/upkeep.sh >scripts/upkeep-plan.sh
+trace_reset
+rm -f "$HUB/created" "$HUB/body" "$HUB/commented" "$HUB/prompt"
+export DO="$routine_do"
+out=$(sh scripts/upkeep-plan.sh ticket 12 2>&1); code=$?
+rm -f scripts/upkeep-plan.sh
+want "injected redundant planning call is caught even when outcome passes" "[ \$code = 0 ] && [ \"\$(paste -sd ' ' '$CHECK_LOG')\" = 'pass fail' ] && [ \"\$(paste -sd ' ' '$TRY_LOG')\" = pass ] && [ -f '$HUB/created' ] && [ \"\$(git -C '$tmp/remote.git' show ticket/12:fee)\" = 5 ] && ! calls 2 && ! roles 'writer reviewer' && calls 3 && roles 'planner writer reviewer'"
+unset LOOK_OUT CHECK_LOG TRY_LOG
+rm -f "$HUB/bytes" "$HUB/roles" "$HUB"/input.* "$HUB/check-runs" "$HUB/try-runs"
+git rm -qf .agents/review.md scripts/try.sh
 echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT" ]' >scripts/check.sh
 git commit -qam 'restore check.sh'; git push -q origin trunk
 

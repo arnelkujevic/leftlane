@@ -144,6 +144,116 @@ has_important() {
     exit(/^\W*(?:\d+[.)]\W*)?Important\b|[\[(`*]Important\b/m ? 0 : 1);
   ' "$1"
 }
+important_findings() {
+  perl -0777 -ne '
+    s/\A\s*## Second look\s*\n//;
+    s/\A\s+|\s+\z//g;
+    my $raw = $_;
+    my ($section, $sec_level, $cur_sev, $cur_text, $cur_kind, $in_fence) = ("", 0, "", "", "", 0);
+    my @important;
+    my $flush = sub {
+      if ($cur_sev eq "important") {
+        $cur_text =~ s/\A\s+|\s+\z//g;
+        push @important, $cur_text if length $cur_text;
+      }
+      ($cur_sev, $cur_text, $cur_kind) = ("", "", "");
+    };
+    my $classify = sub {
+      my ($line) = @_;
+      (my $body = $line) =~ s/^(?:\d+[.)]|[-*+])\s+//;
+      return "important" if $body =~ /^[\[\(`*_\s]*Important\b/i;
+      return "other"     if $body =~ /^[\[\(`*_\s]*(?:Nit|Pre-existing)\b/i;
+      return $section    if length $section;
+      return "important" if $body =~ /[\[(`*]Important\b/i;
+      return "other"     if $body =~ /[\[(`*](?:Nit|Pre-existing)\b/i;
+      return "";
+    };
+    my $sec_tail = qr/(?:\s+(?:findings?|issues?|items?))?[\]\)\`*_\s]*(?:(?:[:\-]|\xe2\x80[\x93\x94])[\]\)\`*_\s]*\d+(?:\s+(?:findings?|issues?|items?))?|\(\s*\d+(?:\s+(?:findings?|issues?|items?))?\s*\))?[\]\)\`*_:]*\s*$/i;
+    for my $line (split /\n/, $raw) {
+      if ($in_fence) {
+        $cur_text .= "\n$line" if length $cur_sev;
+        $in_fence = 0 if $line =~ /^\s*```/;
+        next;
+      }
+      if ($line =~ /^\s*```/) {
+        $in_fence = 1;
+        $cur_text .= (length $cur_text ? "\n" : "") . $line if length $cur_sev;
+        next;
+      }
+      if ($line =~ /^(#{1,6})\s+(.*)$/) {
+        my ($level, $h) = (length($1), $2);
+        $flush->();
+        if ($h =~ /^[\[\(`*_\s]*Important$sec_tail/i) {
+          ($section, $sec_level) = ("important", $level);
+        } elsif ($h =~ /^[\[\(`*_\s]*(?:Nits?|Pre-existing)$sec_tail/i) {
+          ($section, $sec_level) = ("other", $level);
+        } elsif ($h =~ /^[\[\(`*_\s]*Important\b/i) {
+          ($cur_sev, $cur_text, $cur_kind) = ("important", $line, "heading");
+        } elsif ($h =~ /^[\[\(`*_\s]*(?:Nit|Pre-existing)\b/i) {
+          ($cur_sev, $cur_text, $cur_kind) = ("other", $line, "heading");
+        } elsif ($sec_level && $level > $sec_level) {
+          $cur_sev = $classify->($h);
+          if (length $cur_sev) {
+            $cur_text = $line;
+            $cur_kind = "heading";
+          }
+        } elsif ($h =~ /\bImportant\b/i && $h !~ /\b(?:Nit|Pre-existing)\b/i) {
+          ($section, $sec_level) = ("important", $level);
+        } elsif ($h =~ /\b(?:Nit|Pre-existing)\b/i) {
+          ($section, $sec_level) = ("other", $level);
+        } else {
+          ($section, $sec_level) = ("", 0);
+        }
+        next;
+      }
+      if ($line =~ /^\W*(Important|Nit|Pre-existing)\W*$/i) {
+        $flush->();
+        $section = lc($1) eq "important" ? "important" : "other";
+        $sec_level = 0.5;
+        next;
+      }
+      my $is_num = ($line =~ /^\d+[.)]\s+\S/);
+      my $is_bul = ($line =~ /^[-*+]\s+\S/);
+      my $is_sev = ($line =~ /^(?:[\[\(`*_]+(?:Important|Nit|Pre-existing)\b[\]\)\`*_:]*|(?:Important|Nit|Pre-existing)\s*(?::|\xe2\x80[\x93\x94]|-\s))/i);
+      if ($is_bul && ($cur_kind eq "num" || $cur_kind eq "heading") && $line !~ /^[-*+]\s+[\[\(`*_\s]*(?:Important|Nit|Pre-existing)\b/i) {
+        $cur_text .= "\n$line" if length $cur_sev;
+        next;
+      }
+      if ($is_num || $is_bul || $is_sev) {
+        $flush->();
+        $cur_sev = $classify->($line);
+        if (length $cur_sev) {
+          $cur_text = $line;
+          $cur_kind = $is_num ? "num" : $is_bul ? "bullet" : "";
+        }
+        next;
+      }
+      if ($line =~ /^\s*$/) {
+        if ($cur_kind) { $cur_text .= "\n" if length $cur_sev; }
+        else { $flush->(); }
+        next;
+      }
+      if (length $cur_sev) {
+        $cur_text .= "\n$line";
+      } elsif ($section eq "important") {
+        $cur_sev = "important";
+        $cur_text = $line;
+      }
+    }
+    $flush->();
+    my (%seen, @uniq);
+    for my $item (@important) {
+      (my $key = $item) =~ s/\A\s*(?:\d+[.)]|[-*+])\s+//;
+      $key =~ s/[ \t]+/ /g;
+      $key =~ s/ *\n */\n/g;
+      $key =~ s/\n{2,}/\n/g;
+      $key =~ s/\A\s+|\s+\z//g;
+      next if $seen{$key}++;
+      push @uniq, $item;
+    }
+    print((@uniq ? join("\n\n", @uniq) : $raw), "\n");
+  ' "$1"
+}
 comments_failed() { echo "cannot read comments on $1 #$2" >&2; exit 2; }
 cap() {
   cat >"$1.raw"
@@ -154,6 +264,195 @@ cap() {
     mv "$1.raw" "$1"
   fi
   rm -f "$1.raw"
+}
+pack_comments() {
+  perl -MJSON::PP=decode_json -e '
+    my ($in, $out, $budget, $issue, $role) = @ARGV;
+    open my $rfh, "<:raw", $in or exit 2;
+    my @c;
+    while (my $line = <$rfh>) {
+      chomp $line;
+      my $arr = eval { decode_json("[$line]") };
+      exit 2 if $@ || ref($arr) ne "ARRAY" || @$arr != 1;
+      my $s = defined $arr->[0] ? $arr->[0] : "";
+      utf8::encode($s);
+      push @c, $s;
+    }
+    close $rfh;
+    my $res = "";
+    if (@c) {
+      my $all = join("\n", @c);
+      if (length($all) <= $budget) {
+        $res = $all;
+      } elsif (@c == 1) {
+        print STDERR "latest comment on issue #$issue is too large for the $role prompt (" . length($c[0]) . " bytes, limit $budget)\n";
+        exit 3;
+      } else {
+        my $marker = "[earlier comments omitted]\n";
+        my $avail = $budget - length($marker);
+        my $last_len = length($c[-1]);
+        if ($last_len > $avail) {
+          my $need = length($marker) + $last_len;
+          print STDERR "latest comment on issue #$issue is too large for the $role prompt ($need bytes, limit $budget)\n";
+          exit 3;
+        }
+        my @kept = ($c[-1]);
+        my $used = $last_len;
+        for (my $i = $#c - 1; $i >= 0; $i--) {
+          my $add = length($c[$i]) + 1;
+          last if $used + $add > $avail;
+          unshift @kept, $c[$i];
+          $used += $add;
+        }
+        $res = $marker . join("\n", @kept);
+      }
+    }
+    open my $wfh, ">:raw", $out or exit 2;
+    print $wfh $res;
+    close $wfh or exit 2;
+  ' "$@"
+}
+fit_issue_body() {
+  perl -e '
+    my ($budget, $in, $out, $num) = @ARGV;
+    open my $fh, "<:raw", $in or die "$in: $!";
+    undef $/;
+    my $body = <$fh>;
+    close $fh;
+    $body //= "";
+
+    sub trim_utf8 {
+      my ($s, $max) = @_;
+      return "" if $max <= 0;
+      return $s if length($s) <= $max;
+      my $cut = substr($s, 0, $max);
+      if ((ord(substr($s, $max, 1)) & 0xC0) == 0x80) {
+        $cut =~ s/[\xC0-\xFF][\x80-\xBF]*\z//;
+      }
+      return $cut;
+    }
+
+    my $result;
+    if (length($body) <= $budget) {
+      $result = $body;
+    } else {
+      my (@chunks, $cur_type, $cur_name, $cur_level, $cur_text);
+      my $flush = sub {
+        return unless defined $cur_type && length($cur_text);
+        push @chunks, { type => $cur_type, name => $cur_name, text => $cur_text };
+      };
+      my ($fence_ch, $fence_len) = ("", 0);
+      $cur_type = "prose"; $cur_name = ""; $cur_level = 0; $cur_text = "";
+      for my $line (split /(?<=\n)/, $body) {
+        if ($fence_ch ne "") {
+          $cur_text .= $line;
+          $fence_ch = "" if $line =~ /^[ \t]*\Q$fence_ch\E{$fence_len,}[ \t]*\r?\n?\z/;
+          next;
+        }
+        if ($line =~ /^[ \t]*(`{3,})[^`]*\z/ || $line =~ /^[ \t]*(~{3,})/) {
+          $fence_ch = substr($1, 0, 1);
+          $fence_len = length($1);
+          $cur_text .= $line;
+          next;
+        }
+        if ($line =~ /^(#{1,6})[ \t]+(.+?)[ \t]*\r?\n?\z/) {
+          my ($hashes, $heading) = ($1, $2);
+          my $lvl = length($hashes);
+          my $mname = $heading =~ /^Done when$/i ? "Done when"
+                    : $heading =~ /^Do not touch$/i ? "Do not touch"
+                    : "";
+          if ($mname ne "") {
+            $flush->();
+            $cur_type = "mandatory"; $cur_name = $mname; $cur_level = $lvl; $cur_text = $line;
+            next;
+          } elsif ($cur_type eq "mandatory" && $lvl <= $cur_level) {
+            $flush->();
+            $cur_type = "prose"; $cur_name = ""; $cur_level = 0; $cur_text = $line;
+            next;
+          }
+        }
+        $cur_text .= $line;
+      }
+      $flush->();
+
+      my @mandatory = grep { $_->{type} eq "mandatory" } @chunks;
+      if (!@mandatory) {
+        $result = trim_utf8($body, $budget) . "\n[truncated]\n";
+      } else {
+        my (%by_name, @order);
+        my $mandatory_bytes = 0;
+        for my $c (@mandatory) {
+          push @order, $c->{name} unless exists $by_name{$c->{name}};
+          $by_name{$c->{name}} += length($c->{text});
+          $mandatory_bytes += length($c->{text});
+        }
+        my $notice_omit = "[... omitted ...]\n\n";
+        my $notice_cut  = "\n[... omitted ...]\n\n";
+        my @prose_idx = grep { $chunks[$_]{type} eq "prose" && $chunks[$_]{text} =~ /\S/ } 0 .. $#chunks;
+        my %is_nonblank = map { $_ => 1 } @prose_idx;
+        my @min_cost = map { my $l = length($chunks[$_]{text}); $l < length($notice_omit) ? $l : length($notice_omit) } @prose_idx;
+        my $min_prose = 0;
+        $min_prose += $_ for @min_cost;
+        if ($mandatory_bytes + $min_prose > $budget) {
+          my @over = grep { $by_name{$_} > $budget } @order;
+          if (@over == 1) {
+            print STDERR "issue #$num: \"$over[0]\" section ($by_name{$over[0]} bytes) exceeds $budget-byte budget\n";
+          } elsif ($mandatory_bytes <= $budget) {
+            my $parts = join(", ", map { "\"$_\" ($by_name{$_} bytes)" } @order);
+            print STDERR "issue #$num: mandatory sections $parts plus omission notice ($min_prose bytes) exceed $budget-byte budget\n";
+          } else {
+            my $parts = join(", ", map { "\"$_\" ($by_name{$_} bytes)" } @order);
+            print STDERR "issue #$num: mandatory sections $parts exceed $budget-byte budget\n";
+          }
+          exit 1;
+        }
+        my $rem = $budget - $mandatory_bytes;
+        my $prose_pos = 0;
+        my @out_parts;
+        for my $idx (0 .. $#chunks) {
+          my $c = $chunks[$idx];
+          if ($c->{type} eq "mandatory") {
+            push @out_parts, $c->{text};
+            next;
+          }
+          if (!$is_nonblank{$idx}) {
+            my $reserve = 0;
+            $reserve += $min_cost[$_] for $prose_pos .. $#min_cost;
+            if (length($c->{text}) <= $rem - $reserve) {
+              push @out_parts, $c->{text};
+              $rem -= length($c->{text});
+            }
+            next;
+          }
+          my $reserve = 0;
+          $reserve += $min_cost[$_] for ($prose_pos + 1) .. $#min_cost;
+          $prose_pos++;
+          if (length($c->{text}) <= $rem - $reserve) {
+            push @out_parts, $c->{text};
+            $rem -= length($c->{text});
+          } else {
+            my $avail = $rem - $reserve - length($notice_cut);
+            my $kept = $avail > 0 ? trim_utf8($c->{text}, $avail) : "";
+            $kept =~ s/\n+\z//;
+            if ($kept =~ /\S/) {
+              my $piece = $kept . $notice_cut;
+              push @out_parts, $piece;
+              $rem -= length($piece);
+            } else {
+              my $n = ($idx == $#chunks) ? "[... omitted ...]\n" : $notice_omit;
+              push @out_parts, $n;
+              $rem -= length($n);
+            }
+          }
+        }
+        $result = join("", @out_parts);
+      }
+    }
+
+    open my $ofh, ">:raw", $out or die "$out: $!";
+    print $ofh $result;
+    close $ofh or die "$out: $!";
+  ' "$1" "$2" "$3" "$4"
 }
 # A ticket that stays red would cost tokens in every run, so the third time it becomes a question
 red_here() {
@@ -259,10 +558,21 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
   for i in $candidates; do
     open=$(gh pr list --head "ticket/$i" --state open --json number --jq '.[].number') || exit 2
     [ -z "$open" ] || { skip "already has an open pull request"; continue; }
-    gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | .[]" >"$tmp/issue-comments" 2>/dev/null || comments_failed issue "$i"
-    cap "$tmp/comments" <"$tmp/issue-comments"
-    last_comment=$(gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"" 2>/dev/null) || comments_failed issue "$i"
-    case $last_comment in Question:*) skip "waiting for my answer"; continue ;; esac
+    gh issue view "$i" --json comments --jq ".comments[] | select(.author.login == \"$me\") | .body | @json" >"$tmp/issue-comments.json" 2>/dev/null || comments_failed issue "$i"
+    perl -MJSON::PP=decode_json -e '
+      open my $fh, "<:raw", $ARGV[0] or exit 2;
+      my $last;
+      while (my $line = <$fh>) {
+        chomp $line;
+        my $arr = eval { decode_json("[$line]") };
+        exit 2 if $@ || ref($arr) ne "ARRAY" || @$arr != 1;
+        $last = $arr->[0];
+      }
+      exit(defined $last && $last =~ /^Question:/ ? 3 : 0);
+    ' "$tmp/issue-comments.json"
+    rc=$?
+    [ "$rc" != 3 ] || { skip "waiting for my answer"; continue; }
+    [ "$rc" = 0 ] || comments_failed issue "$i"
     waits=$(gh api "repos/{owner}/{repo}/issues/$i" --jq '[.sub_issues_summary.total // 0, .issue_dependencies_summary.blocked_by // 0] | join(" ")') || exit 2
     split=$git_dir/upkeep-split-$i # left by a run that broke off
     if [ -n "$requested" ] || [ ! -d "$split" ]; then
@@ -281,10 +591,22 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
   done
   [ -n "$issue" ] || { echo "no ticket to do"; exit 0; }
   [ ! -d "$split" ] || { split_epic; exit; }
+  pack_comments "$tmp/issue-comments.json" "$tmp/comments" 16000 "$issue" writer
+  rc=$?
+  [ "$rc" = 0 ] || { [ "$rc" = 3 ] && exit 1 || comments_failed issue "$issue"; }
+  if review_check=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review_check" ]; then
+    pack_comments "$tmp/issue-comments.json" "$tmp/comments-review" 4000 "$issue" reviewer
+    rc=$?
+    [ "$rc" = 0 ] || { [ "$rc" = 3 ] && exit 1 || comments_failed issue "$issue"; }
+  fi
   title=$(gh issue view "$issue" --json title --jq .title) branch=ticket/$issue closes="Closes #$issue"
   gh issue view "$issue" --json body --jq .body >"$tmp/issue-body"
-  cp "$tmp/issue-body" "$tmp/intent-body"
-  cap "$tmp/issue-prompt" <"$tmp/issue-body"
+  if review_check=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review_check" ]; then
+    fit_issue_body 4000 "$tmp/issue-body" "$tmp/intent-body" "$issue" || exit 1
+  else
+    cp "$tmp/issue-body" "$tmp/intent-body"
+  fi
+  fit_issue_body 16000 "$tmp/issue-body" "$tmp/issue-prompt" "$issue" || exit 1
   prompt="$prompt
 
 # $title
@@ -371,7 +693,13 @@ review_state=disabled
 if review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review" ]; then
   look_start=$(now) important=no
   intent=$(for f in intent-body comments review said; do
-    [ ! -s "$tmp/$f" ] || { echo; perl -0777 -ne 'print length > 4000 ? substr($_, 0, 4000) . "\n[truncated]\n" : $_' "$tmp/$f"; }
+    if [ "$f" = comments ]; then
+      [ ! -s "$tmp/comments-review" ] || { echo; cat "$tmp/comments-review"; }
+    elif [ "$f" = intent-body ] && [ -n "$issue" ]; then
+      [ ! -s "$tmp/$f" ] || { echo; cat "$tmp/$f"; }
+    else
+      [ ! -s "$tmp/$f" ] || { echo; perl -0777 -ne 'print length > 4000 ? substr($_, 0, 4000) . "\n[truncated]\n" : $_' "$tmp/$f"; }
+    fi
   done)
   earlier=''
   while :; do
@@ -423,10 +751,10 @@ $(cat "$tmp/look")"
     [ "$(git rev-parse HEAD)" != "$green" ] || break
     kept=yes
     repairs=$((repairs + 1))
-    earlier="$earlier
+    earlier="
 
 Earlier findings:
-$(cat "$tmp/look")"
+$(important_findings "$tmp/look")"
   done
   look_end=$(now)
   unit=repairs
