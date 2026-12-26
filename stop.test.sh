@@ -118,6 +118,9 @@ for after in '\n' '\\nMIIE'; do pem "$after" >token.txt; a=$(sh scripts/check.sh
 pem '\0000x' >token.txt; a=$(sh scripts/check.sh 2>&1); want "but not the name of one inside a program" '! printf "%s" "$a" | grep -qx token.txt'
 rm token.txt; echo 'exit 1' >land.test.sh; echo 'echo nothing' >upkeep.test.sh; a=$(sh scripts/check.sh 2>&1)
 want "check.sh names every test file that is red" 'printf "%s" "$a" | grep -q "^land.test.sh is red" && printf "%s" "$a" | grep -q "^upkeep.test.sh is red"'
+echo 'exit 1' >one-more.test.sh; echo 'exit 1' >agents.test.sh; rm verify.test.sh; a=$(sh scripts/check.sh 2>&1)
+want "check.sh runs every other test file but agents.test.sh, and misses one that is gone" 'printf "%s" "$a" | grep -q "^one-more.test.sh is red" && printf "%s" "$a" | grep -q "^verify.test.sh is red" && ! printf "%s" "$a" | grep -q "^agents.test.sh"'
+rm one-more.test.sh agents.test.sh
 
 git init -q --bare "$tmp/remote.git"; git commit -qm base; git remote add o "$tmp/remote.git"; git checkout -q -b topic
 push() { git add -A; git commit -q --no-verify -m x; a=$(git push o topic 2>&1); code=$?; git reset -q --hard HEAD~1; }
