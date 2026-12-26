@@ -25,6 +25,7 @@ if [ "$#" -gt 1 ]; then
   case $2 in ''|*[!0-9]*) usage ;; esac
   requested=$(echo "$2" | sed 's/^0*//')
   [ -n "$requested" ] || usage
+  [ -z "$DRY" ] || { echo "DRY cannot take a ticket number" >&2; exit 2; }
 fi
 export GIT_TERMINAL_PROMPT=0
 repair="Repair the red check"

@@ -113,6 +113,8 @@ refused() {
   run : ticket "$1"
   want "ticket $1 is refused: $2" "[ \$code = 1 ] && has '#$1.*$2' && [ \$(echo \"\$out\" | wc -l) -eq 1 ] && [ ! -f '$HUB/prompt' ]"
 }
+export DRY=1; run 'echo x >chosen' ticket 12; unset DRY
+want "a numbered dry run stops before starting the agent" "[ \$code = 2 ] && has 'DRY.*ticket number' && [ ! -f '$HUB/prompt' ]"
 refused 3 'answer'
 mv "$i/3.comments" "$HUB/asked"
 echo '{"comments":[]}' >"$i/3.comments"
