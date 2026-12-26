@@ -10,7 +10,7 @@ git init -q -b main "$tmp/r"; cd "$tmp/r" || exit 2
 (cd "$here" && cp -Rp release-check.sh snapshot.sh scripts .githooks .agents .github .claude .codex .gemini opencode.json "$tmp/r/")
 echo 9.8.7 >VERSION
 printf '# Changelog\n\n## Unreleased\n\n## 9.8.7, 2026-12-31\n\n- Made up\n\n## 9.8.6, 2026-12-01\n\n- Older\n' >CHANGELOG.md
-printf 'Readiness also requires every\ngate to pass. The gates are isolation (I1–I5), protected merge (G1 and G3),\nrollback (G2) and real-world evaluation (R1–R5).\n' >SCORECARD.md
+printf '# Release readiness v1\n\nReadiness also requires every\ngate to pass. The gates are isolation (I1–I5), protected merge (G1 and G3),\nrollback (G2) and real-world evaluation (R1–R5).\n' >SCORECARD.md
 git add -A; git commit -qm release
 all='G1 G2 G3 I1 I2 I3 I4 I5 R1 R2 R3 R4 R5'
 rows() { # evidence for this commit, made up
@@ -46,7 +46,7 @@ for f in 2:environment 3:command 4:expected 5:observed; do
   row R5 '@f = split /\t/, $_, -1; $f['"${f%:*}"'] = "-"; $_ = join "\t", @f'
   want "no ${f#*:}" 'only "R5 ${f#*:} is \"-\""'
 done
-for t in '' unknown N/A TODO; do
+for t in '' unknown N/A TODO. '—' '...' 'not run'; do
   row G3 "s,made up output,$t,"
   want "observed \"$t\" is no evidence" 'only "G3 observed is \"$t\""'
 done
@@ -63,9 +63,11 @@ want "nor is a field too many" '[ $code = 1 ] && grep -q "has 8 fields, not 7" "
 rows | sed '1s/observed.status/status	observed/' >"$tmp/e.tsv"; check
 want "another order of the fields" 'only "\"check\" is no check"'
 { rows; printf 'V1\t%s\tx\tx\tx\tx\tFail\n' "$(git rev-parse HEAD)"; } >"$tmp/e.tsv"; check
-want "a failed check that is no gate only costs points" '[ $code = 0 ] && grep -q "Score: 26/100" "$tmp/out"'
+want "a failed check that is no gate only costs points, and is named" '[ $code = 0 ] && grep -q "No gate, no points: V1 is Fail" "$tmp/out" && grep -q "Score: 26/100" "$tmp/out"'
 { rows; for a in A C U V K S D; do for n in 1 2 3 4 5; do echo "$a$n"; done; done | sed 1,2d | while read -r id; do printf '%s\t%s\tx\tx\tx\tx\tPass\n' "$id" "$(git rev-parse HEAD)"; done; } >"$tmp/e.tsv"; check
 want "the score counts two points for each pass" '[ $code = 0 ] && grep -q "Score: 92/100" "$tmp/out"'
+{ rows; printf 'C1\t%s\tx\tx\tx\tx\tPass\nK1\t%s\tx\tx\tx\tx\tFial\n' 0000 "$(git rev-parse HEAD)"; } >"$tmp/e.tsv"; check
+want "a row that is wrong is named, also if it is no gate" '[ "$code $(grep -c ^WRONG "$tmp/out")" = "1 2" ] && grep -q "C1 revision is 0000" "$tmp/out" && grep -q "K1 status is Fial" "$tmp/out"'
 : >"$tmp/e.tsv"; check
 want "no evidence at all: each gate is named" '[ $code = 1 ] && [ "$(grep -c "no result for gate" "$tmp/out")" = 13 ]'
 
@@ -75,6 +77,12 @@ commit 's/## Unreleased\n/## Unreleased\n\n- Forgotten\n/' CHANGELOG.md
 want "something is left under Unreleased" 'only "\"Unreleased\" still has entries"'
 commit 's/, 2026-12-31//' CHANGELOG.md
 want "no date" 'only "has no date"'
+commit 's/2026-12-31/2026-99-99/' CHANGELOG.md
+want "a date that is none" 'only "has no date"'
+commit 's/- Made up\n/### New\n/' CHANGELOG.md
+want "only a heading" 'only "has no text"'
+commit 's/## Unreleased\n/### Unreleased\n\n- Forgotten\n/' CHANGELOG.md
+want "Unreleased with another heading" 'only "\"Unreleased\" still has entries"'
 commit 's/- Made up\n//' CHANGELOG.md
 want "no text" 'only "has no text"'
 commit 's/## 9\.8\.7/## 9.9.0, 2026-12-31\n\n- Newer\n\n## 9.8.7/' CHANGELOG.md
@@ -87,6 +95,8 @@ for f in 'I1–I5/I1 to I5' 'I1–I5/I1—I5' 'I5\)/I5, all.)' ', protected merg
   commit "s/$f/" SCORECARD.md
   want "gates that are written differently or left out: $f" 'only "SCORECARD.md: the gates in it are"'
 done
+commit 's/readiness v1/readiness v2/; s/\z/\nCost (K1) is a gate too.\n/' SCORECARD.md
+want "another version of the scorecard, with a gate in another place" 'only "SCORECARD.md: is not \"Release readiness v1\""'
 echo 9.9.9 >VERSION; git commit -qam later; rows >"$tmp/e.tsv"; c=HEAD~1; check; c=''
 want "evidence for a later commit does not count, and its files are not read" '[ $code = 1 ] && [ "$(grep -c ^WRONG "$tmp/out")" = 13 ] && [ "$(grep -c "revision is" "$tmp/out")" = 13 ]'
 git reset -q --hard HEAD~1; rows >"$tmp/e.tsv"; echo 1.1.1 >VERSION; check; git checkout -q VERSION

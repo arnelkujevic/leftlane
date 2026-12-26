@@ -28,15 +28,16 @@ is=$(cat "$tmp/kit/VERSION" 2>/dev/null)
 
 # The newest entry has to be this version, with a date and a text, and nothing may wait above it
 V=$version perl -ne '
-  if (/^## (.*?)\s*$/) { $at = $1; push @heads, $at; next }
-  $text{$at} .= $_ if defined $at && /\S/;
+  if (/^## (?!\[?Unreleased)(.*?)\s*$/i) { $at = $1; push @heads, $at; next }
+  $at = "Unreleased" if /^#+\s*\[?Unreleased/i;
+  $text{$at} .= $_ if defined $at && /\S/ && !/^#/; # a heading alone is no text
   END {
     print "CHANGELOG.md: \"Unreleased\" still has entries\n" if $text{Unreleased};
     my ($new) = grep { $_ ne "Unreleased" } @heads;
     $new = "nothing" unless defined $new;
     if ($new !~ /^\Q$ENV{V}\E(,|$)/) { print "CHANGELOG.md: the newest entry is \"$new\", not $ENV{V}\n" }
     else {
-      print "CHANGELOG.md: \"$new\" has no date such as $ENV{V}, 2026-12-31\n" if $new !~ /^\Q$ENV{V}\E, \d{4}-\d\d-\d\d$/;
+      print "CHANGELOG.md: \"$new\" has no date such as $ENV{V}, 2026-12-31\n" if $new !~ /^\Q$ENV{V}\E, \d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
       print "CHANGELOG.md: \"$new\" has no text\n" unless $text{$new};
     }
   }' "$tmp/kit/CHANGELOG.md" >>"$tmp/wrong" 2>/dev/null || no "CHANGELOG.md: missing"
@@ -56,6 +57,8 @@ perl -0777 -ne '
 ' "$tmp/kit/SCORECARD.md" 2>/dev/null | sort -u >"$tmp/gates"
 is=$(paste -sd ' ' "$tmp/gates")
 [ "$is" = "$gates" ] || no "SCORECARD.md: the gates in it are \"${is:-missing}\", this script knows \"$gates\""
+# Another version may have other gates, said in another place
+grep -qx '# Release readiness v1' "$tmp/kit/SCORECARD.md" 2>/dev/null || no "SCORECARD.md: is not \"Release readiness v1\", which this script knows"
 GATES=$gates F=$(basename "$evidence") C=$commit perl -e '
   my @gates = split / /, $ENV{GATES};
   open my $e, "<", shift or die;
@@ -74,12 +77,18 @@ GATES=$gates F=$(basename "$evidence") C=$commit perl -e '
     my @r = @{$rows{$id}};
     print "$ENV{F}: $id stands there " . @r . " times\n" if @r > 1;
     for my $r (@r) {
+      my $gate = grep { $_ eq $id } @gates;
       my @bad;
-      push @bad, "revision is " . ($r->{revision} || "empty") . ", not $ENV{C}" if $r->{revision} ne $ENV{C};
-      for (@names[2 .. 5]) { push @bad, "$_ is \"$r->{$_}\"" if $r->{$_} =~ m{^\s*(-*|\?*|unknown|n/?a|none|todo|tbd)\s*$}i }
-      push @bad, "status is " . ($r->{status} || "empty") . ", not Pass" if $r->{status} ne "Pass";
+      push @bad, "revision is " . ($r->{revision} || "empty") . ", not $ENV{C}" if $r->{revision} ne $ENV{C} && ($gate || $r->{status} eq "Pass");
+      for (@names[2 .. 5]) {
+        push @bad, "$_ is \"$r->{$_}\"" if $r->{$_} =~ m{^\W*(unknown|n/?a|none|todo|tbd|pending|missing|skipped|no evidence|not (run|tried|tested))?\W*$}i;
+      }
+      if ($r->{status} !~ /^(Pass|Fail|Unknown|Stale)$/) { push @bad, "status is " . ($r->{status} || "empty") . ", not Pass, Fail, Unknown or Stale" }
+      elsif ($r->{status} ne "Pass") {
+        if ($gate) { push @bad, "status is $r->{status}, not Pass" }
+        else { print STDERR "No gate, no points: $id is $r->{status}\n"; next }
+      }
       $pass{$id} = 1 if !@bad && @r == 1;
-      next unless grep { $_ eq $id } @gates; # the other checks only count for the score
       print "$ENV{F}:$r->{line}: $id $_\n" for @bad;
     }
   }
