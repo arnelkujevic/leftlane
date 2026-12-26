@@ -139,6 +139,87 @@ has_important() {
     exit(/^\W*(?:\d+[.)]\W*)?Important\b|[\[(`*]Important\b/m ? 0 : 1);
   ' "$1"
 }
+important_findings() {
+  perl -0777 -ne '
+    s/\A\s*## Second look\s*\n//;
+    s/\A\s+|\s+\z//g;
+    my $raw = $_;
+    my ($section, $cur_sev, $cur_text, $cur_list, $in_fence) = ("", "", "", 0, 0);
+    my @important;
+    my $flush = sub {
+      if ($cur_sev eq "important") {
+        $cur_text =~ s/\A\s+|\s+\z//g;
+        push @important, $cur_text if length $cur_text;
+      }
+      ($cur_sev, $cur_text, $cur_list) = ("", "", 0);
+    };
+    my $classify = sub {
+      my ($line) = @_;
+      (my $body = $line) =~ s/^(?:\d+[.)]|[-*+])\s+//;
+      return "important" if $body =~ /^[\[\(`*_\s]*Important\b/i;
+      return "other"     if $body =~ /^[\[\(`*_\s]*(?:Nit|Pre-existing)\b/i;
+      return "important" if $body =~ /[\[(`*]Important\b/i;
+      return "other"     if $body =~ /[\[(`*](?:Nit|Pre-existing)\b/i;
+      return $section;
+    };
+    for my $line (split /\n/, $raw) {
+      if ($in_fence) {
+        $cur_text .= "\n$line" if length $cur_sev;
+        $in_fence = 0 if $line =~ /^\s*```/;
+        next;
+      }
+      if ($line =~ /^\s*```/) {
+        $in_fence = 1;
+        $cur_text .= (length $cur_text ? "\n" : "") . $line if length $cur_sev;
+        next;
+      }
+      if ($line =~ /^#{1,6}\s+(.*)$/ || $line =~ /^\W*(Important|Nit|Pre-existing)\W*$/i) {
+        $flush->();
+        my $h = $1;
+        if ($h =~ /\bImportant\b/i && $h !~ /\b(?:Nit|Pre-existing)\b/i) {
+          $section = "important";
+        } elsif ($h =~ /\b(?:Nit|Pre-existing)\b/i) {
+          $section = "other";
+        } else {
+          $section = "";
+        }
+        next;
+      }
+      if ($line =~ /^(?:\d+[.)]|[-*+])\s+\S/ || $line =~ /^[\[\(`*_\s]*(?:Important|Nit|Pre-existing)\b/i) {
+        $flush->();
+        $cur_sev = $classify->($line);
+        if (length $cur_sev) {
+          $cur_text = $line;
+          $cur_list = ($line =~ /^(?:\d+[.)]|[-*+])\s+\S/) ? 1 : 0;
+        }
+        next;
+      }
+      if ($line =~ /^\s*$/) {
+        if ($cur_list) { $cur_text .= "\n" if length $cur_sev; }
+        else { $flush->(); }
+        next;
+      }
+      if (length $cur_sev) {
+        $cur_text .= "\n$line";
+      } elsif ($section eq "important") {
+        $cur_sev = "important";
+        $cur_text = $line;
+      }
+    }
+    $flush->();
+    my (%seen, @uniq);
+    for my $item (@important) {
+      (my $key = $item) =~ s/\A\s*(?:\d+[.)]|[-*+])\s+//;
+      $key =~ s/[ \t]+/ /g;
+      $key =~ s/ *\n */\n/g;
+      $key =~ s/\n{2,}/\n/g;
+      $key =~ s/\A\s+|\s+\z//g;
+      next if $seen{$key}++;
+      push @uniq, $item;
+    }
+    print(@uniq ? join("\n\n", @uniq) : $raw), "\n";
+  ' "$1"
+}
 comments_failed() { echo "cannot read comments on $1 #$2" >&2; exit 2; }
 cap() {
   cat >"$1.raw"
@@ -417,10 +498,10 @@ $(cat "$tmp/look")"
     [ "$(git rev-parse HEAD)" != "$green" ] || break
     kept=yes
     repairs=$((repairs + 1))
-    earlier="$earlier
+    earlier="
 
 Earlier findings:
-$(cat "$tmp/look")"
+$(important_findings "$tmp/look")"
   done
   look_end=$(now)
   unit=repairs

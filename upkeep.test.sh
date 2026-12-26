@@ -182,6 +182,33 @@ want "an extra call is detected" '! calls 4'
 want "snippet text is detected" '! focused'
 cat unrelated.txt >"$HUB/input.5"
 want "unrelated text is detected" '! focused'
+long_detail=$(perl -e 'print "detail " . ("x" x 1200)')
+export LOOK_LONG="$long_detail"
+export FIX_DO='if [ -f r1 ]; then echo 2 >r2; else echo 1 >r1; fi'
+export LOOK_DO='
+  if [ -f r2 ]; then
+    echo "Final review: checked fee.sh and r2, Nothing found."
+    exit
+  fi
+  if [ -f r1 ]; then
+    printf "3 findings (2 Important, 1 Nit):\n\n1. **Important** fee.sh:12: rounds down (%s)\n\n2. **Important** fee.sh:12: negative input crashes\n\n3. **Nit** fee.sh:50: another nit\n" "$LOOK_LONG"
+    exit
+  fi
+  printf "4 findings (3 Important, 1 Nit):\n\n1. **Important** fee.sh:12: rounds down (%s)\n\n2. **Important** fee.sh:12: rounds down (%s)\n\n3. **Important** fee.sh:12: stale check\n\n4. **Nit** fee.sh:40: long nit (%s)\n" "$LOOK_LONG" "$LOOK_LONG" "$LOOK_LONG"
+  exit'
+measure repeated 6
+unset LOOK_LONG FIX_DO LOOK_DO
+base_rev=$(git -C "$tmp/remote.git" rev-parse trunk)
+rev2=$(git -C "$tmp/remote.git" rev-parse ticket/12~1)
+rev3=$(git -C "$tmp/remote.git" rev-parse ticket/12)
+b4=$(sed -n '4p' "$HUB/bytes" | tr -d ' ')
+b6=$(sed -n '6p' "$HUB/bytes" | tr -d ' ')
+want "second reviewer keeps intent, revisions and distinct unresolved Important findings once" \
+  'task "$HUB/input.4" && grep -q "Use whole cents" "$HUB/input.4" && grep -q "git diff $base_rev $rev2" "$HUB/input.4" && [ "$(grep -c "rounds down" "$HUB/input.4")" -eq 1 ] && [ "$(grep -c "stale check" "$HUB/input.4")" -eq 1 ] && ! grep -q "long nit" "$HUB/input.4"'
+want "third reviewer drops duplicate/resolved reports and preserves distinct same-line findings" \
+  'task "$HUB/input.6" && grep -q "Use whole cents" "$HUB/input.6" && grep -q "git diff $base_rev $rev3" "$HUB/input.6" && [ "$(grep -c "rounds down" "$HUB/input.6")" -eq 1 ] && [ "$(grep -c "negative input crashes" "$HUB/input.6")" -eq 1 ] && ! grep -q "stale check" "$HUB/input.6" && ! grep -q "long nit" "$HUB/input.6" && ! grep -q "another nit" "$HUB/input.6" && [ "$b6" -lt $((b4 + 200)) ]'
+want "draft keeps full final review text" \
+  'grep -q "Final review: checked fee\.sh and r2, Nothing found\." "$HUB/body"'
 rm -f "$HUB/bytes" "$HUB"/input.*
 export STATUS="CLOSED me"; refused 12 closed
 export STATUS="OPEN stranger"; refused 12 'not mine'; unset STATUS
