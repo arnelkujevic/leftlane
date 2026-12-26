@@ -18,4 +18,10 @@ and its review. The repaired case adds a fix and another review.
 
 A new rule has to catch something that really happened. A new lock has to protect something that cannot be undone. Shorter wins. Pull requests written with an agent are fine, as long as you have run them yourself.
 
+Long guides stay out of `AGENTS.md`, `CLAUDE.md` and `.agents/`, because each request pays for those. `sh context.test.sh` shows what a request holds. To read one section of a guide without the rest:
+
+```sh
+awk -v h='## Tickets' '$0 == h {on = found = 1; print; next} /^## / {on = 0} on; END {exit !found}' SETUP.md
+```
+
 By sending a contribution you say that you may do so, that it is your own work or its source and license are named, and that it is released under the [MIT license](LICENSE) of this project. The [code of conduct](CODE_OF_CONDUCT.md) applies.
