@@ -154,18 +154,29 @@ copy() { rm -rf "$tmp/m"; cp -R "$good" "$tmp/m"; cd "$tmp/m" || exit 2; }
 no_tool='change "s/^out=/command -v $tool >\/dev\/null || exit 0; &/" scripts/check.sh'
 if [ $# = 1 ]; then mistake "without $tool" "$no_tool"; planted; exit $failed; fi
 
+deny_pair() {
+  edit "del(.permissions.deny[] | select(. == \"Bash($1)\"))" .claude/settings.json
+  edit "del(.permission.bash[\"$1\"])" opencode.json
+}
+
 # These do not get in each other's way, so they share a copy
 mistake "scripts/limit exists" 'git rm -q scripts/limit'
-mistake "snapshot: does not match what was installed: scripts/stop.sh .gemini/settings.json" '
+mistake "snapshot: does not match what was installed: scripts/stop.sh .gemini/settings.json|Claude: deny rules missing: Bash(git commit -na*)|opencode: work that cannot|Codex: work that cannot" '
+  deny_pair "git commit -na*"
+  change "/-na/d" .codex/rules/default.rules
   change "/stop.sh/d; s/^[0-9a-f]*\( .gemini\)/0123\1/" .agents/installed'
-mistake "AGENTS.md has no commands|AGENTS.md has a directory tree|AGENTS.md is over 30 lines|.github/PULL_REQUEST_TEMPLATE.md exists|snapshot: .agents/installed is missing|scripts/try.sh: shows nothing" '
+mistake "AGENTS.md has no commands|AGENTS.md has a directory tree|AGENTS.md is over 30 lines|.github/PULL_REQUEST_TEMPLATE.md exists|snapshot: .agents/installed is missing|scripts/try.sh: shows nothing|Claude: deny rules missing: Bash(git push * +*)|opencode: work that cannot|Codex: work that cannot" '
+  deny_pair "git push * +*"
+  change "/bash.*land/d" .codex/rules/default.rules
   git rm -q .github/PULL_REQUEST_TEMPLATE.md .agents/installed; echo true >scripts/try.sh
   printf "hello\nsrc/\n├─ main.js\n" >AGENTS.md; i=3; while [ "$i" -lt 30 ]; do i=$((i + 1)); echo "line $i" >>AGENTS.md; done; printf "last" >>AGENTS.md'
-mistake "ticket: .github/ISSUE_TEMPLATE/bug.yml is not a valid form|ticket: the fields of task.yml do not|ticket: an epic becomes|does not work: npm run nothing" '
+mistake "ticket: .github/ISSUE_TEMPLATE/bug.yml is not a valid form|ticket: the fields of task.yml do not|ticket: an epic becomes|does not work: npm run nothing|Claude: deny rules missing: Bash(gh api *mergePullRequest*)|opencode: work that cannot" '
+  deny_pair "gh api *mergePullRequest*"
   change "s/^sh scripts.*/&\nnpm run nothing/" AGENTS.md
   change "s/label: How/lable: How/" .github/ISSUE_TEMPLATE/bug.yml
   change "s/--json body --jq .body/--json title --jq .title/; s/^    for t in .*Done when.*/    exit 0/" scripts/upkeep.sh'
-mistake "scripts/try.sh: using|MCP: AGENTS.md does not say what these are for: codexserver shop|cleanup: the agent does not hear|second look: no report" '
+mistake "scripts/try.sh: using|MCP: AGENTS.md does not say what these are for: codexserver shop|cleanup: the agent does not hear|second look: no report|Claude: deny rules missing: Bash(bash scripts/land.sh*)|opencode: work that cannot" '
+  deny_pair "bash scripts/land.sh*"
   echo "exit 1" >scripts/try.sh
   echo "{\"mcpServers\":{\"shop\":{}}}" >.mcp.json; echo "[mcp_servers.codexserver]" >>.codex/config.toml
   change "s/--since=/--until=/; s/git reset -q --hard .*/git add -A; git commit -qm x/" scripts/upkeep.sh'
@@ -197,7 +208,9 @@ mistake "workflow runs scripts/check.sh|workflow runs scripts/try.sh|MCP: AGENTS
   echo "{\"mcpServers\":{\"git\":{}}}" >.mcp.json; printf "[mcp_servers.\"git.evil\"]\n  [mcp_servers.deep.env]\n[mcp_servers.\\047one\\047]\n[x]\nmcp_servers.dotted.command = \"a\"\n" >>.codex/config.toml
   printf "\nNever commit server secrets to git.\n\n\140\140\140\nsrc/\n  refund.js\n\140\140\140\n" >>AGENTS.md
   change "s/decision/decided/" scripts/stop.sh'
-mistake "after three tries it may stop" 'change "s/-gt 3/-gt 99/" scripts/stop.sh'
+mistake "workflow runs scripts/check.sh|after three tries it may stop" '
+  perl -pi -e "s/- run: sh scripts.check.sh/- name: sh scripts\/check.sh\n        run: true/" .github/workflows/check.yml
+  change "s/-gt 3/-gt 99/" scripts/stop.sh'
 mistake "a change after green" 'change "s/git ls-files -o --exclude-standard -z/true/" scripts/stop.sh'
 mistake "node hangs: the agent is not sent back" 'change "s/^if \[ .result = 124.*/[ \$result != 124 ] || exit 0; &/" scripts/stop.sh'
 mistake "node hangs: something it started still runs" 'change "s/setpgrp(0, 0);//; s/=> -.pid/=> \$pid/" scripts/limit'

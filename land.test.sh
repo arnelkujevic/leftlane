@@ -149,4 +149,6 @@ want "a check on main that could not start: stops too" "[ \$code = 1 ] && has 'm
 rm -f "$GH/main-check"; touch "$GH/main-fail"; out=$(sh "$here/scripts/land.sh" 28 2>&1); code=$?
 want "GitHub does not say how main is: stops too" "[ \$code = 1 ] && has 'cannot read' && ! merged 28"
 rm -f "$GH/main-fail"
+echo cancelled >"$GH/main-check"; out=$(sh "$here/scripts/land.sh" 28 2>&1); code=$?; rm "$GH/main-check"
+want "a cancelled check on main is not red: merges" "[ \$code = 0 ] && merged 28"
 exit $bad

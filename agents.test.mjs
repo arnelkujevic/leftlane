@@ -77,7 +77,7 @@ const server = http.createServer((request, response) => {
     if (url.includes("/responses")) return turn(commands.length ? codexRuns(id, commands.shift()) : codex(id));
     if (url.includes("/chat/completions")) {
       const { stream: streams, tools } = JSON.parse(body);
-      const shell = tools?.map((t) => t.function?.name).find((t) => /^(bash|run_terminal_cmd|run_terminal_command)$/.test(t));
+      const shell = tools?.map((t) => t.function?.name).find((t) => /^(bash|shell|run_terminal_cmd|run_terminal_command)$/.test(t));
       if (!streams) return json({ ...chat({}), object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "Done." }, finish_reason: "stop" }] });
       if (!shell) return stream(chatSays); // a title or a summary, not the agent
       return turn(commands.length ? chatRuns(id, shell, commands.shift()) : chatSays);
