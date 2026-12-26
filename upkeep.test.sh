@@ -231,13 +231,16 @@ want "the reviewer sees my comments, and that the text was cut" "grep -q 'Yes, i
 want "the ticket number and clean review are recorded" 'recorded "ticket 20 opened no none"'
 want "the issue body reaches the review prompt, truncated to 4000 bytes" "grep -q 'What it is for: Big ticket' '$HUB/review-prompt' && [ \$(perl -0777 -ne 'print length(\$1) if /What it is for: Big ticket\n(a*)/' '$HUB/review-prompt') -eq 4000 ]"
 rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
-export LOOK_DO='if [ -f fixed.txt ]; then echo "Nothing found"; exit; fi'
+export LOOK_DO='if [ -f fixed.txt ]; then sleep 1; echo "Nothing found"; exit; fi'
 export LOOK_OUT='1 finding (1 Important): bug' FIX_DO='echo fixed >fixed.txt; echo "Fix bug"'
-run 'echo x >buggy' cleanup
+run 'sleep 1; echo x >buggy' cleanup
 unset LOOK_OUT FIX_DO LOOK_DO
 want "clean after one repair, with the earlier finding in the prompt only" "grep -q 'Nothing found' '$HUB/body' && grep -q '1 repair, no Important findings' '$HUB/body' && grep -q 'Important): bug' '$HUB/review-prompt' && ! grep -q 'Important): bug' '$HUB/body'"
 want "the agent hears how long it has" "grep -q 'You have 60 minutes' '$HUB/prompt'"
 want "the Important finding and kept fix are recorded" 'recorded "cleanup  opened yes yes"'
+want "first agent time includes its wait" '[ "$(tail -n 1 "$runs" | cut -f6)" -ge 1 ]'
+want "review time includes the follow-up after the repair" '[ "$(tail -n 1 "$runs" | cut -f7)" -ge 1 ]'
+want "total time includes both waits" '[ "$(tail -n 1 "$runs" | cut -f5)" -ge 2 ]'
 want "Important finding triggers one fix pass and re-runs check before PR" "[ \$code = 0 ] && [ -f '$HUB/created' ] && [ \$(wc -l <'$HUB/fix-calls') -eq 1 ] && [ \$(wc -l <'$HUB/check-runs') -eq 2 ] && git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -q fixed.txt"
 export LOOK_OUT='Important: first bug'
 export LOOK_DO='
@@ -252,6 +255,7 @@ LAST='Important: third bug'; again
 want "still open after two repairs" "[ \$(wc -l <'$HUB/fix-calls') -eq 2 ] && [ \$(wc -l <'$HUB/looks') -eq 3 ] && grep -q 'third bug' '$HUB/body' && grep -q '2 repairs, Important findings are still open' '$HUB/body'"
 FIX_DO='if [ -f first ]; then touch red; else touch first; fi'; again
 want "a red second repair keeps the first" "has 'check.sh is red' && grep -q 'second bug' '$HUB/body' && grep -q '1 repair, Important findings are still open' '$HUB/body' && git -C '$tmp/remote.git' cat-file -e upkeep/cleanup:first && ! git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx red"
+want "a discarded second repair still counts the first" 'recorded "cleanup  opened yes yes"'
 FAIL=1; again
 want "a failed second look keeps the repair" "grep -q 'nobody has looked' '$HUB/body' && grep -q '1 repair' '$HUB/body' && [ \$(wc -l <'$HUB/fix-calls') -eq 1 ] && git -C '$tmp/remote.git' cat-file -e upkeep/cleanup:first"
 unset LOOK_DO LOOK_OUT FIX_DO FAIL LAST
