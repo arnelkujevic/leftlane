@@ -34,7 +34,7 @@ for f in task bug epic; do cp -p <kit>/.github/ISSUE_TEMPLATE/$f.yml .github/ISS
 git remote set-head origin -a   # if there is a remote: the hooks protect its default branch
 ```
 
-Only if I opt in and the path is absent, copy `<kit>/.agents/review.md` to `.agents/review.md`. Preserve any existing review file. If I decline or require isolation, arrange manual review. If the default branch already enables automated review, do not run upkeep until an approved change has disabled it there.
+Only if I opt in and the path is absent, copy `<kit>/.agents/review.md` to `.agents/review.md`. Preserve any existing review file. If I decline or require isolation, arrange manual review. In that case, if the default branch already enables automated review, wait for an approved change to disable it there before running upkeep.
 
 Then for the agents I use, merged into what is there. Keep every setting that exists, such as `env`. Broad old allow rules such as `Bash(git push *)` go, because they let a forced push through without asking. Add the deny rules last, in one edit, so that they do not block the setup. If one has to go, show me each line you removed:
 
