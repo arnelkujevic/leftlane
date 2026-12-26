@@ -139,6 +139,7 @@ has_important() {
     exit(/^\W*(?:\d+[.)]\W*)?Important\b|[\[(`*]Important\b/m ? 0 : 1);
   ' "$1"
 }
+comments_failed() { echo "cannot read comments on $1 #$2" >&2; exit 2; }
 cap() {
   cat >"$1.raw"
   if [ "$(wc -c <"$1.raw" | tr -d ' ')" -gt 16000 ]; then
@@ -194,7 +195,7 @@ if [ -z "$DRY" ]; then
         echo "still red after three repairs, have a look: #$pr"; continue
       fi
     fi
-    said=$(gh pr view "$pr" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"")
+    said=$(gh pr view "$pr" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"" 2>/dev/null) || comments_failed "pull request" "$pr"
     case $said in Question:*) continue ;; esac
     red=$pr branch=$head start=origin/$head title=$label pr_kind=$kind; break
   done 3<"$tmp/red"
@@ -253,8 +254,9 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
   for i in $candidates; do
     open=$(gh pr list --head "ticket/$i" --state open --json number --jq '.[].number') || exit 2
     [ -z "$open" ] || { skip "already has an open pull request"; continue; }
-    gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | .[]" | cap "$tmp/comments"
-    last_comment=$(gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"")
+    gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | .[]" >"$tmp/issue-comments" 2>/dev/null || comments_failed issue "$i"
+    cap "$tmp/comments" <"$tmp/issue-comments"
+    last_comment=$(gh issue view "$i" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"" 2>/dev/null) || comments_failed issue "$i"
     case $last_comment in Question:*) skip "waiting for my answer"; continue ;; esac
     waits=$(gh api "repos/{owner}/{repo}/issues/$i" --jq '[.sub_issues_summary.total // 0, .issue_dependencies_summary.blocked_by // 0] | join(" ")') || exit 2
     split=$git_dir/upkeep-split-$i # left by a run that broke off
@@ -311,9 +313,27 @@ cd "$tmp/w" || exit 2
 git add -A
 check_secrets
 if ! git diff --cached --quiet; then
-  msg=$(perl -ne 'if (/\S/) { s/^\s+|\s+$//g; print substr($_, 0, 72); last }' "$tmp/answer")
-  if [ -z "$msg" ]; then msg=$title
-  elif [ -n "$red" ]; then msg="$title: $msg"; fi
+  if [ -n "$issue" ]; then
+    msg=$(printf '%s' "$title" | perl -CS -ne 'print substr($_, 0, 72)')
+  else
+    msg=$(RED="$red" perl -CS -ne '
+      s/^\s+|\s+$//g;
+      if (!length || (!$ENV{RED} && /^#{1,6}(?:\s|$)/)) {
+        last if defined $first;
+        next;
+      }
+      # An underline turns the whole preceding paragraph into a heading.
+      if (defined $first && /^(?:=+|-+)$/) {
+        undef $first;
+        next;
+      }
+      $first //= $_;
+      last if $ENV{RED};
+      END { print substr($first, 0, 72) if defined $first }
+    ' <"$tmp/answer")
+    if [ -z "$msg" ]; then msg=$title
+    elif [ -n "$red" ]; then msg="$title: $msg"; fi
+  fi
   git commit -q --no-verify -m "$msg" || exit 1
 fi
 if [ "$(git rev-parse HEAD)" = "$from" ]; then
