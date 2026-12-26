@@ -1,9 +1,12 @@
 #!/bin/sh
-# Updates unchanged Leftlane defaults in a project while keeping project edits.
-#
-#   sh update.sh <project>    updates unchanged files from this kit and refreshes .agents/installed
-#
-usage() { sed -n '2,4s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() {
+  cat <<'EOF'
+Updates unchanged Leftlane defaults in a project while keeping project edits.
+
+  sh update.sh <project>    updates unchanged files from this kit and refreshes .agents/installed
+EOF
+  exit 2
+}
 [ -n "$1" ] || usage
 here=$(cd "$(dirname "$0")" && pwd) || exit 2
 project=$(cd "$1" && pwd) || exit 2
