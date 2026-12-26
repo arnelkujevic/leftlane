@@ -9,6 +9,8 @@ git init -q --bare -b trunk "$tmp/remote.git"; git clone -q "$tmp/remote.git" "$
 git checkout -q -B trunk; mkdir scripts; cp -R "$here/.agents" .; cp -p "$here"/scripts/* scripts/; rm scripts/try.sh
 perl -e 'print "unrelated-fixture-data\n" x 4096' >unrelated.txt
 echo optional-snippet-fixture >SNIPPETS.md
+cleanup_marker="project-cleanup-$$"
+printf '\n%s\n' "$cleanup_marker" >>.agents/cleanup.md
 echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT" ] && { [ -z "$CHECK_LOG" ] || echo run >>"$CHECK_LOG"; }' >scripts/check.sh; git add .; git commit -qm base; git push -q origin trunk; git remote set-head origin -a >/dev/null
 
 # gh: issues/<n> holds title and body, issues/<n>.comments one JSON list, open/<branch> an open pull request
@@ -80,7 +82,7 @@ want "a change becomes a draft" "[ \$code = 0 ] && grep -q -- --draft '$HUB/crea
 want "one header and one row for the draft" '[ "$(wc -l <"$runs")" -eq 2 ] && recorded "cleanup  opened no none"'
 want "runs counts the draft" 'sh scripts/upkeep.sh runs | grep -q "^1 runs, 1 opened, 0 Important found, 0 repairs kept, median [0-9]* seconds$"'
 want "the commit subject comes from the agent's answer" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -q 'Took out dead code'"
-want "the agent gets the text from .agents" "grep -q 'the one cleanup' '$HUB/prompt'"
+want "the agent gets .agents/cleanup.md" 'grep -Fxq "$cleanup_marker" "$HUB/prompt"'
 want "the own checkout is untouched" "[ -z \"\$(git status --porcelain)\" ] && [ \$(git worktree list | wc -l) -eq 1 ]"
 run 'echo x >new; echo "### Blocked on me"; echo; echo "Removed unused files"' cleanup
 want "cleanup skips headings and blank lines" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Removed unused files'"
