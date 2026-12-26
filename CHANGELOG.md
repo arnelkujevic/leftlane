@@ -2,6 +2,11 @@
 
 What changes for people who use Leftlane, newest first. Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new minor version may change what the setup copies.
 
+## Unreleased
+
+- The setup gives each rule it keeps in `AGENTS.md` a short reason.
+- `verify.sh` also finds processes left behind by a check where `ps` is not allowed, such as in the sandbox of Codex.
+
 ## 0.2.0, 2026-12-26
 
 Update an installed setup with `sh <kit>/update.sh .`, where `<kit>` is a fresh copy of this repository. It replaces only the files your project has not changed, names the ones it kept, and adds no new ones. Look at the diff, then commit it.
