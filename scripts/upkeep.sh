@@ -159,7 +159,7 @@ fit_issue_body() {
   perl -e '
     my ($budget, $in, $out, $num) = @ARGV;
     open my $fh, "<:raw", $in or die "$in: $!";
-    local $/;
+    undef $/;
     my $body = <$fh>;
     close $fh;
     $body //= "";
