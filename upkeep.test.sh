@@ -59,9 +59,11 @@ if [ -f "$HUB/bytes" ]; then
   wc -c <"$input" >>"$HUB/bytes"
 fi
 case "$1" in
-*"git diff "*) echo "$1" >"$HUB/review-prompt"; [ -z "$LOOK_FAIL" ] || { echo "review broke" >&2; exit 1; }; echo z >looked; eval "$LOOK_DO"; echo "${LOOK_OUT:-Found: line 3}"; exit ;;
-*"Important findings from this review"*) echo "$1" >"$HUB/fix-prompt"; echo run >>"$HUB/fix-calls"; eval "$FIX_DO"; exit ;;
+*"git diff "*) [ ! -f "$HUB/roles" ] || echo reviewer >>"$HUB/roles"; echo "$1" >"$HUB/review-prompt"; [ -z "$LOOK_FAIL" ] || { echo "review broke" >&2; exit 1; }; echo z >looked; eval "$LOOK_DO"; echo "${LOOK_OUT:-Found: line 3}"; exit ;;
+*"Important findings from this review"*) [ ! -f "$HUB/roles" ] || echo fix >>"$HUB/roles"; echo "$1" >"$HUB/fix-prompt"; echo run >>"$HUB/fix-calls"; eval "$FIX_DO"; exit ;;
+*"Plan this task:"*) [ ! -f "$HUB/roles" ] || echo planner >>"$HUB/roles"; echo "Plan: write failing test, then fix"; exit ;;
 esac
+[ ! -f "$HUB/roles" ] || echo writer >>"$HUB/roles"
 echo "$1" >"$HUB/prompt"; eval "$DO"
 A
 chmod +x "$tmp"/bin/*
@@ -387,6 +389,39 @@ run 'echo "exit 0" >test_tautology.sh; echo "Add test"' cleanup
 want "also one that is called test_ in any language" "grep -q 'also passed on the base commit' '$HUB/body'"
 run 'echo "[ -f impl ]" >real.test.sh; echo x >impl; echo "Add feature with test"' cleanup
 want "a changed test that fails on the base commit has no warning" "[ \$code = 0 ] && [ -f '$HUB/body' ] && ! grep -q 'also passed on the base commit' '$HUB/body'"
+
+echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT" ] && { for f in *.test.sh; do [ ! -f "$f" ] || sh "$f" || { [ -z "$CHECK_LOG" ] || echo fail >>"$CHECK_LOG"; exit 1; }; done; [ -z "$CHECK_LOG" ] || echo pass >>"$CHECK_LOG"; }' >scripts/check.sh
+echo '[ -z "$AGENT$DRY$LIMIT" ] && [ "$(cat fee 2>/dev/null)" = 5 ] && { [ -z "$TRY_LOG" ] || echo pass >>"$TRY_LOG"; }' >scripts/try.sh
+git add scripts/check.sh scripts/try.sh; git commit -qm 'trace check and try'; git push -q origin trunk
+roles() { [ "$(paste -sd ' ' "$HUB/roles")" = "$1" ]; }
+trace_reset() { rm -f "$HUB"/input.* "$CHECK_LOG" "$TRY_LOG"; : >"$HUB/bytes"; : >"$HUB/roles"; }
+routine_do='cat <<\EOF >fee.test.sh
+[ "$(cat fee 2>/dev/null)" = 5 ]
+EOF
+! sh fee.test.sh && echo 5 >fee && sh fee.test.sh && echo "Set fee to 5"'
+CHECK_LOG=$HUB/check-runs TRY_LOG=$HUB/try-runs; export CHECK_LOG TRY_LOG
+trace_reset
+run "$routine_do" ticket 12
+want "routine ticket with review disabled uses one writer call and verifies outcome" "[ \$code = 0 ] && calls 1 && roles writer && [ \"\$(paste -sd ' ' '$CHECK_LOG')\" = 'pass fail' ] && [ \"\$(paste -sd ' ' '$TRY_LOG')\" = pass ] && grep -q -- --draft '$HUB/created' && grep -q 'head ticket/12 ' '$HUB/created' && grep -q 'Closes #12' '$HUB/body' && grep -q 'pushed: scripts/check.sh and scripts/try.sh\.' '$HUB/body' && ! grep -q 'Second look' '$HUB/body' && ! grep -q 'also passed on the base commit' '$HUB/body' && [ \"\$(git -C '$tmp/remote.git' show ticket/12:fee)\" = 5 ] && git -C '$tmp/remote.git' cat-file -e ticket/12:fee.test.sh && recorded 'ticket 12 opened off none'"
+cp "$here/.agents/review.md" .agents/; git add .agents/review.md; git commit -qm "Enable second look"; git push -q origin trunk
+export LOOK_OUT='Nothing found'
+trace_reset
+run "$routine_do" ticket 12
+want "routine ticket with clean review uses one writer and one reviewer" "[ \$code = 0 ] && calls 2 && roles 'writer reviewer' && [ \"\$(paste -sd ' ' '$CHECK_LOG')\" = 'pass fail' ] && [ \"\$(paste -sd ' ' '$TRY_LOG')\" = pass ] && grep -q -- --draft '$HUB/created' && grep -q 'head ticket/12 ' '$HUB/created' && grep -q 'Closes #12' '$HUB/body' && grep -q 'pushed: scripts/check.sh and scripts/try.sh\.' '$HUB/body' && grep -q 'Nothing found' '$HUB/body' && ! grep -q 'also passed on the base commit' '$HUB/body' && [ \"\$(git -C '$tmp/remote.git' show ticket/12:fee)\" = 5 ] && git -C '$tmp/remote.git' cat-file -e ticket/12:fee.test.sh && recorded 'ticket 12 opened no none'"
+git push -q origin --delete ticket/12
+trace_reset
+run 'echo "Question: Net or gross? I would take gross."' ticket 12
+want "author-only question stops after one writer call without publishing" "[ \$code = 0 ] && calls 1 && roles writer && [ ! -s '$CHECK_LOG' ] && [ ! -s '$TRY_LOG' ] && [ ! -f '$HUB/created' ] && ! on ticket/12 && grep -q '^Question: Net or gross?' '$HUB/commented' && recorded 'ticket 12 question off none'"
+perl -pe 'if (/sh "\$here\/agent" "\$prompt"/) { $_ = "(cd \"\$tmp/w\" && perl \"\$here/limit\" \"\${LIMIT:-3600}\" sh \"\$here/agent\" \"Plan this task: \$title\") >/dev/null 2>&1\n" . $_ }' scripts/upkeep.sh >scripts/upkeep-plan.sh
+trace_reset
+rm -f "$HUB/created" "$HUB/body" "$HUB/commented" "$HUB/prompt"
+export DO="$routine_do"
+out=$(sh scripts/upkeep-plan.sh ticket 12 2>&1); code=$?
+rm -f scripts/upkeep-plan.sh
+want "injected redundant planning call is caught even when outcome passes" "[ \$code = 0 ] && [ \"\$(paste -sd ' ' '$CHECK_LOG')\" = 'pass fail' ] && [ \"\$(paste -sd ' ' '$TRY_LOG')\" = pass ] && [ -f '$HUB/created' ] && [ \"\$(git -C '$tmp/remote.git' show ticket/12:fee)\" = 5 ] && ! calls 2 && ! roles 'writer reviewer' && calls 3 && roles 'planner writer reviewer'"
+unset LOOK_OUT CHECK_LOG TRY_LOG
+rm -f "$HUB/bytes" "$HUB/roles" "$HUB"/input.* "$HUB/check-runs" "$HUB/try-runs"
+git rm -qf .agents/review.md scripts/try.sh
 echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT" ]' >scripts/check.sh
 git commit -qam 'restore check.sh'; git push -q origin trunk
 

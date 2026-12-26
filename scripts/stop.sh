@@ -11,8 +11,85 @@ say() { # <key> <text>, plus stdin. As JSON, because it is the one form all of t
     $x =~ s/([\\"])/\\$1/g; $x =~ s/\n/\\n/g; $x =~ s/([\x00-\x1f])/sprintf "\\u%04x", ord $1/ge;
     print $k eq "reason" ? "{\"decision\":\"block\",\"reason\":\"$x\"}\n" : "{\"systemMessage\":\"$x\"}\n"' "$1" "$2"
 }
+excerpt() { # keeps <= 8000 bytes; if longer, keeps the first failure, a gap marker and the end
+  perl -e '
+    undef $/; my $raw = <STDIN>; my $max = 8000;
+    if (length($raw) <= $max) { print $raw; exit 0; }
+    sub head_utf8 {
+      my ($s, $n) = @_; return $s if length($s) <= $n;
+      my $c = $n;
+      $c-- while $c > 0 && $c > $n - 4 && (ord(substr($s, $c, 1)) & 0xc0) == 0x80;
+      substr($s, 0, $c);
+    }
+    sub tail_utf8 {
+      my ($s, $n) = @_; return $s if length($s) <= $n;
+      my $i = length($s) - $n;
+      $i++ while $i < length($s) && $i < length($s) - $n + 4 && (ord(substr($s, $i, 1)) & 0xc0) == 0x80;
+      substr($s, $i);
+    }
+    sub fail_pos {
+      my ($l) = @_;
+      (my $c = $l) =~ s/\e\[[0-9;]*[A-Za-z]//g;
+      return -1 if $c =~ /^\s*(?:ok\s|PASS\b|(?:✓|✔)\s)/;
+      for my $re (
+        qr/^\s*(?:(?:FAIL(?:ED|URE)?|ERROR|FATAL)\b(?!\s*[:=]\s*0(?:\s*[,;)]|\s*$))|WRONG\b|not ok\b|---\s*FAIL\b|(?:✕|✖|✗|✘|×)\s|E\s{2,})/,
+        qr/\b(?:AssertionError|Assertion\s+failed|assertion\b[^\n]*\bfailed|Traceback \(most recent call last\)|panicked at|panic:|[A-Za-z0-9_.]*Exception:|(?:FAIL|FAILED|FAILURE|ERROR|FATAL):(?!\s*0(?:\s*[,;)]|\s*$))|(?:error|fatal)(?:\[[^\]]+\])?:(?!\s*0(?:\s*[,;)]|\s*$)))/,
+      ) {
+        if ($l =~ $re) { return $-[0]; }
+        if ($c =~ $re) { return 0; }
+      }
+      if ($c =~ /\bFAILED\s*$/ && $c !~ /(?:^|\s)0\s+FAILED\s*$/) {
+        return $l =~ /\bFAILED\s*$/ ? $-[0] : 0;
+      }
+      return -1;
+    }
+    my @lines = split /(?<=\n)/, $raw;
+    my ($off, $hit, $hit_off, $hit_pos, @offs) = (0, undef, 0, 0);
+    for my $i (0 .. $#lines) {
+      $offs[$i] = $off;
+      my $p = fail_pos($lines[$i]);
+      if ($p >= 0) { $hit = $i; $hit_off = $off; $hit_pos = $p; last; }
+      $off += length($lines[$i]);
+    }
+    if (!defined $hit) {
+      my $tail = tail_utf8($raw, $max - 40);
+      $tail =~ s/\A[^\n]*\n// if length($tail) < length($raw) && $tail =~ /\n./s;
+      my $om = length($raw) - length($tail);
+      print "... [omitted $om bytes] ...\n" . $tail;
+      exit 0;
+    }
+    my $start = $hit_off;
+    for (my $j = $hit - 1; $j >= 0 && $j >= $hit - 2; $j--) {
+      last if ($hit_off - $offs[$j]) > 500;
+      $start = $offs[$j];
+    }
+    if (length($lines[$hit]) > 3900 && $hit_pos > 1800) {
+      $start = $hit_off + $hit_pos - 200;
+      $start = $hit_off if $start < $hit_off;
+      $start++ while $start < length($raw) && (ord(substr($raw, $start, 1)) & 0xc0) == 0x80;
+    }
+    my $lead = $start > 0 ? "... [omitted $start bytes] ...\n" : "";
+    my $rest = substr($raw, $start);
+    if (length($lead) + length($rest) <= $max) {
+      print $lead . $rest;
+      exit 0;
+    }
+    my $avail = $max - length($lead) - 45;
+    my $hmax = int($avail / 2);
+    my $tmax = $avail - $hmax;
+    my $head = head_utf8($rest, $hmax);
+    my $min_end = ($hit_off + length($lines[$hit])) - $start;
+    if ($min_end <= length($head) && $head =~ /\A(.*\n)/s && length($1) >= $min_end) {
+      $head = $1;
+    }
+    my $tail = tail_utf8($raw, $tmax);
+    $tail =~ s/\A[^\n]*\n// if length($tail) < length($raw) && $tail =~ /\n./s;
+    my $om = (length($raw) - length($tail)) - ($start + length($head));
+    my $gap = ($head =~ /\n\z/ ? "" : "\n") . "... [omitted $om bytes] ...\n";
+    print $lead . $head . $gap . $tail;
+  '
+}
 
-# The default branch, whatever it is called
 for main in origin/HEAD origin/main origin/master; do git rev-parse -q --verify "refs/remotes/$main" >/dev/null && break; done
 
 # Nothing to prove: all of it is on the default branch already, or it was green like this before
@@ -54,5 +131,5 @@ if [ $result = 124 ]; then why="$ran did not finish in $limit seconds and was st
 else why="$ran is red."; fi
 hint=''
 [ "$n" = 3 ] && hint=' Two fixes failed here. Before trying a third, state the assumption both shared and test whether it is true.'
-tail -n 80 "$log" | tail -c 8000 | say reason "$why$hint If the check itself is wrong or something is out of your reach, do not work around it, say what blocks you. Its last output:
+excerpt <"$log" | say reason "$why$hint If the check itself is wrong or something is out of your reach, do not work around it, say what blocks you. Its output:
 "

@@ -29,10 +29,29 @@ want "third red try: asks about the shared assumption" 'is ".reason | contains(\
 stop two; want "another session has tries of its own" 'is ".decision == \"block\""'
 stop; want "after three tries: may stop, and says that it is red" 'is ".decision == null and (.systemMessage | contains(\"still red\"))"'
 perl -e 'print "line $_ " . ("x" x 110) . "\n" for 1..99; print "very last line\n"' >out
-stop trunc; want "red: long output is truncated and keeps the last line" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"very last line\"))"'
-rm red out; touch hang; began=$(date +%s); export CHECK_LIMIT=1; stop three
+stop trunc; want "red: long output without failure marker is truncated and keeps the last line" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"omitted\") and contains(\"very last line\"))"'
+perl -e 'print "setup ok\nFAIL  first_assertion: expected 200 got 500\n  detail line\n"; print "teardown $_ " . ("t" x 110) . "\n" for 1..90; print "final diagnostic: 1 failed\n"' >out
+stop buried; want "red: buried failing assertion before long teardown keeps command, first failure, gap marker and final diagnostic" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"scripts/check.sh\") and contains(\"FAIL  first_assertion: expected 200 got 500\") and contains(\"omitted\") and contains(\"final diagnostic: 1 failed\"))"'
+want "buried failure leaves no persistent log" '[ -z "$(find .git/agent-check -type f ! -name "tries-*" ! -name green)" ]'
+printf 'FAIL  short_assertion: expected 1 got 2\nfinal short diagnostic\n' >out
+stop short; want "red: short log is kept intact without a gap marker" 'is ".decision == \"block\" and (.reason | contains(\"FAIL  short_assertion: expected 1 got 2\") and contains(\"final short diagnostic\") and (contains(\"omitted\") | not))"'
+perl -e 'print "FAIL: single_line_assertion " . ("x" x 9500) . " single_line_end"' >out
+stop oneline; want "red: single long line keeps first failure, gap marker and end within limit" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"FAIL: single_line_assertion\") and contains(\"omitted\") and contains(\"single_line_end\"))"'
+perl -e 'print "FAIL  utf8_assertion: üñîçødé\n"; print(("€" x 40) . "\n") for 1..90; print "utf8 final: 日本語\n"' >out
+stop utf8; want "red: long UTF-8 log stays valid UTF-8 and keeps first failure and final diagnostic" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"FAIL  utf8_assertion: üñîçødé\") and contains(\"omitted\") and contains(\"utf8 final: 日本語\"))"'
+perl -e 'print "installing NoException helper\ncompiling HttpException.java\n"; print "setup $_ " . ("s" x 110) . "\n" for 1..65; print "FAIL  real_bug: expected 1 got 2\n"; print "teardown $_ " . ("t" x 110) . "\n" for 1..90; print "final_diag\n"' >out
+stop exc; want "red: setup lines naming Exception do not hide the first real failure" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"FAIL  real_bug: expected 1 got 2\") and contains(\"omitted\") and contains(\"final_diag\"))"'
+perl -e 'print "✖ node_test_failure (1.2ms)\n"; print "teardown $_ " . ("t" x 110) . "\n" for 1..90; print "node final diag\n"' >out
+stop nodex; want "red: node --test heavy cross marker keeps first failure and final diagnostic" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"✖ node_test_failure\") and contains(\"omitted\") and contains(\"node final diag\"))"'
+perl -e 'print "AssertionError: expected 0 errors got 1\n"; print "teardown $_ " . ("t" x 110) . "\n" for 1..90; print "assert final diag\n"' >out
+stop zeroerr; want "red: AssertionError mentioning 0 errors is not masked by pass-summary guard" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"AssertionError: expected 0 errors got 1\") and contains(\"omitted\") and contains(\"assert final diag\"))"'
+perl -e 'print "--- FAIL: test handles no errors (0.01s)\n"; print "teardown $_ " . ("t" x 110) . "\n" for 1..90; print "go final diag\n"' >out
+stop noerr; want "red: --- FAIL mentioning no errors is not masked by pass-summary guard" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"--- FAIL: test handles no errors (0.01s)\") and contains(\"omitted\") and contains(\"go final diag\"))"'
+perl -e 'print "FAIL  before_hang: assertion failed\n"; print "teardown $_ " . ("t" x 110) . "\n" for 1..90; print "waiting before hang\n"' >out
+rm red; touch hang; began=$(date +%s); export CHECK_LIMIT=1; stop three
 want "a check that hangs is ended, and the agent told why" 'is ".reason | contains(\"did not finish in 1 seconds\")" && [ $(($(date +%s) - began)) -lt 10 ]'
-unset CHECK_LIMIT; rm hang
+want "a long hanging check keeps first failure, gap marker and final line within limit" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"scripts/check.sh\") and contains(\"FAIL  before_hang: assertion failed\") and contains(\"omitted\") and contains(\"waiting before hang\"))"'
+unset CHECK_LIMIT; rm hang out
 git update-ref refs/remotes/origin/main HEAD; rm file; before=$(runs)
 stop; want "nothing changed since main: no check" '[ -z "$a" ] && [ "$(runs)" = "$before" ]'
 echo '# easier' >>scripts/check.sh; stop
@@ -125,4 +144,29 @@ fake sk-proj- >token.txt; push; want "the push hook refuses an sk-proj- key" '[ 
 { printf 'a\000b\n'; fake ghp_; } >token.bin; push; want "and one in a binary file" '[ $code != 0 ] && printf "%s" "$a" | grep -q "a key in commit"'
 { pem '\n'; } >k; push; want "and a private key" '[ $code != 0 ] && printf "%s" "$a" | grep -q "a key in commit"'
 { printf 'a\000b'; pem '\0000x\n'; } >fine.bin; push; want "but not a binary file without one" '[ $code = 0 ]'
+
+# Regression tests for check.sh portable, templates, parity, and external_refs checks
+mkdir -p "$tmp/lint/scripts" "$tmp/lint/.agents" "$tmp/lint/.claude" "$tmp/lint/.githooks"
+cp -p "$here/scripts/check.sh" "$here/scripts/limit" "$tmp/lint/scripts/"
+cp -p "$here/.githooks/"* "$tmp/lint/.githooks/"
+cd "$tmp/lint" || exit 2
+git init -q -b main
+echo 'echo ok' >verify.test.sh
+for t in land stop upkeep; do cp verify.test.sh "$t.test.sh"; done
+printf '#!/bin/sh\nsed %s "s/a/b/" f\n' -i >scripts/agent
+echo 'leftlane leak' >.agents/note.md
+printf 'See https://example.com/tool\n' >AGENTS.md
+printf '#!/bin/sh\ngrep -E '\''^(a)$'\'' x\n' >scripts/stop.sh
+printf '#!/bin/sh\ntests='\''^a$'\''\ngate=$(git diff | grep -E '\''^(b)$'\'')\n' >scripts/upkeep.sh
+printf '#!/bin/sh\ntests='\''^b$'\''\n' >scripts/land.sh
+printf '{"permissions":{"deny":["Bash(git clean *)"]}}\n' >.claude/settings.json
+printf '{"permission":{"bash":{"*":"allow"}}}\n' >opencode.json
+git add -A
+a=$(sh scripts/check.sh 2>&1); code=$?
+want "check.sh portable catches GNU in-place sed" '[ $code != 0 ] && printf "%s" "$a" | grep -q "scripts/agent:2:"'
+want "check.sh templates catches repo leak" '[ $code != 0 ] && printf "%s" "$a" | grep -q "\.agents/note\.md:1:"'
+want "check.sh parity catches gate regex drift" '[ $code != 0 ] && printf "%s" "$a" | grep -q "gate-file regex differs"'
+want "check.sh parity catches TESTS regex drift" '[ $code != 0 ] && printf "%s" "$a" | grep -q "TESTS regex differs"'
+want "check.sh parity catches missing opencode deny rule" '[ $code != 0 ] && printf "%s" "$a" | grep -q "git clean \*"'
+want "check.sh external_refs catches external URL" '[ $code != 0 ] && printf "%s" "$a" | grep -q "https://example.com/tool"'
 exit $bad
