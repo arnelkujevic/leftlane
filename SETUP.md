@@ -57,7 +57,7 @@ Put `perl scripts/limit <seconds>` in front of a step that could hang. The stop 
 
 **`scripts/try.sh`** uses the project like a user: it starts the real program, does the most important thing once, shows the answer, stops what it started and fails if the answer is wrong. Then it does one thing that has to be refused, such as a wrong input, and fails if it goes through. For a library, a small program that uses it. It finds its tools the way `scripts/check.sh` does, because my shell may not have the PATH of yours. No real data, nothing outside. It uses a free port and a temporary folder, so that two copies can run at once.
 
-**Tools:** a command line program such as `gh` before an MCP server, because a server can cost tokens in every session. Take out servers nobody needs. For each that stays, `AGENTS.md` says what it is for.
+**Tools:** a command line program such as `gh` before an MCP server, because a server can cost tokens in every session. Take out servers nobody needs. For each that stays, a line in `AGENTS.md` such as "MCP server `name`: what it is for".
 
 **Second look:** before a pull request, a fresh agent reads the change and reports. It costs tokens each time. Ask me if I want it. If not, delete `.agents/review.md`.
 

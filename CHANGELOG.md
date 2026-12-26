@@ -12,17 +12,21 @@ Update an installed setup with `sh <kit>/update.sh .`, where `<kit>` is a fresh 
 - It gives important findings of the second look back to the agent once. If that fails, the change opens as it was, with the findings.
 - It locks a ticket, so that two runs do not take the same one. If splitting an epic breaks off, the next run goes on where it stopped.
 - It says in the pull request if changed tests also pass without the change, if the change touches what the ticket said not to touch, and if it touches what decides what passes.
+- If a ticket is red three times on your machine, it asks you what to do and waits for your answer.
 - It saves what went wrong to `.git/upkeep-last`, and keeps the last ten failures.
 - The setup copies a pull request template. For teams there is `.github/CODEOWNERS` for the files that decide what passes.
 
 ### Safer
 
-- Agents may not force a push, merge through `gh api` or run `git stash clear`. `--force-with-lease` stays allowed.
+- Agents may not force a push, merge through `gh api`, start `scripts/land.sh`, skip the hooks with `git commit -n` or run `git stash clear`. `--force-with-lease` stays allowed.
+- The push hook also finds OpenAI project keys, and keys in binary files.
+- `scripts/land.sh` leaves a pull request that empties a test or renames it to something like `.bak`.
 - `scripts/upkeep.sh` commits no files with names of secrets, such as `.env` or `*.pem`.
 - It reads `.agents/review.md` from the default branch, so that a branch cannot switch off its own review.
 - `scripts/upkeep.sh` and `scripts/land.sh` stop when the default branch is red on GitHub.
 - The stop hook and CI also run `scripts/try.sh`. The stop hook names more files that decide what passes, such as `AGENTS.md` and `CODEOWNERS`.
-- `verify.sh` checks more of the GitHub rules, that `AGENTS.md` has at most 30 lines and no folder tree, that CI runs `scripts/try.sh`, and for teams the code owners.
+- `verify.sh` no longer counts a workflow step in a comment, and wants a line in `AGENTS.md` for each MCP server that says what it is for.
+- It checks more of the GitHub rules, that `AGENTS.md` has at most 30 lines and no folder tree, that CI runs `scripts/try.sh`, and for teams the code owners.
 
 ### Changed
 
@@ -30,6 +34,8 @@ Update an installed setup with `sh <kit>/update.sh .`, where `<kit>` is a fresh 
 - The second look counts and tags its findings, and shows the command and output for each one.
 - After two failed fixes, the stop hook asks the agent which assumption both shared.
 - Long logs and texts are cut before they go to the agent. It also hears how many minutes it has.
+- When everything is green, the stop hook shows the last lines of `scripts/try.sh`. It also notices when a new file becomes executable or stops being it.
+- `verify.sh` names words such as MUST and NEVER in capitals in `AGENTS.md`.
 - The cleanup also looks for rules and scripts that nobody needs any more.
 
 ### Fixed

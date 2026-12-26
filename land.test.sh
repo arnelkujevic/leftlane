@@ -3,7 +3,7 @@
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
-unset CLAUDECODE CODEX_THREAD_ID GEMINI_CLI METHOD; export AGENT=none
+unset CLAUDECODE CODEX_THREAD_ID GEMINI_CLI OPENCODE METHOD; export AGENT=none
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 export WAIT=0 GH=$tmp/gh
 mkdir -p "$GH" "$tmp/bin"
@@ -81,6 +81,7 @@ want "nothing of a red one was pushed" "[ \"\$(git -C '$REMOTE' rev-parse b2)\" 
 want "your checkout is untouched" "[ \"\$(cat base)\" = mine ] && [ \"\$(git branch --show-current)\" = main ]"
 want "no worktree is left behind" "[ \"\$(git worktree list | wc -l)\" -eq 1 ]"
 want "an agent cannot start it" "! CLAUDECODE=1 sh '$here/scripts/land.sh' 5 >/dev/null 2>&1"
+want "nor can opencode" "OPENCODE=1 sh '$here/scripts/land.sh' 5 2>&1 | grep -q 'a person starts it'"
 git checkout -q -- base; pr 14 k 1
 want "exit 0 when all are merged" "METHOD=squash sh '$here/scripts/land.sh' 14 >/dev/null 2>&1 && [ \"\$(cat '$GH/14/merged')\" = --squash ]"
 pr 15 tests/one.sh 2; git checkout -q b15; git mv tests/two.sh tests/three.sh; git commit -qm "Moves a test"; git push -q origin b15 2>/dev/null; git checkout -q main
@@ -88,6 +89,12 @@ pr 16 l 2; git checkout -q b16; git rm -q tests/two.sh; git commit -qm "Deletes 
 out=$(sh "$here/scripts/land.sh" 16 15 2>&1)
 want "a deleted test is left" "! merged 16 && has '#16: takes tests away.*tests/two.sh'"
 want "changed tests are merged, but named" "merged 15 && has '#15, changed existing tests.*tests/one.sh tests/three.sh'"
+git fetch -q origin; git reset -q --hard origin/main
+pr 29 tests/one.sh ' '
+pr 30 p 1; git checkout -q b30; git mv tests/three.sh tests/three.sh.bak; git commit -qm "Switches a test off"; git push -q origin b30 2>/dev/null; git checkout -q main
+out=$(sh "$here/scripts/land.sh" 29 30 2>&1)
+want "an emptied test is left" "! merged 29 && has '#29: takes tests away.*tests/one.sh'"
+want "a test with another ending is left" "! merged 30 && has '#30: takes tests away.*tests/three.sh'"
 out=$(sh "$here/scripts/land.sh" 24 25 27 2>&1)
 want "a changed AGENTS.md is left" "! merged 24 && has '#24: changes what decides.*AGENTS.md'"
 want "a changed CODEOWNERS is left" "! merged 25 && has '#25: changes what decides.*docs/CODEOWNERS'"

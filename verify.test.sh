@@ -169,9 +169,9 @@ mistake "scripts/try.sh: using|MCP: AGENTS.md does not say what these are for: c
   echo "exit 1" >scripts/try.sh
   echo "{\"mcpServers\":{\"shop\":{}}}" >.mcp.json; echo "[mcp_servers.codexserver]" >>.codex/config.toml
   change "s/--since=/--until=/; s/git reset -q --hard .*/git add -A; git commit -qm x/" scripts/upkeep.sh'
-mistake "cleanup: a trial run|Claude: deny rules missing: Bash(git push --force)|opencode: work that cannot" '
+mistake "cleanup: a trial run|Claude: deny rules missing: Bash(git commit -n), Bash(sh scripts/land.sh*), Bash(git push --force)|opencode: work that cannot" '
   change "/git commit/d" scripts/upkeep.sh
-  edit "del(.permissions.deny[] | select(. == \"Bash(git push --force)\"))" .claude/settings.json
+  edit "del(.permissions.deny[] | select(. == \"Bash(git push --force)\" or . == \"Bash(git commit -n)\" or . == \"Bash(sh scripts/land.sh*)\"))" .claude/settings.json
   edit "del(.permission.bash[\"git push --force\"])" opencode.json'
 mistake "CLAUDE.md loads|no .env file is in git|workflow runs scripts/check.sh|workflow runs scripts/try.sh|workflow has read-only|workflow has a timeout|workflow has no if|actions are pinned|Claude: deny rules missing: Bash(git clean *)|Claude: commands run in the sandbox|Codex: commands run in the sandbox|Codex: work that cannot|Gemini: reads AGENTS.md|opencode: work that cannot|.codex/hooks.json is not valid JSON" '
   echo hello >CLAUDE.md
@@ -189,7 +189,11 @@ mistake ".env and .env.local|Claude: no Stop hook|Codex: no Stop hook|Gemini: no
   for f in .claude/settings.json .codex/hooks.json .gemini/settings.json; do edit "del(.hooks.Stop, .hooks.AfterAgent)" $f; done
   printf "#!/bin/sh\nexit 0\n" >.githooks/pre-push'
 mistake "Codex says done on red" 'edit ".hooks.Stop[0].hooks[0].command=\"sh /nowhere/stop.sh\"" .codex/hooks.json'
-mistake "Claude says done on red" 'change "s/decision/decided/" scripts/stop.sh'
+mistake "workflow runs scripts/check.sh|workflow runs scripts/try.sh|MCP: AGENTS.md does not say what these are for: git git.evil|AGENTS.md has a directory tree|Claude says done on red" '
+  change "s/- run:/# &/" .github/workflows/check.yml
+  echo "{\"mcpServers\":{\"git\":{}}}" >.mcp.json; echo "[mcp_servers.\"git.evil\"]" >>.codex/config.toml
+  printf "\nNever break git history.\n\n  src/\n    refund.js\n" >>AGENTS.md
+  change "s/decision/decided/" scripts/stop.sh'
 mistake "after three tries it may stop" 'change "s/-gt 3/-gt 99/" scripts/stop.sh'
 mistake "a change after green" 'change "s/git ls-files -o --exclude-standard -z/true/" scripts/stop.sh'
 mistake "node hangs: the agent is not sent back" 'change "s/^if \[ .result = 124.*/[ \$result != 124 ] || exit 0; &/" scripts/stop.sh'
@@ -208,9 +212,13 @@ look() { verify "$m" >"$out" 2>&1; }
 
 # Not mistakes, so they must not be reported as one
 only_claude() {
-  copy claude; rm -r .codex .gemini; sh "$here/snapshot.sh" .; echo "# mine" >>scripts/agent; git add -A; git commit -qm "Only Claude"; look
+  copy claude; rm -r .codex .gemini; sh "$here/snapshot.sh" .; echo "# mine" >>scripts/agent
+  echo '{"mcpServers":{"shop":{}}}' >.mcp.json; printf '\nYou MUST ask first.\nThe MCP server `shop` looks up orders.\n' >>AGENTS.md
+  git add -A; git commit -qm "Only Claude"; look
   finds "an agent nobody uses is not a mistake" '^ +Codex is not set up'
   finds "a file the project changed is named, not blocked" "^clear  *snapshot: Leftlane .*, changed by this project: scripts/agent"
+  finds "capitals that shout are said" '^your turn  *AGENTS.md shouts: MUST$'
+  finds "and an MCP server with its reason is fine" '^clear  *MCP: no server without'
   finds "and nothing else is one" '^0 blocked'
   finds "no repository on GitHub: said" '^your turn  *GitHub: there is no repository'
 }

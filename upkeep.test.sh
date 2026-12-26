@@ -124,6 +124,12 @@ mkdir -p .git/upkeep-lock-ticket-12; echo 999999 >.git/upkeep-lock-ticket-12/pid
 run 'echo x >fee12; echo "Fee 12"' ticket
 want "a stale ticket lock is reclaimed" "[ \$code = 0 ] && grep -q 'head ticket/12 --title Fee is wrong' '$HUB/created' && grep -q 'Closes #12' '$HUB/body' && [ ! -d .git/upkeep-lock-ticket-12 ]"
 rm -rf .git/upkeep-lock-ticket-12 "$i/13" "$i/13.comments"
+for n in 1 2; do run 'touch red' ticket; done
+want "red here twice: no question yet" "[ \$code = 1 ] && [ ! -f '$HUB/commented' ]"
+run 'touch red' ticket; want "red here three times: asks you, and the ticket waits" "[ \$code = 1 ] && grep -q '^Question: .*three times' '$HUB/commented'"
+run 'touch red' ticket; run 'echo x >fee' ticket; run 'touch red' ticket; run 'touch red' ticket
+want "a green one in between starts the count again" "[ ! -f '$HUB/commented' ]"
+run 'echo x >fee' ticket
 run 'printf "Task: A\n### Done when\na\nTask: B\nno end\n"' ticket
 want "a task without an end: nothing is created" "[ \$code = 1 ] && has 'without' && [ ! -f '$HUB/made' ]"
 run 'printf "Three parts\nTask: Read \"it\"\n### Done when\na\nTask: Write it\n### Done when\nb\n"' ticket

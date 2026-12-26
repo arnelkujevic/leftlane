@@ -92,6 +92,13 @@ cap() {
   fi
   rm -f "$1.raw"
 }
+# A ticket that stays red would cost tokens in every run, so the third time it becomes a question
+red_here() {
+  [ -z "$DRY" ] && [ -n "$issue$red" ] || return 0
+  echo red >>"$reds"; [ "$(wc -l <"$reds" | tr -d ' ')" -ge 3 ] || return 0
+  echo "Question: my change was red three times on this machine, so I stopped. What should I do differently? The output is in .git/upkeep-last." >"$tmp/body"
+  if [ -n "$red" ]; then gh pr comment "$red" --body-file "$tmp/body"; else gh issue comment "$issue" --body "$(cat "$tmp/body")"; fi && rm -f "$reds"
+}
 lock=''
 trap 'cd "$here/.."; [ -z "$lock" ] || rm -rf "$lock"; for d in w base; do git worktree remove --force "$tmp/$d" 2>/dev/null; done; git worktree prune; rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM
@@ -251,7 +258,9 @@ if [ "$(git rev-parse HEAD)" = "$from" ]; then
   exit
 fi
 # The check of a project must not see the settings of this script
-run_checks || exit 1
+reds=$git_dir/upkeep-red-$(echo "$branch" | tr / -)
+run_checks || { red_here; exit 1; }
+rm -f "$reds"
 : >"$tmp/look"
 if review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review" ]; then
   done=$(git rev-parse HEAD)

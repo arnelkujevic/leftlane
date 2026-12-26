@@ -11,13 +11,15 @@ tests() { # each prints "ok" for every test that passed. None is as bad as a fai
     (perl scripts/limit 240 sh $t.test.sh; echo $? >"$out/$t.code") >"$out/$t" 2>&1 &
   done
   wait
+  bad=0
   for t in verify land stop upkeep; do
     cat "$out/$t"
-    [ "$(cat "$out/$t.code")" = 0 ] && grep -q '^ok' "$out/$t" || { echo "$t.test.sh is red"; return 1; }
+    [ "$(cat "$out/$t.code")" = 0 ] && grep -q '^ok' "$out/$t" || { echo "$t.test.sh is red"; bad=1; }
   done
+  return $bad
 }
 keys() {
-  found=$(git ls-files -co --exclude-standard -z | xargs -0 grep -IlE '(ghp_|github_pat_|sk-ant-|AKIA)[A-Za-z0-9_-]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----')
+  found=$(git ls-files -co --exclude-standard -z | xargs -0 grep -alE '(ghp_|github_pat_|sk-ant-|sk-proj-|AKIA|xox[bp]-)[A-Za-z0-9_-]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----')
   [ -z "$found" ] && return 0
   printf '%s\n' "$found"
   echo "Fix: remove the key from tracked/new files; keep real keys in an ignored .env and use fake placeholders in tests."

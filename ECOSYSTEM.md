@@ -17,7 +17,7 @@ What Leftlane works with, and how far that has been tried, as of 24 December 202
 What you do once:
 
 - **Claude Code:** trust the folder.
-- **Codex:** trust the folder, and approve the hooks with `/hooks`. Until then Codex skips them without saying so.
+- **Codex:** trust the folder, and approve the hooks with `/hooks`. Until then Codex skips them without saying so. Its rules see only how a command starts, so they miss `git push origin main --force`.
 - **Gemini CLI:** trust the folder, and start it with `--sandbox`. A project cannot give it rules about commands.
 - **Grok Build:** it uses the files of Claude Code. Start it with `--always-approve` if it should not ask.
 - **opencode:** it is not sent back when tests fail. The push guard and the check on GitHub still hold, but the report stays blocked if it is your only agent.

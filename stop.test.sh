@@ -49,7 +49,12 @@ want "red try.sh: sent back, with the output" 'is ".decision == \"block\" and (.
 rm try_red; touch try_hang; began=$(date +%s); export CHECK_LIMIT=1; stop try2
 want "try.sh that hangs is ended, and the agent told why" 'is ".reason | contains(\"scripts/try.sh did not finish in 1 seconds\")" && [ $(($(date +%s) - began)) -lt 10 ]'
 unset CHECK_LIMIT; rm try_hang; stop try3
-want "green try.sh: may stop" '[ -z "$a" ] || is ".decision == null"'
+want "green try.sh: may stop, and its output is shown" 'is ".decision == null and (.systemMessage | contains(\"try failed\"))"'
+echo x >AGENTS.md; stop try4
+want "with a changed rule, both are said" 'is ".systemMessage | contains(\"try failed\") and contains(\"what decides that: AGENTS.md\")"'
+rm AGENTS.md; touch tool; chmod +x tool; stop mode; was=$(runs); chmod -x tool; stop mode
+want "a new file that is no longer executable: runs again" '[ "$(runs)" -gt "$was" ]'
+rm tool
 rm scripts/try.sh
 
 touch ../slow red
@@ -97,4 +102,21 @@ printf 'ghp_%s\n' '0123456789abcdef' >token.txt
 git add .
 a=$(sh scripts/check.sh 2>&1); code=$?
 want "check.sh prints Fix: hints for broken links and keys" '[ $code != 0 ] && printf "%s\n" "$a" | awk "/^== files with a key in them/{s=\"k\"; next} /^== links/{s=\"l\"; next} /^== /{s=\"\"} s==\"k\" && /Fix:/{k=1} s==\"l\" && /Fix:/{l=1} END{exit !(k && l)}"'
+
+# Written in two parts, so that this file does not look like one with a key
+fake() { printf '%s%s\n' "$1" 0123456789abcdefghij; }
+rm doc.md token.txt; git add -A
+for k in sk-proj- xoxb- xoxp- ghp_; do
+  fake $k >token.txt; a=$(sh scripts/check.sh 2>&1); want "check.sh finds a key that starts with $k" 'printf "%s" "$a" | grep -qx token.txt'
+done
+{ printf 'a\000b\n'; fake ghp_; } >token.txt; a=$(sh scripts/check.sh 2>&1)
+want "check.sh finds a key in a binary file" 'printf "%s" "$a" | grep -qx token.txt'
+rm token.txt; echo 'exit 1' >land.test.sh; echo 'echo nothing' >upkeep.test.sh; a=$(sh scripts/check.sh 2>&1)
+want "check.sh names every test file that is red" 'printf "%s" "$a" | grep -q "^land.test.sh is red" && printf "%s" "$a" | grep -q "^upkeep.test.sh is red"'
+
+git init -q --bare "$tmp/remote.git"; git commit -qm base; git remote add o "$tmp/remote.git"; git checkout -q -b topic
+push() { git add -A; git commit -q --no-verify -m x; a=$(git push o topic 2>&1); code=$?; git reset -q --hard HEAD~1; }
+fake sk-proj- >token.txt; push; want "the push hook refuses an sk-proj- key" '[ $code != 0 ] && printf "%s" "$a" | grep -q "a key in commit"'
+{ printf 'a\000b\n'; fake ghp_; } >token.bin; push; want "and one in a binary file" '[ $code != 0 ] && printf "%s" "$a" | grep -q "a key in commit"'
+printf 'a\000b\n' >fine.bin; push; want "but not a binary file without one" '[ $code = 0 ]'
 exit $bad

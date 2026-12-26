@@ -90,6 +90,7 @@ fi
 
 w=.github/workflows/check.yml
 if [ -f $w ]; then
+  grep -v '^[[:space:]]*#' $w >"$tmp/workflow.yml"; w=$tmp/workflow.yml # a step in a comment does not run
   part "workflow runs scripts/check.sh" "grep -q 'scripts/check\.sh' $w"
   part "workflow runs scripts/try.sh" "grep -q 'scripts/try\.sh' $w"
   part "workflow runs on pull requests" "grep -q 'pull_request' $w && ! grep -q 'pull_request_target' $w"
@@ -128,8 +129,8 @@ if [ -f opencode.json ]; then
 fi
 # Every session pays for these, so each has to have a reason
 servers=$({ for f in .mcp.json .claude/settings.json .gemini/settings.json opencode.json; do jq -r '(.mcpServers // .mcp // {}) | keys[]' "$f"; done
-  sed -n 's/^\[mcp_servers\.\([^].]*\).*/\1/p' .codex/config.toml .grok/config.toml; } 2>/dev/null | tr -d '"' | sort -u)
-unnamed=$(echo "$servers" | while IFS= read -r s; do [ -z "$s" ] || grep -qF -- "$s" AGENTS.md || printf ' %s' "$s"; done)
+  perl -ne 'print $1 // $2, "\n" if /^\[mcp_servers\.(?:"([^"]+)"|([^].\s]+))/' .codex/config.toml .grok/config.toml; } 2>/dev/null | LC_ALL=C sort -u)
+unnamed=$(echo "$servers" | while IFS= read -r s; do [ -z "$s" ] || S=$s perl -ne '$found = 1 if /mcp|server/i && /(?<![\w.-])\Q$ENV{S}\E(?![\w-])/; END { exit !$found }' AGENTS.md || printf ' %s' "$s"; done)
 if [ -n "$unnamed" ]; then fail "MCP: AGENTS.md does not say what these are for:$unnamed"; else ok "MCP: no server without a reason"; fi
 [ -n "$agents" ] || fail "no agent is set up"
 case $(uname) in
@@ -182,7 +183,7 @@ fi
 fresh
 if ! limited "${LIMIT:-600}" sh scripts/try.sh; then fail "scripts/try.sh: using the project fails" "$tmp/out"
 elif [ ! -s "$tmp/out" ]; then fail "scripts/try.sh: shows nothing"
-else ok "scripts/try.sh: the project was used, look if this is really it"; tail -n 3 "$tmp/out" | sed 's/^/           /'; fi
+else ok "scripts/try.sh: the project was used, look if it really runs it, and tries something that has to be refused"; tail -n 3 "$tmp/out" | sed 's/^/           /'; fi
 
 fresh; printf 'ghp_%s\n' "$(printf '%036d' 0 | tr 0 a)" >"$c/verify-leak.txt"
 if check; then fail "token in a new file: check stayed green"
@@ -253,7 +254,11 @@ done
 echo "== AGENTS.md"
 fresh
 [ ! -f "$c/AGENTS.md" ] || [ "$(wc -l < "$c/AGENTS.md")" -le 30 ] || fail "AGENTS.md is over 30 lines"
-if grep -Eq '(├──|└──|\|-- |`-- )' "$c/AGENTS.md" 2>/dev/null; then fail "AGENTS.md has a directory tree"; else ok "AGENTS.md has no directory tree"; fi
+# Drawn with lines, or a folder with deeper lines below it
+if perl -ne '$tree = 1 if /├──|└──|\|-- |`-- /; if (/^```/) { $code = !$code; undef $deep } next if $code;
+  /^([ \t]*)(?:[-*] )?\S+\/\s*$/ ? ($deep = length $1) : (/^([ \t]*)\S/ && defined $deep && (length $1 > $deep ? $tree = 1 : undef $deep)); END { exit !$tree }' "$c/AGENTS.md" 2>/dev/null; then fail "AGENTS.md has a directory tree"; else ok "AGENTS.md has no directory tree"; fi
+shouts=$(perl -ne '$code = !$code if /^```/; next if $code; $w{$1} = 1 while /\b(IMPORTANT|MUST|CRITICAL|ALWAYS|NEVER)\b/g; END { print join " ", sort keys %w }' "$c/AGENTS.md" 2>/dev/null)
+[ -z "$shouts" ] || you "AGENTS.md shouts: $shouts"
 # Every line in a sh block is a command that has to work in a fresh clone
 awk '/^```sh/ { on = 1; next } /^```/ { on = 0 } on && NF && !/^#/' "$c/AGENTS.md" >"$tmp/commands" 2>/dev/null
 [ -s "$tmp/commands" ] || fail "AGENTS.md has no commands in a sh block"

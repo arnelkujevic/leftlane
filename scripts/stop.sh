@@ -17,16 +17,17 @@ for main in origin/HEAD origin/main origin/master; do git rev-parse -q --verify 
 
 # Nothing to prove: all of it is on the default branch already, or it was green like this before
 [ -n "$(git status --porcelain)" ] || ! git merge-base --is-ancestor HEAD "refs/remotes/$main" 2>/dev/null || exit 0
-tree() { { git rev-parse HEAD; git diff --binary --no-ext-diff HEAD; git ls-files -o --exclude-standard -z | xargs -0 cksum; } 2>&1 | git hash-object --stdin; }
+tree() { { git rev-parse HEAD; git diff --binary --no-ext-diff HEAD; git ls-files -o --exclude-standard -z | xargs -0 cksum
+  git ls-files -o --exclude-standard -z | xargs -0 perl -e 'printf "%o ", (lstat)[2] // 0 for @ARGV'; } 2>&1 | git hash-object --stdin; }
 now=$(tree)
 [ "$now" != "$(cat "$state/green" 2>/dev/null)" ] || exit 0
 
-log=$(mktemp) && step=$(mktemp) || exit 1
-trap 'rm -f "$log" "$step"' EXIT
+log=$(mktemp) && step=$(mktemp) && used=$(mktemp) || exit 1
+trap 'rm -f "$log" "$step" "$used"' EXIT
 perl scripts/limit "$limit" sh -c '
   echo scripts/check.sh >"$1"; sh scripts/check.sh || exit $?
-  [ ! -f scripts/try.sh ] || { echo scripts/try.sh >"$1"; sh scripts/try.sh; }
-' _ "$step" >"$log" 2>&1 </dev/null
+  [ ! -f scripts/try.sh ] || { echo scripts/try.sh >"$1"; sh scripts/try.sh >"$2" 2>&1; r=$?; cat "$2"; exit $r; }
+' _ "$step" "$used" >"$log" 2>&1 </dev/null
 result=$?
 ran=$(cat "$step" 2>/dev/null); : "${ran:=scripts/check.sh}"
 if [ $result = 0 ]; then
@@ -34,13 +35,17 @@ if [ $result = 0 ]; then
   # Not forbidden, but nobody should have to find it in the diff
   gate=$({ git -c core.quotePath=false diff --no-renames --name-only "$main...HEAD"; git -c core.quotePath=false diff --no-renames --name-only HEAD; git -c core.quotePath=false ls-files -o --exclude-standard; } 2>/dev/null |
     grep -E '^(scripts/(check\.sh|try\.sh|stop\.sh|limit|agent|land\.sh|upkeep\.sh)$|(AGENTS\.md|CLAUDE\.md|CODEOWNERS|docs/CODEOWNERS|REVIEW\.md|opencode\.json)$|\.(github|githooks|agents|claude|codex|gemini)/)' | LC_ALL=C sort -u | paste -sd ' ' -)
-  [ -z "$gate" ] || say message "The check is green, but this branch changes what decides that: $gate" </dev/null
+  {
+    [ -z "$gate" ] || echo "The check is green, but this branch changes what decides that: $gate"
+    [ ! -s "$used" ] || { echo "scripts/try.sh used it and ended with:"; tail -n 5 "$used" | tail -c 1000; }
+  } >"$log"
+  [ ! -s "$log" ] || say message '' <"$log"
   exit 0
 fi
 echo try >>"$tries"
 n=$(wc -l <"$tries" | tr -d ' ')
 if [ "$n" -gt 3 ]; then
-  rm -f "$tries"
+  rm -f "$tries" # it can only be asked again after you wrote something, and then it gets three new tries
   say message "$ran is still red after three tries. This is not done." </dev/null
   exit 0
 fi

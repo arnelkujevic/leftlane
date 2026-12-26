@@ -15,7 +15,7 @@
 
 [ $# -gt 0 ] || { sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 2; }
 # Merging is a decision of a person. A request, not a lock: an agent can unset this.
-[ -z "$CLAUDECODE$CODEX_THREAD_ID$GEMINI_CLI" ] || { echo "land.sh merges, so a person starts it, not an agent."; exit 2; }
+[ -z "$CLAUDECODE$CODEX_THREAD_ID$GEMINI_CLI$OPENCODE" ] || { echo "land.sh merges, so a person starts it, not an agent."; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 export GIT_TERMINAL_PROMPT=0 # a question nobody sees would hang
 for t in git gh perl; do command -v $t >/dev/null || { echo "$t is missing"; exit 2; }; done
@@ -72,8 +72,14 @@ land() {
   [ -z "$locks" ] || { left "changes what decides what passes, read it and merge it yourself: $locks"; return 1; }
 
   # Making a test go away is the easiest way to make a check green
-  git diff --name-status "$onto...$head" >"$tmp/files"
-  gone=$(tests=$tests awk -F'\t' '$2 ~ ENVIRON["tests"] && (/^D/ || /^R/ && $3 !~ ENVIRON["tests"]) { print $2 }' "$tmp/files" | paste -sd ' ' -)
+  git -c core.quotePath=false diff --name-status "$onto...$head" >"$tmp/files"
+  # Deleted, moved out of the tests, given another ending such as .bak, or emptied
+  gone=$({
+    tests=$tests awk -F'\t' 'function end(f) { return f ~ /\.[^.\/]*$/ ? substr(f, match(f, /\.[^.\/]*$/)) : "" }
+      $2 ~ ENVIRON["tests"] && (/^D/ || /^R/ && ($3 !~ ENVIRON["tests"] || end($2) != end($3))) { print $2 }' "$tmp/files"
+    tests=$tests awk -F'\t' '/^M/ && $2 ~ ENVIRON["tests"] { print $2 }' "$tmp/files" |
+      while IFS= read -r f; do git cat-file -p "$head:$f" | grep -q '[^[:space:]]' || echo "$f"; done
+  } | paste -sd ' ' -)
   [ -z "$gone" ] || { left "takes tests away, read it and merge it yourself: $gone"; return 1; }
   changed=$(tests=$tests awk -F'\t' '/^[MR]/ && $2 ~ ENVIRON["tests"] { print $NF }' "$tmp/files" | paste -sd ' ' -)
 
