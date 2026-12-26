@@ -317,8 +317,9 @@ no_thread() { rule_off no_thread "without required_review_thread_resolution" '.r
 no_strict() { rule_off no_strict "without strict_required_status_checks_policy" '.rules | map(if .type == "required_status_checks" then .parameters.strict_required_status_checks_policy = false else . end)'; }
 no_delete() { rule_off no_delete "without deletion" '.rules | map(select(.type != "deletion"))'; }
 no_nff() { rule_off no_nff "without non_fast_forward" '.rules | map(select(.type != "non_fast_forward"))'; }
+(update_kit) >"$tmp/update_kit.log" 2>&1
 n=0
-for case in own_hooks signing color_always only_claude update_kit unknown_trunk trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff; do
+for case in own_hooks signing color_always only_claude unknown_trunk trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff; do
   n=$((n + 1)); ($case) >"$tmp/$case.log" 2>&1 &
   [ $((n % 4)) != 0 ] || wait
 done
