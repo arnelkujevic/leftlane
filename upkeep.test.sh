@@ -74,6 +74,9 @@ export DRY=1; run 'echo x >new' cleanup; unset DRY; want "dry run still works wh
 rm "$HUB/main-check"; touch "$HUB/main-fail"
 run 'echo x >new' cleanup; want "GitHub does not say how the default branch is: stops too" "[ \$code = 1 ] && has 'cannot read' && [ ! -f '$HUB/prompt' ]"
 rm "$HUB/main-fail"
+echo cancelled >"$HUB/main-check"
+run 'echo x >new' cleanup; want "a cancelled check on the default branch is not red: goes on" "[ \$code = 0 ] && [ -f '$HUB/created' ]"
+rm "$HUB/main-check"
 # export and unset: sh on macOS keeps "A=1 run" after the function, so every later test would be a trial run
 export DRY=1 LIMIT=9; run 'echo x >new' cleanup; unset DRY LIMIT; want "a trial run opens nothing, and the check does not see its settings" "[ \$code = 0 ] && has 'would open' && ! has getcwd && [ ! -f '$HUB/created' ] && grep -q 'This is an unattended dry run; nobody will answer questions\.' '$HUB/prompt'"
 run 'echo "All fine"' cleanup; want "nothing to do is said" "has 'nothing to do' && [ ! -f '$HUB/created' ]"
