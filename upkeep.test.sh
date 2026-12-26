@@ -77,10 +77,10 @@ want "the agent gets the text from .agents" "grep -q 'the one cleanup' '$HUB/pro
 want "the own checkout is untouched" "[ -z \"\$(git status --porcelain)\" ] && [ \$(git worktree list | wc -l) -eq 1 ]"
 run 'echo x >new; echo "### Blocked on me"; echo; echo "Removed unused files"' cleanup
 want "cleanup skips headings and blank lines" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Removed unused files'"
-run 'echo x >new; echo Summary; echo =======; echo; echo "Removed unused files"' cleanup
-want "cleanup skips underlined headings" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Removed unused files'"
-run 'echo x >new; echo "Summary of"; echo "the work"; echo ========; echo "Removed unused files"' cleanup
-want "cleanup skips multiline underlined headings" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Removed unused files'"
+run 'echo x >new; echo Summary; echo =======; echo; echo "Removed unused imports"' cleanup
+want "cleanup skips underlined headings" "[ \$code = 0 ] && [ -f '$HUB/created' ] && git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Removed unused imports'"
+run 'echo x >new; echo "Summary of"; echo "the work"; echo ========; echo "Deleted obsolete fixtures"' cleanup
+want "cleanup skips multiline underlined headings" "[ \$code = 0 ] && [ -f '$HUB/created' ] && git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Deleted obsolete fixtures'"
 run 'echo x >new; echo "# Summary"; echo' cleanup
 want "cleanup with only a heading uses the default title" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Upkeep: cleanup'"
 run 'echo y >new' cleanup; want "a second one after the first was closed" "[ \$code = 0 ] && [ -f '$HUB/created' ]"
