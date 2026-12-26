@@ -267,7 +267,12 @@ if ! git diff --cached --quiet; then
   else
     msg=$(RED="$red" perl -CS -ne '
       s/^\s+|\s+$//g;
-      next if !length || (!$ENV{RED} && /^#{1,6}(?:\s|$)/);
+      next unless length;
+      unless ($ENV{RED}) {
+        next if /^#{1,6}(?:\s|$)/;
+        my $underline = <STDIN>;
+        next if defined $underline && $underline =~ /^ {0,3}(?:=+|-+)\s*$/;
+      }
       print substr($_, 0, 72); last
     ' <"$tmp/answer")
     if [ -z "$msg" ]; then msg=$title
