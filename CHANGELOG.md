@@ -2,6 +2,10 @@
 
 What changes for people who use Leftlane, newest first. Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new minor version may change what the setup copies.
 
+## Unreleased
+
+- Gemini uses sandboxed auto_edit. Give each kept rule a brief reason. Verification detects surviving children when ps is unavailable.
+
 ## 0.2.0, 2026-12-26
 
 Update an installed setup with `sh <kit>/update.sh .`, where `<kit>` is a fresh copy of this repository. It replaces only the files your project has not changed, names the ones it kept, and adds no new ones. Look at the diff, then commit it.
