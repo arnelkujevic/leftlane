@@ -9,6 +9,8 @@ git init -q --bare -b trunk "$tmp/remote.git"; git clone -q "$tmp/remote.git" "$
 git checkout -q -B trunk; mkdir scripts; cp -R "$here/.agents" .; cp -p "$here"/scripts/* scripts/; rm scripts/try.sh
 perl -e 'print "unrelated-fixture-data\n" x 4096' >unrelated.txt
 echo optional-snippet-fixture >SNIPPETS.md
+cleanup_marker="project-cleanup-$$"
+printf '\n%s\n' "$cleanup_marker" >>.agents/cleanup.md
 echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT" ] && { [ -z "$CHECK_LOG" ] || echo run >>"$CHECK_LOG"; }' >scripts/check.sh; git add .; git commit -qm base; git push -q origin trunk; git remote set-head origin -a >/dev/null
 
 # gh: issues/<n> holds title and body, issues/<n>.comments one JSON list, open/<branch> an open pull request
@@ -82,14 +84,14 @@ want "a change becomes a draft" "[ \$code = 0 ] && grep -q -- --draft '$HUB/crea
 want "one header and one row for the draft" '[ "$(wc -l <"$runs")" -eq 2 ] && recorded "cleanup  opened no none"'
 want "runs counts the draft" 'sh scripts/upkeep.sh runs | grep -q "^1 runs, 1 opened, 0 Important found, 0 repairs kept, median [0-9]* seconds$"'
 want "the commit subject comes from the agent's answer" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -q 'Took out dead code'"
-want "the agent gets the text from .agents" "grep -q 'the one cleanup' '$HUB/prompt'"
+want "the agent gets .agents/cleanup.md" 'grep -Fxq "$cleanup_marker" "$HUB/prompt"'
 want "the own checkout is untouched" "[ -z \"\$(git status --porcelain)\" ] && [ \$(git worktree list | wc -l) -eq 1 ]"
 run 'echo x >new; echo "### Blocked on me"; echo; echo "Removed unused files"' cleanup
 want "cleanup skips headings and blank lines" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Removed unused files'"
-run 'echo x >new; echo Summary; echo =======; echo; echo "Removed unused files"' cleanup
-want "cleanup skips underlined headings" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Removed unused files'"
-run 'echo x >new; echo "Summary of"; echo "the work"; echo ========; echo "Removed unused files"' cleanup
-want "cleanup skips multiline underlined headings" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Removed unused files'"
+run 'echo x >new; echo Summary; echo =======; echo; echo "Removed unused imports"' cleanup
+want "cleanup skips underlined headings" "[ \$code = 0 ] && [ -f '$HUB/created' ] && git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Removed unused imports'"
+run 'echo x >new; echo "Summary of"; echo "the work"; echo ========; echo "Deleted obsolete fixtures"' cleanup
+want "cleanup skips multiline underlined headings" "[ \$code = 0 ] && [ -f '$HUB/created' ] && git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Deleted obsolete fixtures'"
 run 'echo x >new; echo "# Summary"; echo' cleanup
 want "cleanup with only a heading uses the default title" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Upkeep: cleanup'"
 run 'echo y >new' cleanup; want "a second one after the first was closed" "[ \$code = 0 ] && [ -f '$HUB/created' ]"
@@ -388,9 +390,11 @@ again
 want "clean after two repairs" "[ \$code = 0 ] && grep -q 'Nothing found' '$HUB/body' && grep -q '2 repairs, no Important findings' '$HUB/body' && grep -q 'second bug' '$HUB/fix-prompt' && grep -q 'second bug' '$HUB/review-prompt'"
 LAST='Important: third bug'; again
 want "still open after two repairs" "[ \$(wc -l <'$HUB/fix-calls') -eq 2 ] && [ \$(wc -l <'$HUB/looks') -eq 3 ] && grep -q 'third bug' '$HUB/body' && grep -q '2 repairs, Important findings are still open' '$HUB/body'"
+rm -f "$runs" # isolate this run for the totals
 FIX_DO='if [ -f first ]; then touch red; else touch first; fi'; again
 want "a red second repair keeps the first" "has 'check.sh is red' && grep -q 'second bug' '$HUB/body' && grep -q '1 repair, Important findings are still open' '$HUB/body' && git -C '$tmp/remote.git' cat-file -e upkeep/cleanup:first && ! git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx red"
 want "a discarded second repair still counts the first" 'recorded "cleanup  opened yes yes"'
+want "runs counts the surviving repair once" 'sh scripts/upkeep.sh runs | grep -q "^1 runs, 1 opened, 1 Important found, 1 repairs kept, median [0-9][0-9]* seconds$"'
 FAIL=1; again
 want "a failed second look keeps the repair" "grep -q 'nobody has looked' '$HUB/body' && grep -q '1 repair' '$HUB/body' && [ \$(wc -l <'$HUB/fix-calls') -eq 1 ] && git -C '$tmp/remote.git' cat-file -e upkeep/cleanup:first"
 unset LOOK_DO LOOK_OUT FIX_DO FAIL LAST
