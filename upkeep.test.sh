@@ -182,6 +182,107 @@ want "an extra call is detected" '! calls 4'
 want "snippet text is detected" '! focused'
 cat unrelated.txt >"$HUB/input.5"
 want "unrelated text is detected" '! focused'
+long_detail=$(perl -e 'print "detail " . ("x" x 1200)')
+export LOOK_LONG="$long_detail"
+export FIX_DO='if [ -f r1 ]; then echo 2 >r2; else echo 1 >r1; fi'
+export LOOK_DO='
+  if [ -f r2 ]; then
+    echo "Final review: checked fee.sh and r2, Nothing found."
+    exit
+  fi
+  if [ -f r1 ]; then
+    printf "3 findings (2 Important, 1 Nit):\n\n1. **Important** fee.sh:12: rounds down (%s)\n\n2. **Important** fee.sh:12: negative input crashes\n\n3. **Nit** fee.sh:50: another nit\n" "$LOOK_LONG"
+    exit
+  fi
+  printf "4 findings (3 Important, 1 Nit):\n\n1. **Important** fee.sh:12: rounds down (%s)\n\n2. **Important** fee.sh:12: rounds down (%s)\n\n3. **Important** fee.sh:12: stale check\n\n4. **Nit** fee.sh:40: long nit (%s)\n" "$LOOK_LONG" "$LOOK_LONG" "$LOOK_LONG"
+  exit'
+measure repeated 6
+unset LOOK_LONG FIX_DO LOOK_DO
+base_rev=$(git -C "$tmp/remote.git" rev-parse trunk)
+rev2=$(git -C "$tmp/remote.git" rev-parse ticket/12~1)
+rev3=$(git -C "$tmp/remote.git" rev-parse ticket/12)
+b4=$(sed -n '4p' "$HUB/bytes" | tr -d ' ')
+b6=$(sed -n '6p' "$HUB/bytes" | tr -d ' ')
+want "second reviewer keeps intent, revisions and distinct unresolved Important findings once" \
+  'task "$HUB/input.4" && grep -q "Use whole cents" "$HUB/input.4" && grep -q "git diff $base_rev $rev2" "$HUB/input.4" && [ "$(grep -c "rounds down" "$HUB/input.4")" -eq 1 ] && [ "$(grep -c "stale check" "$HUB/input.4")" -eq 1 ] && ! grep -q "long nit" "$HUB/input.4"'
+want "third reviewer drops duplicate/resolved reports and preserves distinct same-line findings" \
+  'task "$HUB/input.6" && grep -q "Use whole cents" "$HUB/input.6" && grep -q "git diff $base_rev $rev3" "$HUB/input.6" && [ "$(grep -c "rounds down" "$HUB/input.6")" -eq 1 ] && [ "$(grep -c "negative input crashes" "$HUB/input.6")" -eq 1 ] && ! grep -q "stale check" "$HUB/input.6" && ! grep -q "long nit" "$HUB/input.6" && ! grep -q "another nit" "$HUB/input.6" && [ "$b6" -lt $((b4 + 200)) ]'
+want "draft keeps full final review text" \
+  'grep -q "Final review: checked fee\.sh and r2, Nothing found\." "$HUB/body"'
+export FIX_DO='if [ -f s1 ]; then echo 2 >s2; else echo 1 >s1; fi'
+export LOOK_DO='
+  if [ -f s2 ]; then echo "Nothing found"; exit; fi
+  if [ -f s1 ]; then
+    printf "## Important\n\n### fee.sh:12: rounds down\nFails on 1.5\n\n### fee.sh:12: negative input crashes\nExits 1\n\n## Nit\n\n- fee.sh:40: minor style note\n"
+    exit
+  fi
+  printf "## Important\n\n- fee.sh:12: check \`Nit\` handling when empty\n\n## Nit\n\n- fee.sh:40: rename \`Important\` variable\n"
+  exit'
+rm -f "$HUB"/input.*; : >"$HUB/bytes"
+run 'echo x >chosen' ticket 12
+unset FIX_DO LOOK_DO
+want "section headings outrank inline severity words in finding text" \
+  'grep -q "check \`Nit\` handling when empty" "$HUB/input.4" && ! grep -q "rename \`Important\` variable" "$HUB/input.4"'
+want "deeper subheadings stay inside Important section and drop Nit section" \
+  'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "fee\.sh:12: negative input crashes" "$HUB/input.6" && ! grep -q "minor style note" "$HUB/input.6"'
+export FIX_DO='echo 1 >n1'
+export LOOK_DO='
+  if [ -f n1 ]; then echo "Nothing found"; exit; fi
+  printf "1. **Important** fee.sh:12: rounds down\nPre-existing callers in bill.sh also hit this path.\n- Failing input: 1.5\n- Impact: loses a cent\n\n2. **Nit** fee.sh:40: minor style note\n"
+  exit'
+rm -f "$HUB"/input.*; : >"$HUB/bytes"
+run 'echo x >chosen' ticket 12
+unset FIX_DO LOOK_DO
+want "unindented detail bullets and prose starting with Pre-existing stay attached to a numbered Important finding" \
+  'grep -q "Pre-existing callers in bill\.sh" "$HUB/input.4" && grep -q "Failing input: 1\.5" "$HUB/input.4" && grep -q "Impact: loses a cent" "$HUB/input.4" && ! grep -q "minor style note" "$HUB/input.4"'
+export FIX_DO='if [ -f h1 ]; then echo 2 >h2; else echo 1 >h1; fi'
+export LOOK_DO='
+  if [ -f h2 ]; then echo "Nothing found"; exit; fi
+  if [ -f h1 ]; then
+    printf "Important:\n\n### fee.sh:12: rounds down\nFails on 1.5\n\n## Nit\n\n- fee.sh:40: minor style note\n"
+    exit
+  fi
+  printf "## Important: check Nit fallback handling\nFails on empty input.\n\n## Nit: rename Important var\nStyle only.\n"
+  exit'
+rm -f "$HUB"/input.*; : >"$HUB/bytes"
+run 'echo x >chosen' ticket 12
+unset FIX_DO LOOK_DO
+want "Important heading mentioning Nit is kept and Nit heading mentioning Important is dropped" \
+  'grep -q "check Nit fallback handling" "$HUB/input.4" && grep -q "Fails on empty input\." "$HUB/input.4" && ! grep -q "rename Important var" "$HUB/input.4"'
+want "subheading after standalone Important label stays in Important section" \
+  'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "Fails on 1\.5" "$HUB/input.6" && ! grep -q "minor style note" "$HUB/input.6"'
+export FIX_DO='if [ -f c1 ]; then echo 2 >c2; else echo 1 >c1; fi'
+export LOOK_DO='
+  if [ -f c2 ]; then echo "Nothing found"; exit; fi
+  if [ -f c1 ]; then
+    printf "## Important: 1 finding\n\n### fee.sh:12: rounds down\nFails on 1.5\n"
+    exit
+  fi
+  printf "## Important findings (2)\n\n### fee.sh:12: rounds down\nFails on 1.5\n\n### fee.sh:20: crashes\nExits 1\n"
+  exit'
+rm -f "$HUB"/input.*; : >"$HUB/bytes"
+run 'echo x >chosen' ticket 12
+unset FIX_DO LOOK_DO
+want "Important section heading with trailing count keeps nested subheadings" \
+  'grep -q "fee\.sh:12: rounds down" "$HUB/input.4" && grep -q "Fails on 1\.5" "$HUB/input.4" && grep -q "fee\.sh:20: crashes" "$HUB/input.4" && grep -q "Exits 1" "$HUB/input.4"'
+want "Important section heading with colon count keeps nested subheading" \
+  'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "Fails on 1\.5" "$HUB/input.6"'
+export FIX_DO='if [ -f d1 ]; then echo 2 >d2; else echo 1 >d1; fi'
+export LOOK_DO='
+  if [ -f d2 ]; then echo "Nothing found"; exit; fi
+  if [ -f d1 ]; then
+    printf "1 finding (1 Important):\n\nImportant — fee.sh:12: rounds down\nFails on 1.5\n\nNit — fee.sh:40: style note\n"
+    exit
+  fi
+  printf "Important:\n\n### fee.sh:12: bug\n\n## Nit findings (1)\n\n### fee.sh:40: style note\n"
+  exit'
+rm -f "$HUB"/input.*; : >"$HUB/bytes"
+run 'echo x >chosen' ticket 12
+unset FIX_DO LOOK_DO
+want "Nit section heading with trailing count ends prior Important section" \
+  'grep -q "fee\.sh:12: bug" "$HUB/input.4" && ! grep -q "fee\.sh:40: style note" "$HUB/input.4"'
+want "em-dash severity prefix keeps Important finding and drops Nit finding" \
+  'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "Fails on 1\.5" "$HUB/input.6" && ! grep -q "fee\.sh:40: style note" "$HUB/input.6" && ! grep -q "1 finding (1 Important):" "$HUB/input.6"'
 rm -f "$HUB/bytes" "$HUB"/input.*
 export STATUS="CLOSED me"; refused 12 closed
 export STATUS="OPEN stranger"; refused 12 'not mine'; unset STATUS

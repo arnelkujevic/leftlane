@@ -144,6 +144,116 @@ has_important() {
     exit(/^\W*(?:\d+[.)]\W*)?Important\b|[\[(`*]Important\b/m ? 0 : 1);
   ' "$1"
 }
+important_findings() {
+  perl -0777 -ne '
+    s/\A\s*## Second look\s*\n//;
+    s/\A\s+|\s+\z//g;
+    my $raw = $_;
+    my ($section, $sec_level, $cur_sev, $cur_text, $cur_kind, $in_fence) = ("", 0, "", "", "", 0);
+    my @important;
+    my $flush = sub {
+      if ($cur_sev eq "important") {
+        $cur_text =~ s/\A\s+|\s+\z//g;
+        push @important, $cur_text if length $cur_text;
+      }
+      ($cur_sev, $cur_text, $cur_kind) = ("", "", "");
+    };
+    my $classify = sub {
+      my ($line) = @_;
+      (my $body = $line) =~ s/^(?:\d+[.)]|[-*+])\s+//;
+      return "important" if $body =~ /^[\[\(`*_\s]*Important\b/i;
+      return "other"     if $body =~ /^[\[\(`*_\s]*(?:Nit|Pre-existing)\b/i;
+      return $section    if length $section;
+      return "important" if $body =~ /[\[(`*]Important\b/i;
+      return "other"     if $body =~ /[\[(`*](?:Nit|Pre-existing)\b/i;
+      return "";
+    };
+    my $sec_tail = qr/(?:\s+(?:findings?|issues?|items?))?[\]\)\`*_\s]*(?:(?:[:\-]|\xe2\x80[\x93\x94])[\]\)\`*_\s]*\d+(?:\s+(?:findings?|issues?|items?))?|\(\s*\d+(?:\s+(?:findings?|issues?|items?))?\s*\))?[\]\)\`*_:]*\s*$/i;
+    for my $line (split /\n/, $raw) {
+      if ($in_fence) {
+        $cur_text .= "\n$line" if length $cur_sev;
+        $in_fence = 0 if $line =~ /^\s*```/;
+        next;
+      }
+      if ($line =~ /^\s*```/) {
+        $in_fence = 1;
+        $cur_text .= (length $cur_text ? "\n" : "") . $line if length $cur_sev;
+        next;
+      }
+      if ($line =~ /^(#{1,6})\s+(.*)$/) {
+        my ($level, $h) = (length($1), $2);
+        $flush->();
+        if ($h =~ /^[\[\(`*_\s]*Important$sec_tail/i) {
+          ($section, $sec_level) = ("important", $level);
+        } elsif ($h =~ /^[\[\(`*_\s]*(?:Nits?|Pre-existing)$sec_tail/i) {
+          ($section, $sec_level) = ("other", $level);
+        } elsif ($h =~ /^[\[\(`*_\s]*Important\b/i) {
+          ($cur_sev, $cur_text, $cur_kind) = ("important", $line, "heading");
+        } elsif ($h =~ /^[\[\(`*_\s]*(?:Nit|Pre-existing)\b/i) {
+          ($cur_sev, $cur_text, $cur_kind) = ("other", $line, "heading");
+        } elsif ($sec_level && $level > $sec_level) {
+          $cur_sev = $classify->($h);
+          if (length $cur_sev) {
+            $cur_text = $line;
+            $cur_kind = "heading";
+          }
+        } elsif ($h =~ /\bImportant\b/i && $h !~ /\b(?:Nit|Pre-existing)\b/i) {
+          ($section, $sec_level) = ("important", $level);
+        } elsif ($h =~ /\b(?:Nit|Pre-existing)\b/i) {
+          ($section, $sec_level) = ("other", $level);
+        } else {
+          ($section, $sec_level) = ("", 0);
+        }
+        next;
+      }
+      if ($line =~ /^\W*(Important|Nit|Pre-existing)\W*$/i) {
+        $flush->();
+        $section = lc($1) eq "important" ? "important" : "other";
+        $sec_level = 0.5;
+        next;
+      }
+      my $is_num = ($line =~ /^\d+[.)]\s+\S/);
+      my $is_bul = ($line =~ /^[-*+]\s+\S/);
+      my $is_sev = ($line =~ /^(?:[\[\(`*_]+(?:Important|Nit|Pre-existing)\b[\]\)\`*_:]*|(?:Important|Nit|Pre-existing)\s*(?::|\xe2\x80[\x93\x94]|-\s))/i);
+      if ($is_bul && ($cur_kind eq "num" || $cur_kind eq "heading") && $line !~ /^[-*+]\s+[\[\(`*_\s]*(?:Important|Nit|Pre-existing)\b/i) {
+        $cur_text .= "\n$line" if length $cur_sev;
+        next;
+      }
+      if ($is_num || $is_bul || $is_sev) {
+        $flush->();
+        $cur_sev = $classify->($line);
+        if (length $cur_sev) {
+          $cur_text = $line;
+          $cur_kind = $is_num ? "num" : $is_bul ? "bullet" : "";
+        }
+        next;
+      }
+      if ($line =~ /^\s*$/) {
+        if ($cur_kind) { $cur_text .= "\n" if length $cur_sev; }
+        else { $flush->(); }
+        next;
+      }
+      if (length $cur_sev) {
+        $cur_text .= "\n$line";
+      } elsif ($section eq "important") {
+        $cur_sev = "important";
+        $cur_text = $line;
+      }
+    }
+    $flush->();
+    my (%seen, @uniq);
+    for my $item (@important) {
+      (my $key = $item) =~ s/\A\s*(?:\d+[.)]|[-*+])\s+//;
+      $key =~ s/[ \t]+/ /g;
+      $key =~ s/ *\n */\n/g;
+      $key =~ s/\n{2,}/\n/g;
+      $key =~ s/\A\s+|\s+\z//g;
+      next if $seen{$key}++;
+      push @uniq, $item;
+    }
+    print((@uniq ? join("\n\n", @uniq) : $raw), "\n");
+  ' "$1"
+}
 comments_failed() { echo "cannot read comments on $1 #$2" >&2; exit 2; }
 cap() {
   cat >"$1.raw"
@@ -637,10 +747,10 @@ $(cat "$tmp/look")"
     [ "$(git rev-parse HEAD)" != "$green" ] || break
     kept=yes
     repairs=$((repairs + 1))
-    earlier="$earlier
+    earlier="
 
 Earlier findings:
-$(cat "$tmp/look")"
+$(important_findings "$tmp/look")"
   done
   look_end=$(now)
   unit=repairs
