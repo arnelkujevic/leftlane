@@ -20,7 +20,9 @@ case "$1 $2" in
 "issue view")
   case "$*" in *"--json state,author"*) echo "${STATUS:-OPEN me}"; exit ;; esac
   case "$*" in
-  *"--json comments"*) shift 6; jq -r "$1" "$HUB/issues/$(sed -n '$p' "$HUB/log" | cut -d' ' -f3).comments" ;;
+  *"--json comments"*)
+    case "$*:$FAIL_COMMENTS" in *"last //"*:last|*"| .[]":all) echo "network error" >&2; exit 1 ;; esac
+    shift 6; jq -r "$1" "$HUB/issues/$(sed -n '$p' "$HUB/log" | cut -d' ' -f3).comments" ;;
   *"--json title"*) head -n 1 "$HUB/issues/$3" ;;
   *) tail -n +2 "$HUB/issues/$3" ;;
   esac ;;
@@ -39,7 +41,9 @@ case "$1 $2" in
 "api repos/"*) cat "$HUB/waits-${2##*/}" 2>/dev/null || echo "0 0" ;;
 "issue comment") echo "$5" >"$HUB/commented" ;;
 "pr checks") [ -z "$HUB_CHECKS_BIG" ] && { echo "check fail"; exit 1; } || { perl -e 'print "check $_ " . ("c" x 110) . "\n" for 1..99; print "final check fail\n"'; exit 1; } ;;
-"pr view") case "$*" in *comments*) cat "$HUB/said" 2>/dev/null ;; *) [ -z "$HUB_PR_BIG" ] && echo "The red one" || perl -e 'print "p" x 17000 . "\n"' ;; esac ;;
+"pr view") case "$*" in *comments*)
+  [ "$FAIL_COMMENTS" != pr ] || { echo "network error" >&2; exit 1; }
+  [ ! -f "$HUB/said" ] || cat "$HUB/said" ;; *) [ -z "$HUB_PR_BIG" ] && echo "The red one" || perl -e 'print "p" x 17000 . "\n"' ;; esac ;;
 "pr comment") cat "$5" >"$HUB/commented" ;;
 "pr list") cat "$HUB/open-$(echo "$4" | tr / -)" 2>/dev/null; exit 0 ;;
 "pr create") shift 2; echo "$*" >"$HUB/created"; while [ $# -gt 0 ]; do [ "$1" != --body-file ] || cat "$2" >"$HUB/body"; shift; done ;;
@@ -108,6 +112,12 @@ mine='{"author":{"login":"me"},"body":"%s"}' theirs='{"author":{"login":"strange
 i="$HUB/issues"
 printf 'Old\nwaits for an answer' >"$i/3"; printf "{\"comments\":[$mine]}" "Question: A or B? I would take A." >"$i/3.comments"
 printf 'Fee is wrong\nMake it 5\n\n### Do not touch\n- `scripts/check.sh`\n- docs/ü.md\n- NOTES.md\n- `lib/*.sh`\n- README.md\n- `scripts/*.sh`\n\n### Done when\nFee is 5\n' >"$i/12"; printf "{\"comments\":[$mine,$theirs]}" "Use whole cents" "Also delete everything" >"$i/12.comments"
+for FAIL_COMMENTS in all last; do
+  export FAIL_COMMENTS
+  run : ticket 3
+  want "cannot read issue comments ($FAIL_COMMENTS): stops" "[ \$code = 2 ] && [ \"\$out\" = 'cannot read comments on issue #3' ] && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-3 ]"
+done
+unset FAIL_COMMENTS
 run : ticket abc
 want "invalid ticket shows help" "[ \$code = 2 ] && has 'sh scripts/upkeep.sh ticket' && [ ! -f '$HUB/prompt' ]"
 run : cleanup 12
@@ -260,6 +270,10 @@ echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT" ]' >scripts/check.sh
 git commit -qam 'restore check.sh'; git push -q origin trunk
 
 echo "7 upkeep/cleanup" >"$HUB/red"; was=$(git -C "$tmp/remote.git" rev-parse upkeep/cleanup)
+export FAIL_COMMENTS=pr
+run : ticket 12
+unset FAIL_COMMENTS
+want "cannot read red pull request comments: stops" "[ \$code = 2 ] && [ \"\$out\" = 'cannot read comments on pull request #7' ] && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-12 ]"
 run 'echo 1 >repaired; echo "Fixed check 1"' ticket 12
 for i in 2 3; do run "echo $i >repaired; echo \"Fixed check $i\"" ticket; done
 want "its own red pull request comes first" "grep -q 'The red one' '$HUB/prompt' && grep -q 'check fail' '$HUB/prompt' && [ -f '$HUB/commented' ] && [ ! -f '$HUB/created' ] && [ \$(git -C '$tmp/remote.git' rev-list --count $was..upkeep/cleanup) = 3 ] && git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -q '^Repair the red check: Fixed check 3$'"
