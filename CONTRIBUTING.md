@@ -22,9 +22,10 @@ one writer plus one reviewer with clean review enabled, and one writer call
 that stops without publishing on an author-only `Question:`. Independent review
 remains mandatory whenever `.agents/review.md` is present on the default branch
 (a branch cannot disable or rewrite its own review prompt), and human review
-remains mandatory before merging changes to gate or policy files, removed or
-weakened tests, or pull requests with `CHANGES_REQUESTED` (`scripts/land.sh`
-refuses to auto-merge those).
+remains mandatory before merging changes to gate or policy files, deleted,
+emptied, disabled, or renamed-away test files, or pull requests with
+`CHANGES_REQUESTED` (`scripts/land.sh` refuses to auto-merge those, while edits
+to existing non-empty test files are merged and flagged for review).
 
 A new rule has to catch something that really happened. A new lock has to protect something that cannot be undone. Shorter wins. Pull requests written with an agent are fine, as long as you have run them yourself.
 
