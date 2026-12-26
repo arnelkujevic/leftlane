@@ -127,10 +127,11 @@ An agent should be free to do anything you can undo. It should be stopped only w
 
 | File | What it says |
 |:--|:--|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | five-layer architecture and verification model |
 | [SETUP.md](SETUP.md) | what your agent follows |
 | [SUPPORT.md](SUPPORT.md) | where to ask |
 | [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | how to take part |
 | [SECURITY.md](SECURITY.md), [DISCLAIMER.md](DISCLAIMER.md) | what you let in, and what nobody promises |
-| [SOURCES.md](SOURCES.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | where ideas and material come from |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | third-party notices and licenses |
 
 Made by [Arnel Kujevic](https://github.com/arnelkujevic). [MIT license](LICENSE), without warranty. Independent, and not affiliated with the makers of the agents it works with.

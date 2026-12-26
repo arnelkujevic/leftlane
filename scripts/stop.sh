@@ -12,7 +12,6 @@ say() { # <key> <text>, plus stdin. As JSON, because it is the one form all of t
     print $k eq "reason" ? "{\"decision\":\"block\",\"reason\":\"$x\"}\n" : "{\"systemMessage\":\"$x\"}\n"' "$1" "$2"
 }
 
-# The default branch, whatever it is called
 for main in origin/HEAD origin/main origin/master; do git rev-parse -q --verify "refs/remotes/$main" >/dev/null && break; done
 
 # Nothing to prove: all of it is on the default branch already, or it was green like this before
