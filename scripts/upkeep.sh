@@ -262,9 +262,17 @@ cd "$tmp/w" || exit 2
 git add -A
 check_secrets
 if ! git diff --cached --quiet; then
-  msg=$(perl -ne 'if (/\S/) { s/^\s+|\s+$//g; print substr($_, 0, 72); last }' "$tmp/answer")
-  if [ -z "$msg" ]; then msg=$title
-  elif [ -n "$red" ]; then msg="$title: $msg"; fi
+  if [ -n "$issue" ]; then
+    msg=$(printf '%s' "$title" | perl -CS -ne 'print substr($_, 0, 72)')
+  else
+    msg=$(RED="$red" perl -CS -ne '
+      s/^\s+|\s+$//g;
+      next if !length || (!$ENV{RED} && /^#{1,6}(?:\s|$)/);
+      print substr($_, 0, 72); last
+    ' <"$tmp/answer")
+    if [ -z "$msg" ]; then msg=$title
+    elif [ -n "$red" ]; then msg="$title: $msg"; fi
+  fi
   git commit -q --no-verify -m "$msg" || exit 1
 fi
 if [ "$(git rev-parse HEAD)" = "$from" ]; then
