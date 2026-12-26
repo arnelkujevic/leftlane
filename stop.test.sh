@@ -144,4 +144,29 @@ fake sk-proj- >token.txt; push; want "the push hook refuses an sk-proj- key" '[ 
 { printf 'a\000b\n'; fake ghp_; } >token.bin; push; want "and one in a binary file" '[ $code != 0 ] && printf "%s" "$a" | grep -q "a key in commit"'
 { pem '\n'; } >k; push; want "and a private key" '[ $code != 0 ] && printf "%s" "$a" | grep -q "a key in commit"'
 { printf 'a\000b'; pem '\0000x\n'; } >fine.bin; push; want "but not a binary file without one" '[ $code = 0 ]'
+
+# Regression tests for check.sh portable, templates, parity, and external_refs checks
+mkdir -p "$tmp/lint/scripts" "$tmp/lint/.agents" "$tmp/lint/.claude" "$tmp/lint/.githooks"
+cp -p "$here/scripts/check.sh" "$here/scripts/limit" "$tmp/lint/scripts/"
+cp -p "$here/.githooks/"* "$tmp/lint/.githooks/"
+cd "$tmp/lint" || exit 2
+git init -q -b main
+echo 'echo ok' >verify.test.sh
+for t in land stop upkeep; do cp verify.test.sh "$t.test.sh"; done
+printf '#!/bin/sh\nsed %s "s/a/b/" f\n' -i >scripts/agent
+echo 'leftlane leak' >.agents/note.md
+printf 'See https://example.com/tool\n' >AGENTS.md
+printf '#!/bin/sh\ngrep -E '\''^(a)$'\'' x\n' >scripts/stop.sh
+printf '#!/bin/sh\ntests='\''^a$'\''\ngate=$(git diff | grep -E '\''^(b)$'\'')\n' >scripts/upkeep.sh
+printf '#!/bin/sh\ntests='\''^b$'\''\n' >scripts/land.sh
+printf '{"permissions":{"deny":["Bash(git clean *)"]}}\n' >.claude/settings.json
+printf '{"permission":{"bash":{"*":"allow"}}}\n' >opencode.json
+git add -A
+a=$(sh scripts/check.sh 2>&1); code=$?
+want "check.sh portable catches GNU in-place sed" '[ $code != 0 ] && printf "%s" "$a" | grep -q "scripts/agent:2:"'
+want "check.sh templates catches repo leak" '[ $code != 0 ] && printf "%s" "$a" | grep -q "\.agents/note\.md:1:"'
+want "check.sh parity catches gate regex drift" '[ $code != 0 ] && printf "%s" "$a" | grep -q "gate-file regex differs"'
+want "check.sh parity catches TESTS regex drift" '[ $code != 0 ] && printf "%s" "$a" | grep -q "TESTS regex differs"'
+want "check.sh parity catches missing opencode deny rule" '[ $code != 0 ] && printf "%s" "$a" | grep -q "git clean \*"'
+want "check.sh external_refs catches external URL" '[ $code != 0 ] && printf "%s" "$a" | grep -q "https://example.com/tool"'
 exit $bad

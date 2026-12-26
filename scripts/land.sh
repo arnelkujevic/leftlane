@@ -1,19 +1,25 @@
 #!/bin/sh
-# Lands finished pull requests one after another, so you do not have to watch them.
-#
-#   sh scripts/land.sh 41 42 43
-#
-# For each: merge the current main into it, run scripts/check.sh, push, wait for the
-# checks on GitHub, merge. A conflict goes to your agent (scripts/agent), and its answer has
-# to pass the same checks. AGENT=none leaves conflicts to you. One that is red or needs your
-# eyes is left alone, and the next one gets its turn. Never force-pushes. Your own checkout is
-# not touched.
-# Needs git and a signed-in gh. METHOD=squash or rebase if the repo does not allow merge
-# commits. A check that hangs is ended after LIMIT=600 seconds, the wait for GitHub after
-# CHECKS=1800. WAIT=120 gives GitHub more seconds to start its checks.
-# Exit 0: all of them are merged.
 
-[ $# -gt 0 ] || { sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() {
+  cat <<'EOF'
+Lands finished pull requests one after another, so you do not have to watch them.
+
+  sh scripts/land.sh 41 42 43
+
+For each: merge the current main into it, run scripts/check.sh, push, wait for the
+checks on GitHub, merge. A conflict goes to your agent (scripts/agent), and its answer has
+to pass the same checks. AGENT=none leaves conflicts to you. One that is red or needs your
+eyes is left alone, and the next one gets its turn. Never force-pushes. Your own checkout is
+not touched.
+Needs git and a signed-in gh. METHOD=squash or rebase if the repo does not allow merge
+commits. A check that hangs is ended after LIMIT=600 seconds, the wait for GitHub after
+CHECKS=1800. WAIT=120 gives GitHub more seconds to start its checks.
+Exit 0: all of them are merged.
+EOF
+  exit 2
+}
+
+[ $# -gt 0 ] || usage
 # Merging is a decision of a person. A request, not a lock: an agent can unset this.
 [ -z "$CLAUDECODE$CODEX_THREAD_ID$GEMINI_CLI$OPENCODE" ] || { echo "land.sh merges, so a person starts it, not an agent."; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
