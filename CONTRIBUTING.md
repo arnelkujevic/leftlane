@@ -15,6 +15,8 @@ Run `sh upkeep.test.sh | grep -E '^(prompt|WRONG) '` before and after a prompt c
 A smaller number only counts without a `WRONG` line.
 The offline agent counts calls and input bytes in order for a small ticket
 and its review. The repaired case adds a fix and another review.
+`sh replay.test.sh <file>` compares another version of `.agents/ticket.md` with
+the one from 0.2.0 on five tickets. Its first lines say which losses it notices.
 
 A routine ticket stays with one writer from failing example to verified change,
 without extra planning calls: one writer call with `.agents/review.md` absent,
@@ -33,4 +35,22 @@ dropped error codes, missing cleanup, or missing callers).
 
 A new rule has to catch something that really happened. A new lock has to protect something that cannot be undone. Shorter wins. Pull requests written with an agent are fine, as long as you have run them yourself.
 
+Long guides stay out of `AGENTS.md`, `CLAUDE.md` and `.agents/`, because each request pays for those. `sh context.test.sh` shows what a request holds. To read one section of a guide without the rest:
+
+```sh
+awk -v h='## Tickets' '$0 == h {on = found = 1; print; next} /^## / {on = 0} on; END {exit !found}' SETUP.md
+```
+
 By sending a contribution you say that you may do so, that it is your own work or its source and license are named, and that it is released under the [MIT license](LICENSE) of this project. The [code of conduct](CODE_OF_CONDUCT.md) applies.
+
+## Replay a failed second repair
+
+Run `sh upkeep.test.sh` from the repository root. It uses a temporary Git remote and stand-ins for GitHub and the agent. Expect exit status 0 and these lines:
+
+```text
+ok    a red second repair keeps the first
+ok    a discarded second repair still counts the first
+ok    runs counts the surviving repair once
+```
+
+The branch keeps `first` and drops `red`. The draft reports one repair and the review still lists `second bug`. If the failed attempt resets `kept` to `no`, the branch and draft can both look right. The last two tests catch the wrong flag and the missing repair in the totals for that single run.

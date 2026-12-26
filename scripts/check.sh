@@ -7,8 +7,8 @@ trap 'rm -rf "$out"' EXIT
 red=''
 step() { echo "== $1"; shift; "$@"; }
 tests() { # each prints "ok" for every test that passed. None is as bad as a failed one
-  # These five have to exist, the others run when they are there. agents.test.sh needs the five programs
-  all=$( (printf '%s\n' verify land stop upkeep cleanup; ls *.test.sh | sed 's/\.test\.sh$//') | sort -u | grep -vx agents)
+  # These four have to exist, the others run when they are there. agents.test.sh needs the five programs
+  all=$( (printf '%s\n' verify land stop upkeep; ls *.test.sh | sed 's/\.test\.sh$//') | sort -u | grep -vx agents)
   for t in $all; do
     (perl scripts/limit 240 sh $t.test.sh; echo $? >"$out/$t.code") >"$out/$t" 2>&1 &
   done

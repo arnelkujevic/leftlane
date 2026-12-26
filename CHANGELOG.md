@@ -5,6 +5,7 @@ What changes for people who use Leftlane, newest first. Versions follow [Semanti
 ## Unreleased
 
 - `sh scripts/upkeep.sh ticket 12` does issue 12 instead of the oldest one.
+- `sh <kit>/update.sh --undo .` takes the last update back, also after a commit or if it broke off. [UPGRADE.md](UPGRADE.md) says what it does not bring back.
 - The setup gives each rule it keeps in `AGENTS.md` a short reason.
 - `verify.sh` also finds processes left behind by a check where `ps` is not allowed, such as in the sandbox of Codex.
 
