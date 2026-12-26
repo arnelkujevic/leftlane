@@ -18,7 +18,7 @@ for main in origin/HEAD origin/main origin/master; do git rev-parse -q --verify 
 # Nothing to prove: all of it is on the default branch already, or it was green like this before
 [ -n "$(git status --porcelain)" ] || ! git merge-base --is-ancestor HEAD "refs/remotes/$main" 2>/dev/null || exit 0
 tree() { { git rev-parse HEAD; git diff --binary --no-ext-diff HEAD; git ls-files -o --exclude-standard -z | xargs -0 cksum
-  git ls-files -o --exclude-standard -z | xargs -0 perl -e 'printf "%o ", (lstat)[2] // 0 for @ARGV'; } 2>&1 | git hash-object --stdin; }
+  git ls-files -o --exclude-standard -z | xargs -0 perl -e 'printf "%o %s\0", (lstat)[2] // 0, readlink($_) // "" for @ARGV'; } 2>&1 | git hash-object --stdin; }
 now=$(tree)
 [ "$now" != "$(cat "$state/green" 2>/dev/null)" ] || exit 0
 

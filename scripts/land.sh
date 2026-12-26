@@ -33,7 +33,7 @@ left() { echo "left        #$pr: $1"; [ -z "$2" ] || tail -n "${3:-15}" "$2" | s
 tip() { git ls-remote origin "refs/heads/$main" | cut -f1; }
 
 # Files that hold tests. Set TESTS to a regular expression if the names differ.
-tests=${TESTS:-'(^|/)(tests?|__tests__|spec)/|[._-](test|spec)s?[.][a-z]+$|(^|/)test_[^/]*[.]py$|Tests?[.](cs|fs|vb)$'}
+tests=${TESTS:-'(^|/)(tests?|__tests__|spec)/|[._-](test|spec)s?[.][a-z]+$|(^|/)test_[^/]*[.][a-z]+$|Tests?[.](cs|fs|vb)$'}
 
 # The agent may edit the files in conflict and nothing else. $why says what went wrong
 solve() {
@@ -75,7 +75,7 @@ land() {
   git -c core.quotePath=false diff --name-status "$onto...$head" >"$tmp/files"
   # Deleted, turned into a link, moved out of the tests, switched off with an ending such as .bak, or emptied
   gone=$({
-    tests=$tests awk -F'\t' '$2 ~ ENVIRON["tests"] && (/^[DT]/ || /^R/ && ($3 !~ ENVIRON["tests"] || $3 ~ /(\.(bak|old|orig|off|disabled|skip|txt|md)|~)$/)) { print $2 }' "$tmp/files"
+    tests=$tests awk -F'\t' '$2 ~ ENVIRON["tests"] && (/^[DT]/ || /^R/ && ($3 !~ ENVIRON["tests"] || $3 ~ /(\.(bak|old|orig|off|disabled|skip|tmp|txt|md)|~)$/)) { print $2 }' "$tmp/files"
     tests=$tests awk -F'\t' '/^M/ && $2 ~ ENVIRON["tests"] && $2 !~ /__init__\.py$/ { print $2 }' "$tmp/files" |
       while IFS= read -r f; do git cat-file -p "$head:$f" | grep -q '[^[:space:]]' || echo "$f"; done
   } | paste -sd ' ' -)
@@ -125,8 +125,9 @@ land() {
 
 base=$(tip)
 if [ -n "$base" ]; then
-  case $(gh api "repos/{owner}/{repo}/commits/$base/check-runs?check_name=check" --jq '(.check_runs | max_by(.id) | .conclusion?) // ""' 2>/dev/null) in
-  failure|timed_out|action_required) echo "$main is red on GitHub, fix that first"; exit 1 ;;
+  state=$(gh api "repos/{owner}/{repo}/commits/$base/check-runs?check_name=check" --jq '(.check_runs | max_by(.id) | .conclusion?) // ""') || { echo "cannot read on GitHub if $main is green"; exit 1; }
+  case $state in # cancelled is not red, a newer push does that
+  failure|timed_out|action_required|startup_failure) echo "$main is red on GitHub, fix that first"; exit 1 ;;
   esac
 fi
 

@@ -23,15 +23,16 @@ Update an installed setup with `sh <kit>/update.sh .`, where `<kit>` is a fresh 
 - `scripts/land.sh` leaves a pull request that empties a test or renames it to something like `.bak`.
 - `scripts/upkeep.sh` commits no files with names of secrets, such as `.env` or `*.pem`.
 - It reads `.agents/review.md` from the default branch, so that a branch cannot switch off its own review.
-- `scripts/upkeep.sh` and `scripts/land.sh` stop when the default branch is red on GitHub.
+- `scripts/upkeep.sh` and `scripts/land.sh` stop when the default branch is red on GitHub, or GitHub does not say.
 - The stop hook and CI also run `scripts/try.sh`. The stop hook names more files that decide what passes, such as `AGENTS.md` and `CODEOWNERS`.
 - `verify.sh` no longer counts a workflow step in a comment, and wants a line in `AGENTS.md` for each MCP server that says what it is for.
+- It wants `CLAUDE.md` when Claude Code is set up, because Claude Code reads `AGENTS.md` only through it.
 - It checks more of the GitHub rules, that `AGENTS.md` has at most 30 lines and no folder tree, that CI runs `scripts/try.sh`, and for teams the code owners.
 
 ### Changed
 
 - `AGENTS.md` holds only what an agent cannot know. The general advice on how to work is gone.
-- The second look counts and tags its findings, and shows the command and output for each one.
+- The second look also gets your comments. It counts and tags its findings, and shows the command and output for each one.
 - After two failed fixes, the stop hook asks the agent which assumption both shared.
 - Long logs and texts are cut before they go to the agent. It also hears how many minutes it has.
 - When everything is green, the stop hook shows the last lines of `scripts/try.sh`. It also notices when a new file becomes executable or stops being it.

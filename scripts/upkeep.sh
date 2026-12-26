@@ -37,7 +37,7 @@ save() {
   echo "saved to $dir"
 }
 check_secrets() {
-  bad=$(git -c core.quotePath=false diff --cached --no-renames --diff-filter=d --name-only "$from" | grep -iE '(^|/)\.env(\..*)?$|(^|/)credentials\.json$|\.(pem|key|p12|pfx)$|(^|/)id_(rsa|ed25519)(\.pub)?$' | grep -ivE '\.example$' | paste -sd ' ' -)
+  bad=$(git -c core.quotePath=false diff --cached --no-renames --diff-filter=d --name-only "$from" | grep -iE '(^|/)\.env(\..*)?$|\.env$|(^|/)(credentials|secrets)\.json$|\.(pem|key|p12|pfx)$|(^|/)id_(rsa|ed25519)(\.pub)?$' | grep -ivE '\.example$' | paste -sd ' ' -)
   [ -z "$bad" ] || { echo "refused secret-named file: $bad"; save; exit 1; }
 }
 run_checks() {
@@ -78,7 +78,8 @@ split_epic() {
 }
 has_important() {
   perl -0777 -ne '
-    if (/\b(\d+)\s+Important\b/) { exit($1 > 0 ? 0 : 1); }
+    if (/\b(\d+)[ \t]+Important\b/) { exit($1 > 0 ? 0 : 1); }
+    if (/^\W*\d+\s+findings?\s*\(([^)]*)\)/m && $1 !~ /Important/) { exit 1; }
     exit(/^\W*(?:\d+[.)]\W*)?Important\b|[\[(`*]Important\b/m ? 0 : 1);
   ' "$1"
 }
@@ -145,8 +146,9 @@ fi
 
 if [ -z "$DRY" ]; then
   base=$(git rev-parse "refs/remotes/$main")
-  case $(gh api "repos/{owner}/{repo}/commits/$base/check-runs?check_name=check" --jq '(.check_runs | max_by(.id) | .conclusion?) // ""' 2>/dev/null) in
-  failure|timed_out|action_required) echo "$main is red on GitHub, fix that first"; exit 1 ;;
+  state=$(gh api "repos/{owner}/{repo}/commits/$base/check-runs?check_name=check" --jq '(.check_runs | max_by(.id) | .conclusion?) // ""') || { echo "cannot read on GitHub if $main is green"; exit 1; }
+  case $state in # cancelled is not red, a newer push does that
+  failure|timed_out|action_required|startup_failure) echo "$main is red on GitHub, fix that first"; exit 1 ;;
   esac
 fi
 
@@ -186,14 +188,14 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
     waits=$(gh api "repos/{owner}/{repo}/issues/$i" --jq '(.sub_issues_summary.total // 0) + (.issue_dependencies_summary.blocked_by // 0)') || exit 2
     split=$git_dir/upkeep-split-$i # left by a run that broke off
     [ "$waits" = 0 ] || [ -d "$split" ] || continue
-    ilock=$(git rev-parse --git-path "upkeep-lock-ticket-$i") || exit 2
-    if ! mkdir "$ilock" 2>/dev/null; then
-      pid=$(cat "$ilock/pid" 2>/dev/null)
-      if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then continue; fi
-      rm -rf "$ilock"
-      mkdir "$ilock" 2>/dev/null || continue
+    # A file with the process id in it, put there in one step, so nobody ever sees it empty
+    ilock=$git_dir/upkeep-lock-ticket-$i; echo "$$" >"$ilock.$$"
+    if ! ln "$ilock.$$" "$ilock" 2>/dev/null; then
+      pid=$(cat "$ilock" 2>/dev/null)
+      if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then rm -f "$ilock"; fi # that run is dead
+      ln "$ilock.$$" "$ilock" 2>/dev/null || { rm -f "$ilock.$$"; continue; }
     fi
-    echo "$$" >"$ilock/pid"
+    rm -f "$ilock.$$"
     lock=$ilock issue=$i; break
   done
   [ -n "$issue" ] || { echo "no ticket to do"; exit 0; }
@@ -244,7 +246,7 @@ if [ "$(git rev-parse HEAD)" = "$from" ]; then
   elif [ -n "$issue" ] && grep -q '^Task: ' "$tmp/answer"; then
     # One file for each task, the title in its first line
     T=$tmp/task perl -ne 'if (s/^Task: +//) { $n++; open F, ">", sprintf "%s-%03d", $ENV{T}, $n or die } print F $_ if $n' "$tmp/answer"
-    for t in "$tmp"/task-*; do grep -q '^### Done when' "$t" || { echo "a task without \"Done when\", nothing was created: $(head -n 1 "$t")"; save; exit 1; }; done
+    for t in "$tmp"/task-*; do perl -0777 -ne 'exit !(/^### Done when[^\n]*\n(.*?)(?=^### |\z)/ms && $1 =~ /\S/)' "$t" || { echo "a task without \"Done when\", nothing was created: $(head -n 1 "$t")"; save; exit 1; }; done
     rm -rf "$split.new"; mkdir "$split.new" && cp "$tmp"/task-* "$split.new" && mv "$split.new" "$split" || exit 1
     split_epic || { save; exit 1; }
   elif [ -n "$red" ]; then # as a question, so that the next run does not try the same again
@@ -264,9 +266,10 @@ rm -f "$reds"
 : >"$tmp/look"
 if review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review" ]; then
   done=$(git rev-parse HEAD)
-  intent=''
-  [ ! -s "$tmp/intent-body" ] || intent="
-$(perl -0777 -e 'read STDIN, my $s, 4000; print $s' <"$tmp/intent-body")"
+  # What was asked for, and what you said or an earlier look found since then
+  intent=$(for f in intent-body comments review said; do
+    [ ! -s "$tmp/$f" ] || { echo; perl -0777 -ne 'print length > 4000 ? substr($_, 0, 4000) . "\n[truncated]\n" : $_' "$tmp/$f"; }
+  done)
   look="$review
 
 The change: git diff $from $done
@@ -295,7 +298,7 @@ $(cat "$tmp/look")"
   fi
 fi
 said="An agent wrote this change. Green before it was pushed: $ran. No person has read it yet."
-tests=${TESTS:-'(^|/)(tests?|__tests__|spec)/|[._-](test|spec)s?[.][a-z]+$|(^|/)test_[^/]*[.]py$|Tests?[.](cs|fs|vb)$'}
+tests=${TESTS:-'(^|/)(tests?|__tests__|spec)/|[._-](test|spec)s?[.][a-z]+$|(^|/)test_[^/]*[.][a-z]+$|Tests?[.](cs|fs|vb)$'}
 git -c core.quotePath=false diff --name-only --diff-filter=AM "$from" HEAD | awk -v re="$tests" '$0 ~ re' >"$tmp/tests"
 if [ -s "$tmp/tests" ] && [ -f scripts/check.sh ]; then
   git worktree add -q --detach "$tmp/base" "$from" || exit 2
@@ -323,6 +326,7 @@ if [ -n "$issue" ] && [ -s "$tmp/issue-body" ]; then
       if (/^### Do not touch\s*$/) { $in = 1; next }
       last if $in && /^### /;
       next unless $in;
+      push @paths, $1 if /^\s*[-*]\s+([^\s`]*\.[^\s`]*)/;
       push @paths, $1 while /`([^`]+)`/g;
       s/`[^`]*`/ /g;
       push @paths, $1 while /(?:^|[\s(,])([^\s(,;)]*\/[^\s(,;)]*)/g;
@@ -330,10 +334,11 @@ if [ -n "$issue" ] && [ -s "$tmp/issue-body" ]; then
     close $fh;
     @paths = grep { $_ ne "" } map { s/[.,;:)]+$//; s/^\.\///; s/\/+$//; $_ } @paths;
     exit 0 unless @paths;
+    for (@paths) { $_ = quotemeta; s/\\\*/[^\/]*/g; s/\\\?/[^\/]/g }
     my @hit;
     while (my $f = <STDIN>) {
       chomp $f;
-      push @hit, $f if grep { $f eq $_ || index($f, "$_/") == 0 } @paths;
+      push @hit, $f if grep { $f =~ m{^$_(?:/|$)} } @paths;
     }
     print join(" ", @hit);
   ' "$tmp/issue-body")

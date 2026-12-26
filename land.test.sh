@@ -15,7 +15,7 @@ cat >"$tmp/bin/gh" <<'G'
 d=$GH/$3
 case "$1 $2" in
 "repo view") echo main ;;
-"api repos/"*check-runs*) cat "$GH/main-check" 2>/dev/null || echo success ;;
+"api repos/"*check-runs*) [ ! -f "$GH/main-fail" ] || exit 1; cat "$GH/main-check" 2>/dev/null || echo success ;;
 "pr view")
   branch=$(cat "$d/branch"); sha=$(git -C "$REMOTE" rev-parse "$branch")
   case "$*" in
@@ -91,7 +91,7 @@ want "a deleted test is left" "! merged 16 && has '#16: takes tests away.*tests/
 want "changed tests are merged, but named" "merged 15 && has '#15, changed existing tests.*tests/one.sh tests/three.sh'"
 git fetch -q origin; git reset -q --hard origin/main
 pr 29 tests/one.sh ' '
-pr 30 p 1; git checkout -q b30; git mv tests/three.sh tests/three.sh.bak; git commit -qm "Switches a test off"; git push -q origin b30 2>/dev/null; git checkout -q main
+pr 30 p 1; git checkout -q b30; git mv tests/three.sh tests/three.sh.tmp; git commit -qm "Switches a test off"; git push -q origin b30 2>/dev/null; git checkout -q main
 pr 31 tests/four.js 1; sh "$here/scripts/land.sh" 31 >/dev/null 2>&1; git fetch -q origin; git reset -q --hard origin/main
 pr 32 q other; git checkout -q b32; git mv tests/four.js tests/four.ts; git commit -qm "To TypeScript"; git push -q origin b32 2>/dev/null; git checkout -q main
 pr 33 r 1; git checkout -q b33; rm tests/three.sh; ln -s /dev/null tests/three.sh; git add .; git commit -qm "Links a test to nothing"; git push -q origin b33 2>/dev/null; git checkout -q main
@@ -144,5 +144,9 @@ want "an unsolved conflict in a non-ASCII file is left" "! merged 26 && has '#26
 pr 28 o 1; echo failure >"$GH/main-check"
 out=$(sh "$here/scripts/land.sh" 28 2>&1); code=$?
 want "red default branch: stops before merging" "[ \$code = 1 ] && has 'main is red on GitHub' && ! merged 28"
-rm -f "$GH/main-check"
+echo startup_failure >"$GH/main-check"; out=$(sh "$here/scripts/land.sh" 28 2>&1); code=$?
+want "a check on main that could not start: stops too" "[ \$code = 1 ] && has 'main is red on GitHub' && ! merged 28"
+rm -f "$GH/main-check"; touch "$GH/main-fail"; out=$(sh "$here/scripts/land.sh" 28 2>&1); code=$?
+want "GitHub does not say how main is: stops too" "[ \$code = 1 ] && has 'cannot read' && ! merged 28"
+rm -f "$GH/main-fail"
 exit $bad

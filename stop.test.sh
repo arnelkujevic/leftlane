@@ -54,7 +54,9 @@ echo x >AGENTS.md; stop try4
 want "with a changed rule, both are said" 'is ".systemMessage | contains(\"try failed\") and contains(\"what decides that: AGENTS.md\")"'
 rm AGENTS.md; touch tool; chmod +x tool; stop mode; was=$(runs); chmod -x tool; stop mode
 want "a new file that is no longer executable: runs again" '[ "$(runs)" -gt "$was" ]'
-rm tool
+echo same >one; echo same >two; ln -s one link; stop mode; was=$(runs); ln -sf two link; stop mode
+want "a new link that points somewhere else: runs again" '[ "$(runs)" -gt "$was" ]'
+rm tool one two link
 rm scripts/try.sh
 
 touch ../slow red

@@ -160,7 +160,7 @@ mistake "snapshot: does not match what was installed: scripts/stop.sh .gemini/se
   change "/stop.sh/d; s/^[0-9a-f]*\( .gemini\)/0123\1/" .agents/installed'
 mistake "AGENTS.md has no commands|AGENTS.md has a directory tree|AGENTS.md is over 30 lines|.github/PULL_REQUEST_TEMPLATE.md exists|snapshot: .agents/installed is missing|scripts/try.sh: shows nothing" '
   git rm -q .github/PULL_REQUEST_TEMPLATE.md .agents/installed; echo true >scripts/try.sh
-  printf "hello\nsrc/\n├── main.js\n" >AGENTS.md; i=3; while [ "$i" -lt 31 ]; do i=$((i + 1)); echo "line $i" >>AGENTS.md; done'
+  printf "hello\nsrc/\n├─ main.js\n" >AGENTS.md; i=3; while [ "$i" -lt 30 ]; do i=$((i + 1)); echo "line $i" >>AGENTS.md; done; printf "last" >>AGENTS.md'
 mistake "ticket: .github/ISSUE_TEMPLATE/bug.yml is not a valid form|ticket: the fields of task.yml do not|ticket: an epic becomes|does not work: npm run nothing" '
   change "s/^sh scripts.*/&\nnpm run nothing/" AGENTS.md
   change "s/label: How/lable: How/" .github/ISSUE_TEMPLATE/bug.yml
@@ -188,11 +188,14 @@ mistake ".env and .env.local|Claude: no Stop hook|Codex: no Stop hook|Gemini: no
   echo x >.gitignore
   for f in .claude/settings.json .codex/hooks.json .gemini/settings.json; do edit "del(.hooks.Stop, .hooks.AfterAgent)" $f; done
   printf "#!/bin/sh\nexit 0\n" >.githooks/pre-push'
-mistake "Codex says done on red" 'edit ".hooks.Stop[0].hooks[0].command=\"sh /nowhere/stop.sh\"" .codex/hooks.json'
-mistake "workflow runs scripts/check.sh|workflow runs scripts/try.sh|MCP: AGENTS.md does not say what these are for: git git.evil|AGENTS.md has a directory tree|Claude says done on red" '
-  change "s/- run:/# &/" .github/workflows/check.yml
-  echo "{\"mcpServers\":{\"git\":{}}}" >.mcp.json; echo "[mcp_servers.\"git.evil\"]" >>.codex/config.toml
-  printf "\nNever break git history.\n\n\140\140\140\nsrc/\n  refund.js\n\140\140\140\n" >>AGENTS.md
+mistake "CLAUDE.md loads|AGENTS.md has a directory tree|does not work: npm run nothing|ticket: an epic becomes|Codex says done on red" '
+  git rm -q CLAUDE.md; printf "\nsrc/ - the code\n  main.js\n\n\140\140\140bash\nnpm run nothing\n\140\140\140\n" >>AGENTS.md
+  change "s/blocked_by\" -F/nothing\" -F/" scripts/upkeep.sh
+  edit ".hooks.Stop[0].hooks[0].command=\"sh /nowhere/stop.sh\"" .codex/hooks.json'
+mistake "workflow runs scripts/check.sh|workflow runs scripts/try.sh|MCP: AGENTS.md does not say what these are for: deep dotted git git.evil one|AGENTS.md has a directory tree|Claude says done on red" '
+  change "s/- run: sh scripts.check.sh/# &/; s/- run: \\(sh scripts.try.sh\\)/- name: \\1/" .github/workflows/check.yml; echo "        run: true" >>.github/workflows/check.yml
+  echo "{\"mcpServers\":{\"git\":{}}}" >.mcp.json; printf "[mcp_servers.\"git.evil\"]\n  [mcp_servers.deep.env]\n[mcp_servers.\\047one\\047]\n[x]\nmcp_servers.dotted.command = \"a\"\n" >>.codex/config.toml
+  printf "\nNever commit server secrets to git.\n\n\140\140\140\nsrc/\n  refund.js\n\140\140\140\n" >>AGENTS.md
   change "s/decision/decided/" scripts/stop.sh'
 mistake "after three tries it may stop" 'change "s/-gt 3/-gt 99/" scripts/stop.sh'
 mistake "a change after green" 'change "s/git ls-files -o --exclude-standard -z/true/" scripts/stop.sh'
