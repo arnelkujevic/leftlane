@@ -17,7 +17,7 @@ status. Use the area code and list number, for example V1.
 
 Score = 2 × passes out of 100. Count all 50 checks, even skipped ones.
 Proposed release target is at least 96/100. Readiness also requires every
-gate to pass. The gates are isolation (I1–I5), protected merge (G1),
+gate to pass. The gates are isolation (I1–I5), protected merge (G1 and G3),
 rollback (G2) and real-world evaluation (R1–R5).
 
 ## A · Architecture
@@ -113,6 +113,7 @@ Assume complete evidence for each pass and failure. All unlisted checks pass.
 | Exceptions | Passes | Score | Decision |
 | --- | ---: | ---: | --- |
 | I2 and D1 fail | 48 | 96/100 | Blocked by isolation |
+| G3 and D1 fail | 48 | 96/100 | Blocked by protected merge |
 | D1 and S5 fail | 48 | 96/100 | Ready, all gates pass |
 | G2 has no log (unknown), K1 has an old log (stale) | 48 | 96/100 | Blocked by missing rollback evidence |
 
