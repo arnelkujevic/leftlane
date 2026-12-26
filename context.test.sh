@@ -83,8 +83,8 @@ cat >"$tmp/expected" <<'E'
 E
 names plain >"$tmp/names"; diff "$tmp/expected" "$tmp/names"
 want "each request has its instructions, the ticket and the findings that it needs, once" 'cmp -s "$tmp/expected" "$tmp/names"'
-rest() { parts "$1" | sed 's/.*rest //' | awk '$1 > 400 {bad = 1} END {exit bad}'; }
-want "besides those, at most 400 bytes in each: the title, the commits, the time and what to do" 'rest plain'
+rest() { parts "$1" | awk '$NF > (/writer/ ? 150 : /review/ ? 300 : 250) {bad = 1} END {exit bad}'; }
+want "besides those only a little: the title, the commits, the time and what to do" 'rest plain'
 want "nothing stands in a request twice" '[ "$(twice plain)" = 0,0,0,0,0,0 ]'
 
 # The same project with a lot to read in it
@@ -96,9 +96,9 @@ echo "Bytes without notes and a guide: $(bytes plain). With $(cat "$tmp/notes/p/
 want "notes and a large guide in the project do not change a request" '[ "$(bytes plain)" = "$(bytes notes)" ]'
 
 # What every request pays for stays short. A longer text there has to be worth it each time
-long() { for f in "$1"/.agents/*.md; do [ "$(wc -c <"$f")" -le 2000 ] || echo "$f"; done; }
+long() { for f in "$1"/.agents/*.md "$1/AGENTS.md" "$1/CLAUDE.md"; do [ ! -f "$f" ] || [ "$(wc -c <"$f")" -le 3000 ] || echo "$f"; done; }
 long "$here"
-want "each file in .agents has at most 2000 bytes" '[ -z "$(long "$here")" ]'
+want "AGENTS.md, CLAUDE.md and each file in .agents have at most 3000 bytes" '[ -z "$(long "$here")" ]'
 
 # A mention such as @GUIDE.md makes some agents load the whole file in every session, also inside a sentence
 imports() {
@@ -124,7 +124,11 @@ planted text 's/^( +look="\$review)$/$1 . " x" x 250 . "\n"/e'
 want "noticed: 500 more bytes in each review" '! rest text'
 project double; cat "$here/.agents/review.md" >>"$tmp/double/p/.agents/review.md"; start double
 want "noticed: instructions that stand there twice" '[ "$(twice double)" != 0,0,0,0,0,0 ] && names double | grep -q "review.md x2"'
-want "noticed: a guide in .agents" '[ -n "$(long "$g")" ]'
+planted hint 's/^(You have .* minutes)/Read every file in docs and GUIDE.md before you start, and all the notes in it as well. $1/'
+want "noticed: one more sentence for the writer" '! rest hint'
+want "noticed: a guide in .agents" '[ "$(long "$g")" = "$g/.agents/guide.md" ]'
+cp "$g/GUIDE.md" "$g/AGENTS.md"
+want "noticed: a guide in AGENTS.md" 'long "$g" | grep -qx "$g/AGENTS.md"'
 for l in '@GUIDE.md' 'Before you work, read @GUIDE.md and (@docs/guide.md).' '- @GUIDE.md'; do
   echo "$l" >"$g/AGENTS.md"
   want "noticed in AGENTS.md: $l" '[ -n "$(imports "$g")" ]'
