@@ -37,7 +37,7 @@ Then for the agents I use, merged into what is there. Keep every setting that ex
 | Codex | `.codex/` | |
 | Gemini CLI | `.gemini/settings.json` | |
 | Grok Build | the files of Claude Code, it reads them | Trust the folder. Without my supervision: `grok --always-approve -p`, the deny list still holds |
-| opencode | `opencode.json` | Reads `AGENTS.md`. Nothing sends it back on a red check, so `verify.sh` stays red if it is the only agent |
+| opencode 1.19.6 and 2.6.7 | `opencode.json` | Use `opencode run --standalone` with version 2. Both read `AGENTS.md`, ran commands and committed without asking, and refused `git reset --hard` and `git push --force`. The shared server in version 2 and writes outside the project were not tested. Nothing sends it back on a red check, so `verify.sh` stays red if it is the only agent |
 
 They work inside the project without asking, except Grok Build, which asks unless started as above. Grok Build and opencode get no sandbox from this setup. Locked is only what cannot be undone. Add what I named in section 1, such as a deploy, to the deny list of Claude, the rules of Codex and `opencode.json`. Bash deny rules match command text only, so start agents from the repo root, keep personal keys (`~/.ssh/**`, `~/.aws/**`) in personal settings, and give tokens minimal scope.
 
