@@ -4,7 +4,7 @@
 
 **Run the same checks in your editor, in a coding agent and on GitHub.**
 
-[Set up a project](#start) · [Run a ticket](#one-ticket-one-loop) · [Team rollout](TEAM.md) · [Agent compatibility](ECOSYSTEM.md) · [Security](SECURITY.md)
+[Set up a project](#start) · [Run a ticket](#one-ticket-one-loop) · [Team rollout](TEAM.md) · [Prompt snippets](SNIPPETS.md) · [Agent compatibility](ECOSYSTEM.md) · [Security](SECURITY.md)
 
 </div>
 

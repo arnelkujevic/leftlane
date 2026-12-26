@@ -17,21 +17,7 @@
 
 ### When an agent does too much
 
-Use one correction for the problem you see. Keep project checks in force.
-
-| Symptom | Say this |
-| --- | --- |
-| It keeps exploring | Which missing fact would change the fix? Check that fact, then act. |
-| It proposes another layer | Show the existing path and the case it cannot handle. Reuse it if it covers the ticket. |
-| It reports a green build | Run the failing example again and show the result a user sees. |
-| It keeps polishing | Compare the diff with the acceptance criteria. Leave unrelated improvements for another ticket. |
-
-For recurring problems, pick one of these prompts and give it a specific example.
-
-- **Repeated correction** — Where could we have caught this earlier? Show one failing example at the nearest reliable boundary.
-- **Repeated agent failure** — Use this sanitized failure to build one repeatable task. Record the starting state, expected outcome and how to detect a false pass.
-- **Slow tool** — Time the slowest step in this run. Compare one alternative on the same input and check that the output still agrees.
-- **Noisy diff** — Review changed comments only. Flag stale claims and repetition. Keep the reason for a surprising decision.
+Pick [one short prompt](SNIPPETS.md) for the observed problem. Start with the affected behavior and expand to the original evidence when the summary is insufficient. Leave the rest of the library out of the session.
 
 For a prompt comparison, use the same starting commit, model, effort and tools in fresh sessions. Change one instruction at a time. Include a small bug, an ambiguous ticket and an epic. Check the user outcome, untouched files and correct handoff before comparing elapsed time and billed tokens.
 
