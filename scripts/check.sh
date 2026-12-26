@@ -38,7 +38,7 @@ names() { # earlier names. The address of the repository may keep its own until 
   return 1
 }
 syntax() { for f in *.sh scripts/*.sh scripts/agent .githooks/*; do sh -n "$f" || return 1; done; perl -c scripts/limit; }
-links() { # files a document points to have to exist
+links() {
   for f in *.md .agents/*.md; do
     [ -f "$f" ] || continue
     for l in $(grep -oE '\]\([^)#:]+[)#]' "$f" | sed 's/^](//; s/[)#]$//'); do
@@ -46,9 +46,85 @@ links() { # files a document points to have to exist
     done
   done
 }
+portable() {
+  files=''
+  for f in *.sh scripts/*.sh scripts/agent .githooks/*; do
+    [ -f "$f" ] && files="$files $f"
+  done
+  [ -z "$files" ] && return 0
+  # shellcheck disable=SC2086
+  found=$(perl -ne 'print "$ARGV:$.: $_" if !/^\s*#/ && (/\b(sed\s+-i|grep\s+-[a-zA-Z]*P|readlink\s+-f|stat\s+-c|date\s+-d|xargs\s+-[a-zA-Z]*r)\b|^\s*\[\[|^\s*local\s+/); close ARGV if eof' $files)
+  [ -z "$found" ] && return 0
+  printf '%s\n' "$found"
+  echo "Fix: replace GNU-only flags and bashisms with POSIX sh or perl."
+  return 1
+}
+templates() {
+  files=''
+  for f in scripts/limit scripts/stop.sh scripts/agent scripts/land.sh scripts/upkeep.sh .githooks/* .agents/*.md \
+    .github/PULL_REQUEST_TEMPLATE.md .github/ISSUE_TEMPLATE/task.yml .github/ISSUE_TEMPLATE/bug.yml .github/ISSUE_TEMPLATE/epic.yml \
+    .claude/settings.json .codex/config.toml .codex/hooks.json .codex/rules/* .gemini/settings.json opencode.json; do
+    [ -f "$f" ] && files="$files $f"
+  done
+  [ -z "$files" ] && return 0
+  # shellcheck disable=SC2086
+  found=$(perl -ne 'print "$ARGV:$.: $_" if /leftlane|arnelkujevic|verify\.sh/i; close ARGV if eof' $files)
+  [ -z "$found" ] && return 0
+  printf '%s\n' "$found"
+  echo "Fix: remove repository-specific names from files copied into other projects."
+  return 1
+}
+parity() {
+  bad=0
+  if [ -f scripts/stop.sh ] && [ -f scripts/upkeep.sh ]; then
+    g1=$(perl -ne 'print $1 if /grep -E '\''([^'\'']+)'\''/' scripts/stop.sh)
+    g2=$(perl -ne 'print $1 if /^gate=.*grep -E '\''([^'\'']+)'\''/' scripts/upkeep.sh)
+    if [ "$g1" != "$g2" ] || [ -z "$g1" ]; then
+      echo "gate-file regex differs between scripts/stop.sh and scripts/upkeep.sh. Fix: keep both regexes identical."
+      bad=1
+    fi
+  fi
+  if [ -f scripts/land.sh ] && [ -f scripts/upkeep.sh ]; then
+    t1=$(grep '^tests=' scripts/land.sh)
+    t2=$(grep '^tests=' scripts/upkeep.sh)
+    if [ "$t1" != "$t2" ] || [ -z "$t1" ]; then
+      echo "TESTS regex differs between scripts/land.sh and scripts/upkeep.sh. Fix: keep both definitions identical."
+      bad=1
+    fi
+  fi
+  if [ -f .claude/settings.json ] && [ -f opencode.json ]; then
+    miss=$(jq -r '.permissions.deny[] | select(startswith("Bash(")) | sub("^Bash\\(";"") | sub("\\)$";"")' .claude/settings.json |
+      while IFS= read -r r; do
+        jq -e --arg r "$r" '.permission.bash[$r] == "deny"' opencode.json >/dev/null || printf '%s\n' "$r"
+      done)
+    if [ -n "$miss" ]; then
+      printf 'Missing in opencode.json:\n%s\n' "$miss"
+      echo "Fix: mirror every Claude Bash(...) deny rule as \"deny\" in opencode.json."
+      bad=1
+    fi
+  fi
+  return $bad
+}
+external_refs() {
+  files=''
+  for f in AGENTS.md ECOSYSTEM.md VISION.md SETUP.md .agents/*.md; do
+    [ -f "$f" ] && files="$files $f"
+  done
+  [ -z "$files" ] && return 0
+  # shellcheck disable=SC2086
+  found=$(perl -ne 'while (m{(https?://[^\s\)>"]+)}g) { my $u = $1; print "$ARGV:$.: $u\n" unless $u =~ m{^https?://github\.com/arnelkujevic/leftlane(?:/|$)} } close ARGV if eof' $files)
+  [ -z "$found" ] && return 0
+  printf '%s\n' "$found"
+  echo "Fix: remove external URLs from agent-facing and ecosystem docs."
+  return 1
+}
 step syntax syntax || red="$red syntax"
 step "files with a key in them" keys || red="$red keys"
 step links links || red="$red links"
 step "earlier names" names || red="$red names"
+step portability portable || red="$red portable"
+step templates templates || red="$red templates"
+step parity parity || red="$red parity"
+step "external references" external_refs || red="$red external_refs"
 step tests tests || red="$red tests"
 [ -z "$red" ] && echo green || { echo "red:$red"; exit 1; }
