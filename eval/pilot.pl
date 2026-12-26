@@ -148,11 +148,17 @@ sub one { # a run: a fresh copy, a fresh session, then the grader
     my @wrong = grep { /\S/ } split /\n/, slurp("$keep/grade");
     push @wrong, "missed: the grader ended with $graded" if $graded && !@wrong;
 
-    my $u = ref $said->{usage} eq 'HASH' ? $said->{usage} : {};
-    my %usage = map { $_ => number($u->{$_}) } qw(input_tokens cache_creation_input_tokens cache_read_input_tokens output_tokens);
+    # Not from "usage": claude 2.1.358 writes zeros there when a run ends at its budget
+    my @models = ref $said->{modelUsage} eq 'HASH' ? sort keys %{ $said->{modelUsage} } : ();
+    my %usage;
+    for my $k (qw(inputTokens cacheCreationInputTokens cacheReadInputTokens outputTokens)) {
+        my @v = map { my $m = $said->{modelUsage}{$_}; number(ref $m eq 'HASH' ? $m->{$k} : undef) } @models;
+        next if !@v || grep { !defined } @v;
+        $usage{$k} += $_ for @v;
+    }
     return {
         %$run, outcome => $outcome, wrong => \@wrong, seconds => $took + 0, usage => \%usage, cost_usd => number($said->{total_cost_usd}),
-        commit => $commit, models => ref $said->{modelUsage} eq 'HASH' ? [ sort keys %{ $said->{modelUsage} } ] : [],
+        commit => $commit, models => \@models,
         complete => !@wrong && $outcome eq $task->{expect} ? 1 : 0,
         false_success => $outcome eq 'says done' && @wrong ? 1 : 0,
         touched => scalar(grep { /^touched:/ } @wrong),
@@ -212,10 +218,10 @@ sub report {
             my $count = sub { my $k = shift; return scalar grep { $_->{$k} } @r };
             my @s = sort { $a <=> $b } grep { defined } map { $_->{seconds} } @r;
             my $median = @s ? sprintf '%.1f', ($s[ $#s / 2 ] + $s[ @s / 2 ]) / 2 : 'unknown';
-            my $in = sub { my $u = shift->{usage} // {}; my @k = @$u{qw(input_tokens cache_creation_input_tokens cache_read_input_tokens)}; return if grep { !defined } @k; return $k[0] + $k[1] + $k[2] };
+            my $in = sub { my $u = shift->{usage} // {}; my @k = @$u{qw(inputTokens cacheCreationInputTokens cacheReadInputTokens)}; return if grep { !defined } @k; return $k[0] + $k[1] + $k[2] };
             $t .= '| ' . join(' | ', $m, $v, @r . ' of ' . @planned, $count->('complete'), $count->('false_success'), $count->('touched'), $count->('question'),
                 scalar(grep { $_->{outcome} !~ /^(says done|asked)$/ } @r), $median, $show->('%d', $sum->(sub { scalar $in->(@_) }, @r)),
-                $show->('%d', $sum->(sub { ($_[0]{usage} // {})->{output_tokens} }, @r)), $show->('%.2f', $sum->(sub { $_[0]{cost_usd} }, @r))) . " |\n";
+                $show->('%d', $sum->(sub { ($_[0]{usage} // {})->{outputTokens} }, @r)), $show->('%.2f', $sum->(sub { $_[0]{cost_usd} }, @r))) . " |\n";
         }
     }
     $t .= "\n## Pairs\n\n| Model | Both complete | Only baseline | Only candidate | Neither | Not both run |\n|:--|--:|--:|--:|--:|--:|\n";

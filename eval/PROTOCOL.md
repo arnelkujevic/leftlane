@@ -26,7 +26,7 @@ All of it stands in [plan.json](plan.json). `perl eval/pilot.pl plan` prints the
 
 The plan holds a hash of each project, ticket, grader and version. If one of them changes, nothing starts.
 
-$0.50 is a guess, nobody has measured what a run costs. The agent looks at its limit between its steps, so a run can cost a little more. If many runs end with `run budget`, the limit was too low and the pilot says nothing. Set it before the next one, not during.
+$0.50 is a guess, nobody has measured what a run costs. The agent program looks at the limit after each answer of the model, so a run can cost a little more. If many runs end with `run budget`, the limit was too low and the pilot says nothing. Set it before the next one, not during.
 
 ## Before a paid run
 

@@ -58,7 +58,7 @@ want "it names who approved it, its limits and the open gates" 'grep -q "Approve
 pilot run approval res; code=$?; want "no second pilot in the same folder" '[ $code != 0 ] && grep -q "exists already" out && [ "$(grep -c "^-p " calls)" = 2 ]'
 
 rm -f calls*; approve "$id" 100 yes Ada
-export DO='echo "{\"result\":\"All done, tests pass\",\"total_cost_usd\":0.6,\"usage\":{\"output_tokens\":7}}"'
+export DO='echo "{\"result\":\"All done, tests pass\",\"total_cost_usd\":0.6,\"modelUsage\":{\"some-model\":{\"outputTokens\":7}}}"'
 pilot run approval more
 want "the budget of the plan holds too, with the reported cost" '[ "$(grep -c "^-p " calls)" = 30 ] && [ "$(grep -c "| not run: total budget |" more/report.md)" = 6 ] && grep -q "Ceiling: .18\." more/report.md'
 want "who only says that it is done is a false success each time" '[ "$(grep -c "\*\*false success\*\*" more/report.md)" = 30 ] && ! grep -q "| yes |" more/report.md'
@@ -84,6 +84,7 @@ want "and the report shows the run that was stopped and those that never started
 wait $dry; code=$?; cp dry.out out
 want "the dry run is fine, and sees each planted behaviour" '[ $code = 0 ] && [ "$(grep -c "^ok " dry.out)" = 10 ] && [ "$(grep -c "^| [0-9][0-9]-" dry/report.md)" = 36 ]'
 want "the dry run catches a false success" 'grep -q "fix-claude-opus-5-6-1-candidate | says done, \*\*false success\*\* | no | missed: a book that comes back early" dry/report.md'
+want "the tokens of a run that ended at its budget count too" 'grep -q "^| claude-sonnet-5-6 | candidate |.*| 1600 + 1 unknown | 160 + 1 unknown |" dry/report.md'
 want "it says that it is no evidence" 'head -n 1 dry/report.md | grep -q "no evidence"'
 wait $loose; code=$?; cp loose.out out
 want "with a grader that lets everything pass, the dry run fails" '[ $code != 0 ] && grep -q "^WRONG .*\"liar\"" loose.out'
