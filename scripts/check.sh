@@ -7,12 +7,12 @@ trap 'rm -rf "$out"' EXIT
 red=''
 step() { echo "== $1"; shift; "$@"; }
 tests() { # each prints "ok" for every test that passed. None is as bad as a failed one
-  for t in verify land stop upkeep; do
+  for t in verify land stop upkeep cleanup; do
     (perl scripts/limit 240 sh $t.test.sh; echo $? >"$out/$t.code") >"$out/$t" 2>&1 &
   done
   wait
   bad=0
-  for t in verify land stop upkeep; do
+  for t in verify land stop upkeep cleanup; do
     cat "$out/$t"
     [ "$(cat "$out/$t.code")" = 0 ] && grep -q '^ok' "$out/$t" || { echo "$t.test.sh is red"; bad=1; }
   done
