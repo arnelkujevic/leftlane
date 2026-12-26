@@ -333,9 +333,48 @@ Important: why this is only a Nit'; do
   want "does not go back: $(echo "$l" | head -n 1)" "[ ! -f '$HUB/fix-calls' ]"
 done
 rm -f "$i/20" "$i/20.comments" "$i/21" "$i/21.comments" "$HUB/open-ticket-20" "$HUB/open-ticket-12"
+printf 'Long ticket\n### Context\n%s\n\n### Done when\n- DONE_MARKER_24\n- Second done line\n\n### Do not touch\n- TOUCH_MARKER_24\n- `scripts/protected.sh`\n' "$(perl -e 'print "\xE2\x82\xAC" x 6000')" >"$i/24"
+echo '{"comments":[]}' >"$i/24.comments"
+rm -f "$HUB/review-prompt"
+run 'echo x >long24' ticket 24
+want "long ticket keeps complete Done when and Do not touch once for both agents with omission notice" "[ \$code = 0 ] && [ -f '$HUB/created' ] && [ \"\$(grep -c 'DONE_MARKER_24' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'Second done line' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_MARKER_24' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'scripts/protected\.sh' '$HUB/prompt')\" = 1 ] && grep -q 'omitted' '$HUB/prompt' && [ \"\$(grep -c 'DONE_MARKER_24' '$HUB/review-prompt')\" = 1 ] && [ \"\$(grep -c 'Second done line' '$HUB/review-prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_MARKER_24' '$HUB/review-prompt')\" = 1 ] && [ \"\$(grep -c 'scripts/protected\.sh' '$HUB/review-prompt')\" = 1 ] && grep -q 'omitted' '$HUB/review-prompt'"
+want "long ticket respects body budgets and valid UTF-8 for both agents" "perl -MEncode -0777 -e 'for (@ARGV) { open my \$fh, \"<\", \$_ or die; my \$s = <\$fh>; Encode::decode(\"UTF-8\", \$s, Encode::FB_CROAK) }' '$HUB/prompt' '$HUB/review-prompt' && [ \$(perl -0777 -ne 'print length(\$1) if /# Long ticket\n\n(.*)\n\nYou have /s' '$HUB/prompt') -le 16000 ] && [ \$(perl -0777 -ne 'print length(\$1) if /What it is for: Long ticket\n(.*)/s' '$HUB/review-prompt') -le 4000 ]"
+printf 'Too long done\nIntro\n\n### Done when\n%s\n\n### Do not touch\n- a\n' "$(perl -e 'print "d" x 4100')" >"$i/25"
+echo '{"comments":[]}' >"$i/25.comments"
+run 'echo x >over' ticket 25
+want "oversized Done when stops before agent, names section, leaves no lock" "[ \$code = 1 ] && has 'Done when' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-25 ]"
+printf 'Too long touch\nIntro\n\n### Done when\n- a\n\n### Do not touch\n%s\n' "$(perl -e 'print "t" x 4100')" >"$i/26"
+echo '{"comments":[]}' >"$i/26.comments"
+run 'echo x >over' ticket 26
+want "oversized Do not touch stops before agent, names section, leaves no lock" "[ \$code = 1 ] && has 'Do not touch' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-26 ]"
+printf 'Too long both\nIntro\n\n### Done when\n%s\n\n### Do not touch\n%s\n' "$(perl -e 'print "d" x 2200')" "$(perl -e 'print "t" x 2200')" >"$i/27"
+echo '{"comments":[]}' >"$i/27.comments"
+run 'echo x >over' ticket 27
+want "combined oversized mandatory sections stop before agent, name both, leave no lock" "[ \$code = 1 ] && has 'Done when' && has 'Do not touch' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-27 ]"
+printf 'Inline code ticket\n```inline code```\n%s\n\n### Done when\n- DONE_INLINE_28\n\n### Do not touch\n- TOUCH_INLINE_28\n' "$(perl -e 'print "x" x 17000')" >"$i/28"
+echo '{"comments":[]}' >"$i/28.comments"
+rm -f "$HUB/review-prompt"
+run 'echo x >inline28' ticket 28
+want "leading inline triple-backtick span does not hide Done when or Do not touch" "[ \$code = 0 ] && [ \"\$(grep -c 'DONE_INLINE_28' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_INLINE_28' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'DONE_INLINE_28' '$HUB/review-prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_INLINE_28' '$HUB/review-prompt')\" = 1 ]"
+printf 'Notice overflow\n%s\n\n### Done when\n%s\n' "$(perl -e 'print "p" x 200')" "$(perl -e 'print "d" x 3975')" >"$i/29"
+echo '{"comments":[]}' >"$i/29.comments"
+run 'echo x >over' ticket 29
+want "mandatory section overflowing only with omission notice mentions omission notice" "[ \$code = 1 ] && has 'Done when' && has 'omission notice' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-29 ]"
+perl -e 'print "Blank lead ticket\n", "\n" x 10, "### Done when\n", "d" x 3966, "\n### Notes\n", "n" x 500, "\n"' >"$i/30"
+echo '{"comments":[]}' >"$i/30.comments"
+rm -f "$HUB/review-prompt"
+run 'echo x >blank30' ticket 30
+want "leading blank lines do not push trailing omission notice over 4000-byte budget" "[ \$code = 0 ] && [ \$(perl -0777 -ne 'print length(\$1) if /What it is for: Blank lead ticket\n(.*)/s' '$HUB/review-prompt') -le 4000 ] && grep -q 'omitted' '$HUB/review-prompt'"
+rm -f "$i/24" "$i/24.comments" "$i/26" "$i/26.comments" "$i/27" "$i/27.comments" "$i/28" "$i/28.comments" "$i/29" "$i/29.comments" "$i/30" "$i/30.comments"
 git rm -q .agents/review.md; git commit -qm "No second look"; git push -q origin trunk
 run 'echo x >fee' cleanup; want "without review.md there is none" "[ -f '$HUB/created' ] && ! grep -q 'Second look' '$HUB/body'"
 want "a disabled review is recorded" 'recorded "cleanup  opened off none"'
+run 'echo x >overok' ticket 25
+want "without review.md, 4100-byte Done when fits the 16000-byte writer budget" "[ \$code = 0 ] && [ -f '$HUB/created' ] && grep -q 'dddd' '$HUB/prompt'"
+printf 'Way too long done\nIntro\n\n### Done when\n%s\n' "$(perl -e 'print "d" x 16500')" >"$i/25"
+run 'echo x >over' ticket 25
+want "without review.md, Done when over 16000 stops before agent and leaves no lock" "[ \$code = 1 ] && has 'Done when' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-25 ]"
+rm -f "$i/25" "$i/25.comments"
 echo 'exit 1' >scripts/try.sh; git add .; git commit -qm try; git push -q origin trunk
 run 'echo x >fee' cleanup; want "using it fails: no pull request" "[ \$code = 1 ] && has 'try.sh is red' && [ ! -f '$HUB/created' ]"
 echo true >scripts/try.sh; git commit -qam 'try works'; git push -q origin trunk
