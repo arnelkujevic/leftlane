@@ -30,6 +30,6 @@ Leftlane replaces prose rules with executable gates that run inside the reposito
 
 ## Verification
 
-- `scripts/check.sh` is the single project gate run by humans, stop hooks, and CI. It checks shell/perl syntax, secret keys, markdown links, repository-name drift, POSIX portability, template cleanliness, cross-file parity, external URLs in agent-facing docs, and the test suites (`verify.test.sh`, `land.test.sh`, `stop.test.sh`, `upkeep.test.sh`).
+- `scripts/check.sh` is the single project gate run by humans, stop hooks, and CI. It checks shell/perl syntax, secret keys, markdown links, repository-name drift, POSIX portability, template cleanliness, cross-file parity, external URLs in agent-facing docs, and the test suites (`verify.test.sh`, `land.test.sh`, `stop.test.sh`, `upkeep.test.sh`, `cleanup.test.sh`).
 - `scripts/try.sh` exercises the repository like a user on a minimal project.
 - `agents.test.sh` and `agents.test.mjs` run all five real agent CLIs against a local zero-token mock LLM server to verify `AGENTS.md` loading, stop-hook retries, deny rules, and sandbox boundaries.
