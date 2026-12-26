@@ -209,6 +209,32 @@ want "third reviewer drops duplicate/resolved reports and preserves distinct sam
   'task "$HUB/input.6" && grep -q "Use whole cents" "$HUB/input.6" && grep -q "git diff $base_rev $rev3" "$HUB/input.6" && [ "$(grep -c "rounds down" "$HUB/input.6")" -eq 1 ] && [ "$(grep -c "negative input crashes" "$HUB/input.6")" -eq 1 ] && ! grep -q "stale check" "$HUB/input.6" && ! grep -q "long nit" "$HUB/input.6" && ! grep -q "another nit" "$HUB/input.6" && [ "$b6" -lt $((b4 + 200)) ]'
 want "draft keeps full final review text" \
   'grep -q "Final review: checked fee\.sh and r2, Nothing found\." "$HUB/body"'
+export FIX_DO='if [ -f s1 ]; then echo 2 >s2; else echo 1 >s1; fi'
+export LOOK_DO='
+  if [ -f s2 ]; then echo "Nothing found"; exit; fi
+  if [ -f s1 ]; then
+    printf "## Important\n\n### fee.sh:12: rounds down\nFails on 1.5\n\n### fee.sh:12: negative input crashes\nExits 1\n\n## Nit\n\n- fee.sh:40: minor style note\n"
+    exit
+  fi
+  printf "## Important\n\n- fee.sh:12: check \`Nit\` handling when empty\n\n## Nit\n\n- fee.sh:40: rename \`Important\` variable\n"
+  exit'
+rm -f "$HUB"/input.*; : >"$HUB/bytes"
+run 'echo x >chosen' ticket 12
+unset FIX_DO LOOK_DO
+want "section headings outrank inline severity words in finding text" \
+  'grep -q "check \`Nit\` handling when empty" "$HUB/input.4" && ! grep -q "rename \`Important\` variable" "$HUB/input.4"'
+want "deeper subheadings stay inside Important section and drop Nit section" \
+  'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "fee\.sh:12: negative input crashes" "$HUB/input.6" && ! grep -q "minor style note" "$HUB/input.6"'
+export FIX_DO='echo 1 >n1'
+export LOOK_DO='
+  if [ -f n1 ]; then echo "Nothing found"; exit; fi
+  printf "1. **Important** fee.sh:12: rounds down\n- Failing input: 1.5\n- Impact: loses a cent\n\n2. **Nit** fee.sh:40: minor style note\n"
+  exit'
+rm -f "$HUB"/input.*; : >"$HUB/bytes"
+run 'echo x >chosen' ticket 12
+unset FIX_DO LOOK_DO
+want "unindented detail bullets stay attached to a numbered Important finding" \
+  'grep -q "Failing input: 1\.5" "$HUB/input.4" && grep -q "Impact: loses a cent" "$HUB/input.4" && ! grep -q "minor style note" "$HUB/input.4"'
 rm -f "$HUB/bytes" "$HUB"/input.*
 export STATUS="CLOSED me"; refused 12 closed
 export STATUS="OPEN stranger"; refused 12 'not mine'; unset STATUS

@@ -144,23 +144,24 @@ important_findings() {
     s/\A\s*## Second look\s*\n//;
     s/\A\s+|\s+\z//g;
     my $raw = $_;
-    my ($section, $cur_sev, $cur_text, $cur_list, $in_fence) = ("", "", "", 0, 0);
+    my ($section, $sec_level, $cur_sev, $cur_text, $cur_kind, $in_fence) = ("", 0, "", "", "", 0);
     my @important;
     my $flush = sub {
       if ($cur_sev eq "important") {
         $cur_text =~ s/\A\s+|\s+\z//g;
         push @important, $cur_text if length $cur_text;
       }
-      ($cur_sev, $cur_text, $cur_list) = ("", "", 0);
+      ($cur_sev, $cur_text, $cur_kind) = ("", "", "");
     };
     my $classify = sub {
       my ($line) = @_;
       (my $body = $line) =~ s/^(?:\d+[.)]|[-*+])\s+//;
       return "important" if $body =~ /^[\[\(`*_\s]*Important\b/i;
       return "other"     if $body =~ /^[\[\(`*_\s]*(?:Nit|Pre-existing)\b/i;
+      return $section    if length $section;
       return "important" if $body =~ /[\[(`*]Important\b/i;
       return "other"     if $body =~ /[\[(`*](?:Nit|Pre-existing)\b/i;
-      return $section;
+      return "";
     };
     for my $line (split /\n/, $raw) {
       if ($in_fence) {
@@ -173,29 +174,48 @@ important_findings() {
         $cur_text .= (length $cur_text ? "\n" : "") . $line if length $cur_sev;
         next;
       }
-      if ($line =~ /^#{1,6}\s+(.*)$/ || $line =~ /^\W*(Important|Nit|Pre-existing)\W*$/i) {
+      if ($line =~ /^(#{1,6})\s+(.*)$/) {
+        my ($level, $h) = (length($1), $2);
         $flush->();
-        my $h = $1;
-        if ($h =~ /\bImportant\b/i && $h !~ /\b(?:Nit|Pre-existing)\b/i) {
-          $section = "important";
+        if ($sec_level && $level > $sec_level) {
+          $cur_sev = $classify->($h);
+          if (length $cur_sev) {
+            $cur_text = $line;
+            $cur_kind = "heading";
+          }
+        } elsif ($h =~ /\bImportant\b/i && $h !~ /\b(?:Nit|Pre-existing)\b/i) {
+          ($section, $sec_level) = ("important", $level);
         } elsif ($h =~ /\b(?:Nit|Pre-existing)\b/i) {
-          $section = "other";
+          ($section, $sec_level) = ("other", $level);
         } else {
-          $section = "";
+          ($section, $sec_level) = ("", 0);
         }
         next;
       }
-      if ($line =~ /^(?:\d+[.)]|[-*+])\s+\S/ || $line =~ /^[\[\(`*_\s]*(?:Important|Nit|Pre-existing)\b/i) {
+      if ($line =~ /^\W*(Important|Nit|Pre-existing)\W*$/i) {
+        $flush->();
+        $section = lc($1) eq "important" ? "important" : "other";
+        $sec_level = 0;
+        next;
+      }
+      my $is_num = ($line =~ /^\d+[.)]\s+\S/);
+      my $is_bul = ($line =~ /^[-*+]\s+\S/);
+      my $is_sev = ($line =~ /^[\[\(`*_\s]*(?:Important|Nit|Pre-existing)\b/i);
+      if ($is_bul && ($cur_kind eq "num" || $cur_kind eq "heading") && $line !~ /^[-*+]\s+[\[\(`*_\s]*(?:Important|Nit|Pre-existing)\b/i) {
+        $cur_text .= "\n$line" if length $cur_sev;
+        next;
+      }
+      if ($is_num || $is_bul || $is_sev) {
         $flush->();
         $cur_sev = $classify->($line);
         if (length $cur_sev) {
           $cur_text = $line;
-          $cur_list = ($line =~ /^(?:\d+[.)]|[-*+])\s+\S/) ? 1 : 0;
+          $cur_kind = $is_num ? "num" : $is_bul ? "bullet" : "";
         }
         next;
       }
       if ($line =~ /^\s*$/) {
-        if ($cur_list) { $cur_text .= "\n" if length $cur_sev; }
+        if ($cur_kind) { $cur_text .= "\n" if length $cur_sev; }
         else { $flush->(); }
         next;
       }
@@ -217,7 +237,7 @@ important_findings() {
       next if $seen{$key}++;
       push @uniq, $item;
     }
-    print(@uniq ? join("\n\n", @uniq) : $raw), "\n";
+    print((@uniq ? join("\n\n", @uniq) : $raw), "\n");
   ' "$1"
 }
 comments_failed() { echo "cannot read comments on $1 #$2" >&2; exit 2; }
