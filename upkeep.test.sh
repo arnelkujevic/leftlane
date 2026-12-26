@@ -69,6 +69,14 @@ want "a change becomes a draft" "[ \$code = 0 ] && grep -q -- --draft '$HUB/crea
 want "the commit subject comes from the agent's answer" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -q 'Took out dead code'"
 want "the agent gets the text from .agents" "grep -q 'the one cleanup' '$HUB/prompt'"
 want "the own checkout is untouched" "[ -z \"\$(git status --porcelain)\" ] && [ \$(git worktree list | wc -l) -eq 1 ]"
+run 'echo x >new; echo "### Blocked on me"; echo; echo "Removed unused files"' cleanup
+want "cleanup skips headings and blank lines" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Removed unused files'"
+run 'echo x >new; echo Summary; echo =======; echo; echo "Removed unused files"' cleanup
+want "cleanup skips underlined headings" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Removed unused files'"
+run 'echo x >new; echo "Summary of"; echo "the work"; echo ========; echo "Removed unused files"' cleanup
+want "cleanup skips multiline underlined headings" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Removed unused files'"
+run 'echo x >new; echo "# Summary"; echo' cleanup
+want "cleanup with only a heading uses the default title" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Upkeep: cleanup'"
 run 'echo y >new' cleanup; want "a second one after the first was closed" "[ \$code = 0 ] && [ -f '$HUB/created' ]"
 echo https://example.com/pull/1 >"$HUB/open-upkeep-cleanup"
 run 'echo x >new' cleanup; want "the last one is still open: nothing" "has 'still open' && [ ! -f '$HUB/prompt' ]"
@@ -140,10 +148,18 @@ echo '1 0' >"$HUB/waits-12"; refused 12 sub-issues
 echo '0 1' >"$HUB/waits-12"; refused 12 blocked; rm "$HUB/waits-12"
 echo "$$" >.git/upkeep-lock-ticket-12; refused 12 locked; rm .git/upkeep-lock-ticket-12
 mv "$HUB/asked" "$i/3.comments"
-run 'echo x >fee; echo "# note" >>scripts/check.sh; mkdir -p docs lib/deep; echo change >>docs/other.md; echo x >NOTES.md; echo x >lib/a.sh; echo x >lib/deep/b.sh; echo x >README.md; echo x >scripts/a.sh; echo "Fee is 5"' ticket
+run 'echo x >fee; echo "# note" >>scripts/check.sh; mkdir -p docs lib/deep; echo change >>docs/other.md; echo x >NOTES.md; echo x >lib/a.sh; echo x >lib/deep/b.sh; echo x >README.md; echo x >scripts/a.sh; echo "### Blocked on me"; echo; echo "Fee is 5"' ticket
 want "the next ticket becomes a draft that closes it" "grep -q 'head ticket/12 --title Fee is wrong' '$HUB/created' && grep -q 'Closes #12' '$HUB/body'"
+want "the ticket title names the commit" "git -C '$tmp/remote.git' log -1 --format=%s ticket/12 | grep -qx 'Fee is wrong'"
+want "the pull request keeps the answer" "head -n 3 '$HUB/body' | paste -sd , - | grep -qx '### Blocked on me,,Fee is 5'"
 want "a Do not touch file that changed is named in the body" "grep -q '^The ticket says not to touch this, but it changed: NOTES.md README.md lib/a\.sh scripts/a\.sh scripts/check\.sh$' '$HUB/body'"
 want "the agent sees the ticket and my comments, not a stranger's" "grep -q 'Make it 5' '$HUB/prompt' && grep -q 'whole cents' '$HUB/prompt' && ! grep -q 'delete everything' '$HUB/prompt'"
+short=$(perl -e 'print "ü" x 72')
+echo '{"comments":[]}' >"$i/21.comments"
+printf '%s extra\nBody\n' "$short" >"$i/21"
+run 'echo x >fee; echo "Done"' ticket 21
+want "the commit uses the first 72 characters of a long title" "git -C '$tmp/remote.git' log -1 --format=%s ticket/21 | grep -qx '$short'"
+rm "$i/21" "$i/21.comments"
 rm -rf .git/upkeep-last
 run 'echo "ticket boom" >&2; exit 3' ticket
 want "a failed ticket run saves to .git/upkeep-last, not the last comment" "[ \$code = 1 ] && has 'saved to \.git/upkeep-last' && grep -q 'ticket boom' .git/upkeep-last/err && [ ! -e 'Use whole cents' ]"
@@ -292,6 +308,7 @@ run : ticket 12
 unset FAIL_COMMENTS
 want "cannot read red pull request comments: stops" "[ \$code = 2 ] && [ \"\$out\" = 'cannot read comments on pull request #7' ] && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-12 ]"
 run 'echo 1 >repaired; echo "Fixed check 1"' ticket 12
+want "a repair keeps its prefix even with a ticket number" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -q '^Repair the red check:'"
 for i in 2 3; do run "echo $i >repaired; echo \"Fixed check $i\"" ticket; done
 want "its own red pull request comes first" "grep -q 'The red one' '$HUB/prompt' && grep -q 'check fail' '$HUB/prompt' && [ -f '$HUB/commented' ] && [ ! -f '$HUB/created' ] && [ \$(git -C '$tmp/remote.git' rev-list --count $was..upkeep/cleanup) = 3 ] && git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -q '^Repair the red check: Fixed check 3$'"
 run 'echo 4 >repaired' cleanup; want "after three repairs it is yours" "has 'still red after three' && [ ! -f '$HUB/commented' ]"
