@@ -358,7 +358,12 @@ printf 'Notice overflow\n%s\n\n### Done when\n%s\n' "$(perl -e 'print "p" x 200'
 echo '{"comments":[]}' >"$i/29.comments"
 run 'echo x >over' ticket 29
 want "mandatory section overflowing only with omission notice mentions omission notice" "[ \$code = 1 ] && has 'Done when' && has 'omission notice' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-29 ]"
-rm -f "$i/24" "$i/24.comments" "$i/26" "$i/26.comments" "$i/27" "$i/27.comments" "$i/28" "$i/28.comments" "$i/29" "$i/29.comments"
+perl -e 'print "Blank lead ticket\n", "\n" x 10, "### Done when\n", "d" x 3966, "\n### Notes\n", "n" x 500, "\n"' >"$i/30"
+echo '{"comments":[]}' >"$i/30.comments"
+rm -f "$HUB/review-prompt"
+run 'echo x >blank30' ticket 30
+want "leading blank lines do not push trailing omission notice over 4000-byte budget" "[ \$code = 0 ] && [ \$(perl -0777 -ne 'print length(\$1) if /What it is for: Blank lead ticket\n(.*)/s' '$HUB/review-prompt') -le 4000 ] && grep -q 'omitted' '$HUB/review-prompt'"
+rm -f "$i/24" "$i/24.comments" "$i/26" "$i/26.comments" "$i/27" "$i/27.comments" "$i/28" "$i/28.comments" "$i/29" "$i/29.comments" "$i/30" "$i/30.comments"
 git rm -q .agents/review.md; git commit -qm "No second look"; git push -q origin trunk
 run 'echo x >fee' cleanup; want "without review.md there is none" "[ -f '$HUB/created' ] && ! grep -q 'Second look' '$HUB/body'"
 want "a disabled review is recorded" 'recorded "cleanup  opened off none"'

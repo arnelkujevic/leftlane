@@ -254,7 +254,9 @@ fit_issue_body() {
             next;
           }
           if (!$is_nonblank{$idx}) {
-            if (length($c->{text}) <= $rem) {
+            my $reserve = 0;
+            $reserve += $min_cost[$_] for $prose_pos .. $#min_cost;
+            if (length($c->{text}) <= $rem - $reserve) {
               push @out_parts, $c->{text};
               $rem -= length($c->{text});
             }
