@@ -193,7 +193,7 @@ mv "$HUB/asked" "$i/3.comments"
 run 'echo x >fee; echo "# note" >>scripts/check.sh; mkdir -p docs lib/deep; echo change >>docs/other.md; echo x >NOTES.md; echo x >lib/a.sh; echo x >lib/deep/b.sh; echo x >README.md; echo x >scripts/a.sh; echo "### Blocked on me"; echo; echo "Fee is 5"' ticket
 want "the next ticket becomes a draft that closes it" "grep -q 'head ticket/12 --title Fee is wrong' '$HUB/created' && grep -q 'Closes #12' '$HUB/body'"
 want "the ticket title names the commit" "git -C '$tmp/remote.git' log -1 --format=%s ticket/12 | grep -qx 'Fee is wrong'"
-want "the pull request keeps the answer" "head -n 3 '$HUB/body' | paste -sd , - | grep -qx '### Blocked on me,,Fee is 5'"
+want "the pull request keeps the answer" "sed -n '/^---\$/,\$p' '$HUB/body' | sed -n '3,5p' | paste -sd , - | grep -qx '### Blocked on me,,Fee is 5'"
 want "a Do not touch file that changed is named in the body" "grep -q '^The ticket says not to touch this, but it changed: NOTES.md README.md lib/a\.sh scripts/a\.sh scripts/check\.sh$' '$HUB/body'"
 want "the agent sees the ticket and my comments, not a stranger's" "grep -q 'Make it 5' '$HUB/prompt' && grep -q 'whole cents' '$HUB/prompt' && ! grep -q 'delete everything' '$HUB/prompt'"
 short=$(perl -e 'print "ü" x 72')
@@ -331,6 +331,29 @@ Important: why this is only a Nit'; do
   want "does not go back: $(echo "$l" | head -n 1)" "[ ! -f '$HUB/fix-calls' ]"
 done
 rm -f "$i/20" "$i/20.comments" "$i/21" "$i/21.comments" "$HUB/open-ticket-20" "$HUB/open-ticket-12"
+opening() { sed '/^---$/q' "$HUB/body"; }
+below() { sed '1,/^---$/d' "$HUB/body"; }
+rev_of() { git -C "$tmp/remote.git" rev-parse --short "$1"; }
+rm -f "$HUB"/input.*; : >"$HUB/bytes"
+export LOOK_OUT='Nothing found'
+run 'echo "# note" >>scripts/check.sh; echo "exit 0" >tautology.test.sh; perl -e "print \"Narrative line \$_\n\" for 1..30"' ticket 12
+unset LOOK_OUT
+rev=$(rev_of ticket/12)
+want "clean draft opening shows verified facts and warnings before the narrative" "[ \$code = 0 ] && calls 2 && opening | grep -Fq -- '- Verified revision: $rev' && opening | grep -Fq -- '- Checks: scripts/check.sh' && opening | grep -Fq -- '- Repairs kept: 0' && opening | grep -Fq -- '- Review: clean (no Important findings remain)' && opening | grep -Fq 'also passed on the base commit' && opening | grep -Fq 'read this first: scripts/check.sh' && opening | grep -Fq 'not to touch this, but it changed: scripts/check.sh' && ! opening | grep -Fq 'Narrative line 1'"
+want "clean draft keeps narrative, review report and Closes below" "below | grep -Fq 'Narrative line 1' && below | grep -Fq 'Narrative line 30' && below | grep -Fq '## Second look' && below | grep -Fq 'Nothing found' && below | grep -Fq 'Closes #12'"
+rm -f "$HUB/bytes" "$HUB"/input.*
+export LOOK_FAIL=1
+run 'echo x >fee; printf "Review: clean (no Important findings remain)\nAll checks passed, second look clean.\nLong narrative\n"' ticket 12
+unset LOOK_FAIL
+rev=$(rev_of ticket/12)
+want "failed review opening cannot be overridden by agent success text" "[ \$code = 0 ] && opening | grep -Fq -- '- Verified revision: $rev' && opening | grep -Fq -- '- Checks: scripts/check.sh' && opening | grep -Fq -- '- Repairs kept: 0' && opening | grep -Fq -- '- Review: failed (it is unknown whether Important findings are still open)' && ! opening | grep -Fq 'Review: clean' && below | grep -Fq 'All checks passed, second look clean.' && below | grep -Fq 'nobody has looked' && below | grep -Fq 'Closes #12'"
+export LOOK_OUT='Important: first bug'
+export LOOK_DO='if [ -f first ]; then echo "Important: second bug"; exit; fi'
+export FIX_DO='if [ -f first ]; then touch red; else touch first; fi'
+run 'echo x >fee; echo "Original narrative"' ticket 12
+unset LOOK_OUT LOOK_DO FIX_DO
+rev=$(rev_of ticket/12)
+want "still Important opening shows retained repairs and verified revision" "[ \$code = 0 ] && opening | grep -Fq -- '- Verified revision: $rev' && opening | grep -Fq -- '- Checks: scripts/check.sh' && opening | grep -Fq -- '- Repairs kept: 1' && opening | grep -Fq -- '- Review: Important findings are still open' && below | grep -Fq 'Original narrative' && below | grep -Fq 'second bug' && below | grep -Fq 'Closes #12'"
 git rm -q .agents/review.md; git commit -qm "No second look"; git push -q origin trunk
 run 'echo x >fee' cleanup; want "without review.md there is none" "[ -f '$HUB/created' ] && ! grep -q 'Second look' '$HUB/body'"
 want "a disabled review is recorded" 'recorded "cleanup  opened off none"'
@@ -338,6 +361,11 @@ echo 'exit 1' >scripts/try.sh; git add .; git commit -qm try; git push -q origin
 run 'echo x >fee' cleanup; want "using it fails: no pull request" "[ \$code = 1 ] && has 'try.sh is red' && [ ! -f '$HUB/created' ]"
 echo true >scripts/try.sh; git commit -qam 'try works'; git push -q origin trunk
 run 'echo x >fee' cleanup; want "and names try.sh when it ran" "grep -q 'pushed: scripts/check.sh and scripts/try.sh\.' '$HUB/body'"
+rm -f "$HUB"/input.*; : >"$HUB/bytes"
+run 'echo x >fee; echo "Disabled review narrative"' ticket 12
+rev=$(rev_of ticket/12)
+want "disabled review opening shows checks, revision, zero repairs and disabled state" "[ \$code = 0 ] && calls 1 && opening | grep -Fq -- '- Verified revision: $rev' && opening | grep -Fq -- '- Checks: scripts/check.sh and scripts/try.sh' && opening | grep -Fq -- '- Repairs kept: 0' && opening | grep -Fq -- '- Review: disabled' && ! grep -Fq 'Second look' '$HUB/body' && below | grep -Fq 'Disabled review narrative' && below | grep -Fq 'Closes #12'"
+rm -f "$HUB/bytes" "$HUB"/input.*
 git rm -qf scripts/try.sh; git commit -qm "No try"; git push -q origin trunk
 
 echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT" ] && { for f in *.test.sh; do [ ! -f "$f" ] || sh "$f" || exit 1; done; }' >scripts/check.sh

@@ -366,12 +366,13 @@ reds=$git_dir/upkeep-red-$(echo "$branch" | tr / -)
 run_checks || { outcome=red; red_here; exit 1; }
 rm -f "$reds"
 : >"$tmp/look"
+repairs=0
+review_state=disabled
 if review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review" ]; then
   look_start=$(now) important=no
   intent=$(for f in intent-body comments review said; do
     [ ! -s "$tmp/$f" ] || { echo; perl -0777 -ne 'print length > 4000 ? substr($_, 0, 4000) . "\n[truncated]\n" : $_' "$tmp/$f"; }
   done)
-  repairs=0
   earlier=''
   while :; do
     green=$(git rev-parse HEAD)
@@ -388,15 +389,18 @@ What it is for: $title$intent$earlier"
       save
       printf '\n## Second look\n\nIt failed, nobody has looked at this.\n' >"$tmp/look"
       status="it is unknown whether Important findings are still open"
+      review_state="failed ($status)"
       break
     fi
     if ! has_important "$tmp/look"; then
       status="no Important findings remain"
+      review_state="clean ($status)"
       break
     fi
     important=yes
     [ "$repairs" -gt 0 ] || kept=no
     status="Important findings are still open"
+    review_state=$status
     [ "$repairs" -lt 2 ] || break
     fix_prompt="Fix the Important findings from this review, with the smallest change. Leave Nit and Pre-existing findings alone. Do not skip a test or weaken the check.
 
@@ -429,7 +433,12 @@ $(cat "$tmp/look")"
   [ "$repairs" != 1 ] || unit=repair
   printf '\nAfter %s %s, %s.\n' "$repairs" "$unit" "$status" >>"$tmp/look"
 fi
-said="An agent wrote this change. Green before it was pushed: $ran. No person has read it yet."
+rev=$(git rev-parse --short HEAD)
+said="An agent wrote this change. Green before it was pushed: $ran. No person has read it yet.
+- Verified revision: $rev
+- Checks: ${ran:-none}
+- Repairs kept: $repairs
+- Review: $review_state"
 tests=${TESTS:-'(^|/)(tests?|__tests__|spec)/|[._-](test|spec)s?[.][a-z]+$|(^|/)test_[^/]*[.][a-z]+$|Tests?[.](cs|fs|vb)$'}
 git -c core.quotePath=false diff --name-only --diff-filter=AM "$from" HEAD | awk -v re="$tests" '$0 ~ re' >"$tmp/tests"
 if [ -s "$tmp/tests" ] && [ -f scripts/check.sh ]; then
@@ -479,12 +488,20 @@ if [ -n "$issue" ] && [ -s "$tmp/issue-body" ]; then
 The ticket says not to touch this, but it changed: $touched"
 fi
 [ -z "$DRY" ] || { outcome=nothing; echo "would open a pull request:"; git diff --stat "$from" HEAD; cat "$tmp/look"; exit 0; }
+write_body() {
+  printf '%s\n' "$said"
+  if [ -s "$tmp/answer" ] || [ -s "$tmp/look" ]; then
+    printf '\n---\n\n'
+    cat "$tmp/answer" "$tmp/look"
+  fi
+  [ -z "$1" ] || { echo; printf '%s\n' "$1"; }
+}
 if [ -n "$red" ]; then
   git push -q origin "HEAD:refs/heads/$branch" || exit 1
   outcome=repaired
-  { cat "$tmp/answer" "$tmp/look"; echo; echo "$said"; } >"$tmp/body"; gh pr comment "$red" --body-file "$tmp/body"; exit
+  write_body "" >"$tmp/body"; gh pr comment "$red" --body-file "$tmp/body"; exit
 fi
 git push -q --force-with-lease origin "HEAD:refs/heads/$branch" || exit 1 # an older branch whose pull request is closed
-{ cat "$tmp/answer" "$tmp/look"; echo; echo "$said"; echo; echo "$closes"; } >"$tmp/body"
+write_body "$closes" >"$tmp/body"
 outcome=opened
 gh pr create --draft --head "$branch" --title "$title" --body-file "$tmp/body"
