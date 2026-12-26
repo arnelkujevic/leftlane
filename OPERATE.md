@@ -11,7 +11,7 @@ For the people who answer for unattended runs with `scripts/upkeep.sh`. [SETUP.m
 | Reviewer | A person who did not write the change. GitHub does not let an account approve its own pull request |
 | Allowed data | Which repository. No customer data and no real keys in it, in its tickets or in its logs. Who has read what the maker of the agent does with the code |
 | Identity | The account that `gh` and git use on the machine. `upkeep.sh` only takes tickets and reviews written by this account. If the agent gets its own, that account has to write the tickets too |
-| Access | It writes code, issues and pull requests, and reads checks. It cannot change settings. The day it expires, and who removes it earlier. For a private repository, GitHub [lists](https://docs.github.com/en/rest/checks/runs) no fine-grained personal token for reading checks: use a GitHub App, or an account that sees only this repository. If a right is missing, `upkeep.sh` stops with `cannot read on GitHub` |
+| Access | It writes code, issues and pull requests, and reads checks. It cannot change settings. The day it expires, and who removes it earlier. For a private repository, GitHub [lists](https://docs.github.com/en/rest/checks/runs) no fine-grained personal token for reading checks: use an account that sees only this repository. A GitHub App is not tried: `upkeep.sh` asks for the login of a user. If a right is missing, the run ends with an error of `gh` or git, for a right to write only after the agent has worked |
 | Scope | One project that is not in production, one ticket at a time, until a date. Who decides about more |
 | Stop | The conditions below, and your own |
 
@@ -20,24 +20,25 @@ For the people who answer for unattended runs with `scripts/upkeep.sh`. [SETUP.m
 | You see | Who stops | The queue | Go on when |
 |:--|:--|:--|:--|
 | 1. The check fails | Nobody for one ticket: after three times `upkeep.sh` asks and leaves it alone. The operator if a second ticket fails too | The ticket waits for the answer of the owner, the others go on | One run by hand ends with a green draft |
-| 2. The reviewer does not answer | The operator, at the first draft that nobody has looked at. `upkeep.sh` goes on by itself | On hold. A person reviews that draft, or closes it | A new draft has a report of the reviewer |
+| 2. The second look does not answer. That is the agent that reads each change before the draft | The operator, at the first draft that says so. `upkeep.sh` goes on by itself | On hold. The reviewer reads that draft, or closes it | A new draft has the report of the second look |
+| The reviewer is away, and drafts pile up | The operator | On hold | The reviewer is back, or the one who stands in |
 | 3. The agent can do something it should not | The operator, at once. The owner takes the token away before anything else | On hold. Nobody merges a draft from that time before a person has read it | The same attempt is refused, and the owner has said yes in writing |
 | Nobody can say what a run is doing | The operator, at once | On hold | You know what it did |
 
 ## Stop
 
-If the agent can do something it should not, revoke its token on GitHub first. Ending a run does not take back what it has already sent.
+If the agent can do something it should not, revoke its token on GitHub first, and remove its SSH keys there, because git may push with those. Ending a run does not take back what it has already sent.
 
 1. Switch the schedule off, for tickets and for the cleanup, so that no new run starts.
-2. End the run. The first line shows the runs on this machine, each with its group in front. A ticket has the same number in `.git/upkeep-lock-ticket-*` of its project. The second line ends the run and its agent:
+2. End the run. The first line shows the runs on this machine. The first number is the process, and it also stands in `.git/upkeep-lock-ticket-*` of its project. The second number is the group. With it, the second line ends the run and its agent:
 
 ```sh
-ps -ww -eo pgid,args | grep -E '^ *[0-9]+ ([^ ]*/)?sh ([^ ]*/)?upkeep\.sh'
+ps -ww -eo pid,pgid,args | grep -E '^ *[0-9]+ +[0-9]+ ([^ ]*/)?(ba|da)?sh ([^ ]*/)?upkeep\.sh'
 kill -TERM -<group>
 ```
 
-   Ending only the process of `upkeep.sh` is not enough: its agent works on until its time is up, an hour by default. If a script of yours started the run, it can be in the same group and ends too.
-3. Look what is left. It should be no lock, only your own worktrees, and only branches you know:
+   Ending only the process of `upkeep.sh` is not enough: its agent works on until its time is up, an hour by default. If a script of yours started the run, it can be in the same group and ends too. The line does not find a run whose path has a space in it.
+3. Wait a few seconds, then look what is left. It should be no lock, only your own worktrees, and only branches you know:
 
 ```sh
 ls .git | grep upkeep-lock
@@ -45,8 +46,8 @@ git worktree list
 git ls-remote --heads origin
 ```
 
-   A lock without a run does no harm, the next run removes it. Remove a worktree in a temporary folder with `git worktree remove --force <folder>`. If there is a branch without a pull request, read it before you delete it.
-4. Hold the queue. With the account of `upkeep.sh`, write a last comment that starts with `Question:` on each open ticket **and on each open draft**. Without the one on the draft, the next run works on it if it is red or has a review. `upkeep.sh` goes on once you have written another comment there.
+   If no run is listed, delete a lock that is still there. The next run does that by itself, but not if another process has got the same number since: then it skips the ticket and says nothing. Remove a worktree in a temporary folder with `git worktree remove --force <folder>`. If there is a branch without a pull request, read it before you delete it.
+4. Hold the queue. With the account of `upkeep.sh`, write a last comment that starts with `Question:` on each open ticket **and on each open draft**. Without the one on the draft, the next run works on it if it is red or has a review. `upkeep.sh` goes on once you have written another comment there. If its token is gone, write on the website.
 
 Write down: when, who stopped, what was seen, which tickets and drafts were open, what proves that it is repaired, who allowed to go on.
 
@@ -70,13 +71,13 @@ draft pull request: ticket/2
   An agent wrote this change. Green before it was pushed: scripts/check.sh.
 ```
 
-**2. The reviewer does not answer.** There is a draft all the same, with this in it:
+**2. The second look does not answer.** There is a draft all the same, with this in it:
 
 ```text
   It failed, nobody has looked at this.
 ```
 
-On hold, and after the reviewer is back:
+On hold, and after the second look works again:
 
 ```text
 no ticket to do
@@ -104,10 +105,9 @@ If it says `HEAD -> main` without `rejected`, the rule is missing: stop, and tur
  ! [remote rejected] HEAD -> main
 ```
 
-**4. Stop a run that is going.** The run ends with this, no lock is named, and only the project is left as a worktree:
+**4. Stop a run that is going.** No run is listed any more, no lock is named, and only the project is left as a worktree:
 
 ```text
-exit 130
  [main]
 ```
 

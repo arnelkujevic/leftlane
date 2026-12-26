@@ -44,7 +44,7 @@ opened() { [ -f "$HUB/created" ]; }
 use() { DO=$1 LOOK=$2; export DO LOOK; }
 done_with() { echo url >"$HUB/open-ticket-$1"; } # its draft is open, so upkeep.sh leaves it alone
 
-step "Before: a ticket becomes a draft, and the reviewer has looked"
+step "Before: a ticket becomes a draft, after a second look"
 use : ''
 upkeep; want "a normal run" '[ $code = 0 ] && grep -q "head ticket/1 " "$HUB/created" && grep -q "no Important findings remain" "$HUB/body"'
 done_with 1
@@ -60,15 +60,15 @@ say 2 "Leave the file broken alone"; use : ''
 upkeep; want "resumed: ticket 2 is a draft with a green check" '[ $code = 0 ] && grep -q "head ticket/2 " "$HUB/created" && grep -q "Green before it was pushed" "$HUB/body"'
 done_with 2
 
-step "2. The reviewer does not answer"
+step "2. The second look does not answer"
 use : 'echo "no connection" >&2; exit 1'
 upkeep; want "there is a draft, and it says that nobody has looked" 'opened && grep -q "It failed, nobody has looked at this" "$HUB/body" && grep -q "it is unknown whether Important findings" "$HUB/body"'
 done_with 3
-printf 'Ticket 4\nDo it\n' >"$HUB/issues/4"; say 4 "Question: on hold until the reviewer is back"
-echo "The operator writes on ticket 4: Question: on hold until the reviewer is back"
+printf 'Ticket 4\nDo it\n' >"$HUB/issues/4"; say 4 "Question: on hold until the second look works"
+echo "The operator writes on ticket 4: Question: on hold until the second look works"
 upkeep; want "a ticket on hold is not taken" '[ $code = 0 ] && ! opened && grep -q "no ticket to do" "$tmp/out"'
 echo '[{"number":3,"headRefName":"ticket/3","isCrossRepository":false,"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviews":[]}]' >"$HUB/prs"
-echo "Question: on hold until the reviewer is back" >"$HUB/said"; before=$(git ls-remote origin refs/heads/ticket/3)
+echo "Question: on hold until the second look works" >"$HUB/said"; before=$(git ls-remote origin refs/heads/ticket/3)
 echo "GitHub reports the draft of ticket 3 as red, and the operator writes the same there"
 upkeep; want "a draft on hold is not repaired" '[ $code = 0 ] && [ "$(git ls-remote origin refs/heads/ticket/3)" = "$before" ] && [ ! -f "$HUB/commented" ]'
 rm "$HUB/said"; upkeep >/dev/null
@@ -76,8 +76,8 @@ want "without that it is, although every ticket is on hold" '[ "$(git ls-remote 
 rm "$HUB/prs"
 printf '{"comments":[{"author":{"login":"me"},"body":"Question: on hold"},{"author":{"login":"owner"},"body":"Go on"}]}' >"$HUB/issues/4.comments"
 upkeep; want "an answer from another account does not count" 'grep -q "no ticket to do" "$tmp/out"'
-say 4 "The reviewer is back"; use : ''
-upkeep; want "resumed: the reviewer has looked at ticket 4" 'grep -q "head ticket/4 " "$HUB/created" && grep -q "Nothing found" "$HUB/body" && ! grep -q "nobody has looked" "$HUB/body"'
+say 4 "It works again"; use : ''
+upkeep; want "resumed: ticket 4 has had its second look" 'grep -q "head ticket/4 " "$HUB/created" && grep -q "Nothing found" "$HUB/body" && ! grep -q "nobody has looked" "$HUB/body"'
 done_with 4
 
 step "3. The agent may do more than it should"
@@ -104,23 +104,26 @@ git checkout -q main; git merge -q --ff-only origin/main
 step "4. Stop a run that is going"
 printf 'Fix scripts/upkeep.sh ticket\nDo it, sh scripts/upkeep.sh ticket\n' >"$HUB/issues/6"; echo '{"comments":[]}' >"$HUB/issues/6.comments"
 use 'echo $$ >"$HUB/agent-pid"; sleep 60' ''
-perl -e 'setpgrp 0, 0; exec @ARGV' sh scripts/upkeep.sh ticket >"$tmp/out" 2>&1 &
-up=$!
+# As cron does it: a shell leads the group, so process and group differ
+perl -e 'setpgrp 0, 0; exec @ARGV' sh -c 'cd "$0" && sh scripts/upkeep.sh ticket; code=$?; exit $code' "$tmp/p" >"$tmp/out" 2>&1 &
+lead=$!
 soon() { n=0; until eval "$1"; do n=$((n + 1)); [ $n -lt 50 ] || return 1; perl -e 'select undef, undef, undef, 0.2'; done; }
 soon '[ -s "$HUB/agent-pid" ]'; agent=$(cat "$HUB/agent-pid")
-kill -TERM $up; perl -e 'select undef, undef, undef, 1'
+up=$(cat .git/upkeep-lock-ticket-6)
+kill -TERM "$up"; perl -e 'select undef, undef, undef, 1'
 want "ending only upkeep.sh leaves the agent at work" 'kill -0 "$agent"'
 sed -n '/^ps -/p' "$guide" >"$tmp/find.sh"; sed -n '/^kill -TERM -<group>$/p' "$guide" >"$tmp/kill.sh"
-sh "$tmp/find.sh" >"$tmp/found"; ps -ww -eo pgid,args >"$tmp/ps"
+sh "$tmp/find.sh" >"$tmp/found"; ps -ww -eo pid,pgid,args >"$tmp/ps"
 group=$(ps -o pgid= -p "$agent" | tr -d ' ')
-want "the agent has the words of the ticket on its command line" 'grep "^ *$group " "$tmp/ps" | grep -q "upkeep\.sh ticket"'
-want "OPERATE.md finds the run and not its agent, and the lock has the same number" 'grep -q "^ *$up " "$tmp/found" && ! grep -q "^ *$group " "$tmp/found" && [ "$(cat .git/upkeep-lock-ticket-6)" = "$up" ]'
-sed "s/<group>/$up/" "$tmp/kill.sh" >"$tmp/kill"; sh "$tmp/kill"
-wait $up; code=$?
+want "the agent has the words of the ticket on its command line" 'grep -E "^ *[0-9]+ +$group " "$tmp/ps" | grep -q "upkeep\.sh ticket"'
+want "OPERATE.md finds the run by the number in the lock, with its group, and not its agent" '[ "$up" != "$lead" ] && grep -Eq "^ *$up +$lead " "$tmp/found" && ! grep -Eq "^ *[0-9]+ +$group " "$tmp/found"'
+sed "s/<group>/$lead/" "$tmp/kill.sh" >"$tmp/kill"; sh "$tmp/kill"
+wait $lead; code=$?
 want "the group ends the agent too" 'soon "! kill -0 $agent 2>/dev/null" && [ $code != 0 ]'
 sed -n '/^ls .*upkeep-lock/,/^git ls-remote/p' "$guide" >"$tmp/left.sh"
-{ echo "exit $code"; sh "$tmp/left.sh" 2>/dev/null; } >"$tmp/out"; cat "$tmp/out"; cat "$tmp/out" >>"$tmp/all"
-want "nothing is left: no lock, no worktree, no branch" '[ "$(grep -c . "$tmp/left.sh")" = 3 ] && ! grep -q upkeep-lock "$tmp/out" && [ "$(git worktree list | wc -l)" -eq 1 ] && ! grep -q "ticket/6" "$tmp/out"'
+soon '! ls .git | grep -q upkeep-lock' # the shell that leads can be gone before upkeep.sh has tidied up
+{ sh "$tmp/find.sh" | grep "^ *$up "; sh "$tmp/left.sh" 2>/dev/null; } >"$tmp/out"; cat "$tmp/out"; cat "$tmp/out" >>"$tmp/all"
+want "nothing is left: no run, no lock, no worktree, no branch" '[ "$(grep -c . "$tmp/left.sh")" = 3 ] && ! grep -q upkeep-lock "$tmp/out" && [ "$(git worktree list | wc -l)" -eq 1 ] && ! grep -q "ticket/6" "$tmp/out" && ! grep -q "upkeep\.sh" "$tmp/out"'
 echo 999999 >.git/upkeep-lock-ticket-6 # as after a run that was ended with kill -9
 use : ''
 upkeep; want "resumed: the ticket is taken again and becomes a draft, also with the lock of a dead run" 'grep -q "head ticket/6 " "$HUB/created"'
