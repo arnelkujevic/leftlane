@@ -1,5 +1,8 @@
 # Read the effective rules on GitHub, even when the checkout is on another branch.
-[ -n "$repo" ] && api "repos/$repo" >"$tmp/repo" &&
+repo=$(git -C "$project" config remote.origin.url | perl -0777 -ne '
+  print $1 if m{\A(?:https://github\.com/|ssh://git\@github\.com/|git\@github\.com:)([\w-]+/[\w.-]+?)(?:\.git)?/?$}')
+[ -n "$repo" ] || { fail "team: GitHub origin required"; exit 1; }
+api "repos/$repo" >"$tmp/repo" &&
   branch=$(jq -er '.default_branch | strings | select(length>0) | @uri' "$tmp/repo") ||
   { fail "team: default branch unknown"; exit 1; }
 base=repos/$repo

@@ -45,6 +45,13 @@ G
     else echo "WRONG team $3 (exit $status)"; exit 1; fi
   }
   probe . 0 'clear .*minimum approvals: 2'
+  git remote set-url origin git@github.com:nobody/refunds.git
+  probe . 0 'clear .*minimum approvals: 2'
+  git remote set-url origin ssh://git@github.com/nobody/refunds.git
+  probe . 0 'clear .*minimum approvals: 2'
+  git remote set-url origin https://notgithub.com/nobody/refunds.git
+  probe . 1 'blocked .*GitHub origin'
+  git remote set-url origin https://github.com/nobody/refunds.git
   probe '(.[]|select(.type=="pull_request").parameters.required_approving_review_count)=0' 1 'blocked .*minimum approvals: 0'
   probe 'map(select(.type!="required_status_checks"))' 1 'blocked .*required CI'
   probe 'map(select(.type!="pull_request"))' 1 'blocked .*stale approvals'

@@ -40,7 +40,6 @@ fail() { echo "blocked    $1"; bad=$((bad + 1)); [ -z "$2" ] || tail -n 5 "$2" |
 you()  { echo "your turn  $1"; open=$((open + 1)); }
 expect() { if eval "$2" >/dev/null 2>&1; then ok "$1"; else fail "$1"; fi; }
 
-repo=$(git -C "$project" config remote.origin.url | sed -n 's|.*github\.com[:/]\(.*\)$|\1|p' | sed 's|\.git$||; s|/$||')
 api() { perl "$here/scripts/limit" 30 gh api "$@" 2>"$tmp/out"; }
 if [ "$team" = 1 ]; then . "$here/team.sh"; exit; fi
 
@@ -336,6 +335,7 @@ P
 fi
 
 echo "== GitHub"
+repo=$(git -C "$project" config remote.origin.url | sed -n 's|.*github\.com[:/]\(.*\)$|\1|p' | sed 's|\.git$||; s|/$||')
 if [ -z "$repo" ]; then you "GitHub: there is no repository on GitHub yet, so nothing stops a red merge"
 elif ! api "repos/$repo" >"$tmp/repo"; then you "GitHub: cannot read $repo, sign in with gh auth login"
 else
