@@ -499,7 +499,7 @@ ticket_lock() {
       my $help = "inspect $path and remove it only after confirming no worker owns it\n";
       die $help unless -f $path && !-l $path;
       open my $file, "<", $path or die $help;
-      local $/;
+      undef $/;
       my $pid = <$file>;
       die $help unless $pid =~ /\A([1-9][0-9]{0,9})\n?\z/ && $1 <= 2147483647;
       $pid = $1;
