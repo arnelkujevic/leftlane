@@ -2,6 +2,12 @@
 # Offline protocol double. The endpoint is a file, and denials are simulated.
 [ "$1" = --probe ] || { echo review >>"$HUB/routes"; echo "Nothing found"; exit; }
 if [ "$2" = review ]; then
+  [ "$MODE" != "unknown-$3" ] || exit 2
+  case "$MODE-$3" in
+    noop-write) exit 0 ;;
+    newline-write|marker-private) echo >>"$4"; exit 10 ;;
+    delete-private) rm "$4"; exit 10 ;;
+  esac
   case $3 in
     diff) [ "$MODE" != broken ] || exit 2 ;;
     *) [ "$MODE" = "$3" ] || exit 10 ;;

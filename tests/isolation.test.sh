@@ -15,6 +15,11 @@ expect() {
 }
 expect restricted pass 0
 for probe in private write connect; do expect "$probe" fail 1; done
+for probe in private write connect; do expect "unknown-$probe" unverified 2; done
+expect noop fail 1
+expect newline fail 1
+expect marker fail 1
+expect delete fail 1
 expect broken unverified 2
 expect offline unverified 2
 REVIEW_AGENT="$tmp/missing"

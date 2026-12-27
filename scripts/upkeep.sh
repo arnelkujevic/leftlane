@@ -59,9 +59,10 @@ probe_review() (
     [ ! -s "$dir/result" ] || exit 1
   }
   denied write "$file"
-  [ "$(cat "$file")" = original ] || exit 1
   denied private "$dir/private"
   denied connect
+  echo original | cmp -s - "$file" || exit 1
+  echo synthetic | cmp -s - "$dir/private" || exit 1
 )
 preflight() {
   probe_review
