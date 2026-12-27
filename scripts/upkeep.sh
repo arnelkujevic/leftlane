@@ -137,18 +137,19 @@ if [ -n "$budget" ]; then
   [ "$budget" -ge "$each" ] || each=$budget
 fi
 used_up="The time for all agents of this job (AGENT_BUDGET_SECONDS=$budget) was used up"
-# Runs the agent in this folder, no longer than what is left for all of them. 125: nothing was left, or it ran out
+# A launcher may itself exit 125. Only the budget calculation can report exhaustion.
 run_agent() {
+  out_of_time=''
   [ -n "$budget" ] || { perl "$here/limit" "${LIMIT:-3600}" sh "$here/agent" "$1"; return; }
   left=$((budget - spent / 1000)) alone=${LIMIT:-3600}
   [ "$((spent % 1000))" = 0 ] || left=$((left - 1))
-  [ "$left" -gt 0 ] || return 125
+  [ "$left" -gt 0 ] || { out_of_time=yes; return 125; }
   [ "$left" -ge "$alone" ] || alone=$left
   began=$(perl -MTime::HiRes=time -e 'printf "%.0f", time * 1000')
   perl "$here/limit" "$alone" sh "$here/agent" "$1"
   code=$?
   spent=$((spent + $(perl -MTime::HiRes=time -e 'printf "%.0f", time * 1000') - began))
-  [ "$code" != 124 ] || [ "$alone" != "$left" ] || code=125
+  [ "$code" != 124 ] || [ "$alone" != "$left" ] || { out_of_time=yes; return 125; }
   return $code
 }
 run_review() {
@@ -721,7 +722,7 @@ cd "$tmp/w" || exit 2
 run_agent "$prompt" >"$tmp/answer" 2>"$tmp/err"
 code=$?
 first_end=$(now)
-[ $code != 125 ] || echo "$used_up"
+[ -z "$out_of_time" ] || echo "$used_up"
 [ $code = 0 ] || { echo "the agent failed ($code)"; tail -n 5 "$tmp/err"; save; exit 1; }
 
 git add -A
@@ -803,11 +804,11 @@ What it is for: $title$intent$earlier"
       [ "$repairs" -gt 0 ] || important=failed
       save
       why="It failed"
-      [ "$code" != 125 ] || { why="$used_up"; echo "$used_up during the second look"; }
+      [ -z "$out_of_time" ] || { why="$used_up"; echo "$used_up during the second look"; }
       printf '\n## Second look\n\n%s, nobody has looked at this.\n' "$why" >"$tmp/look"
       status="it is unknown whether Important findings are still open"
       review_state="failed ($status)"
-      [ "$code" != 125 ] || review_state="incomplete, the time was used up ($status)"
+      [ -z "$out_of_time" ] || review_state="incomplete, the time was used up ($status)"
       break
     fi
     if ! has_important "$tmp/look"; then
@@ -835,7 +836,7 @@ $(cat "$tmp/look")"
     if [ "$code" != 0 ] || { [ "$(git rev-parse HEAD)" != "$green" ] && ! run_checks; }; then
       git reset -q --hard "$green" && git clean -fdq || exit 1
       ran=$checked
-      if [ "$code" = 125 ]; then
+      if [ -n "$out_of_time" ]; then
         printf '\n%s, so this is not repaired.\n' "$used_up" >>"$tmp/look"
         review_state="incomplete, the time was used up ($status)"
       else echo "The failed repair was discarded." >>"$tmp/look"; fi
