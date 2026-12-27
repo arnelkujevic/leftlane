@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tests scripts/upkeep.sh against a local remote, with a gh and an agent that only pretend.
-unset REVIEW_AGENT
+unset REVIEW_AGENT REVIEW_ISOLATION
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
@@ -384,6 +384,22 @@ for failure in failed missing empty; do
   want "$failure reviewer reports failure without writer fallback" '[ ! -f "$HUB/review-prompt" ] && grep -q "Review: failed" "$HUB/body" && recorded "cleanup  opened failed none"'
 done
 unset REVIEW_AGENT REVIEW_EXIT
+export REVIEW_ISOLATION=strict ENDPOINT="$tmp/endpoint"
+echo reachable >"$ENDPOINT"
+cp "$here/tests/isolation-runner" "$tmp/bin/isolated"
+chmod +x "$tmp/bin/isolated"
+for MODE in private offline absent restricted; do
+  export MODE REVIEW_AGENT="$tmp/bin/isolated"
+  [ "$MODE" != absent ] || unset REVIEW_AGENT
+  rm -f "$HUB/review-prompt" "$HUB/routes"
+  run 'touch fee' cleanup
+  if [ "$MODE" = restricted ]; then
+    want "strict allows a passing reviewer" 'grep -q review "$HUB/routes" && grep -q "Review: clean" "$HUB/body"'
+  else
+    want "strict blocks $MODE without fallback" '[ ! -f "$HUB/review-prompt" ] && [ ! -f "$HUB/routes" ] && grep -q "Review: failed" "$HUB/body"'
+  fi
+done
+unset MODE REVIEW_AGENT REVIEW_ISOLATION ENDPOINT
 export LOOK_FAIL=1; run 'echo x >fee' cleanup; unset LOOK_FAIL
 want "a failed second look saves its stderr" "[ \$code = 0 ] && has 'saved to \.git/upkeep-last' && grep -q 'nobody has looked' '$HUB/body' && grep -q 'review broke' .git/upkeep-last/look.err"
 want "it says that an agent wrote it, and what ran" "grep -q '^An agent wrote.*pushed: scripts/check.sh\. No person' '$HUB/body'"

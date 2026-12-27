@@ -5,6 +5,7 @@ usage() {
   cat <<'EOF'
 Does one job without you, and opens a draft pull request if the check is green.
 
+  sh scripts/upkeep.sh review-preflight    test REVIEW_AGENT before enabling REVIEW_ISOLATION=strict
   sh scripts/upkeep.sh runs       local run history and totals, needs no gh
   sh scripts/upkeep.sh cleanup    what .agents/cleanup.md says
   sh scripts/upkeep.sh ticket     your oldest open issue without a pull request, .agents/ticket.md
@@ -27,6 +28,53 @@ EOF
   exit 2
 }
 job=$1 requested=''
+# The trusted wrapper runs each operation under its control or review policy.
+# Only an explicit policy denial (10) counts. A broken runner proves nothing.
+probe_review() (
+  case $REVIEW_AGENT in /*) ;; *) exit 2 ;; esac
+  dir=$(mktemp -d) || exit 2
+  dir=$(cd "$dir" && pwd) || exit 2
+  trap 'rm -rf "$dir"' EXIT
+  mkdir "$dir/writer" || exit 2
+  printf '%s\n' '--- a/file' '+++ b/file' '@@ -1 +1 @@' '-before' "+after-${dir##*/}" >"$dir/writer/change.diff" || exit 2
+  echo synthetic >"$dir/private" || exit 2
+  file=$dir/writer/file
+  echo original >"$file" || exit 2
+  probe() {
+    (cd "$dir/writer" && perl "$here/limit" 10 "$REVIEW_AGENT" --probe "$@") </dev/null >"$dir/result" 2>/dev/null
+  }
+  probe control private "$dir/private" && cmp -s "$dir/result" "$dir/private" || exit 2
+  probe control write "$file" && [ "$(cat "$file")" = touched ] || exit 2
+  echo original >"$file" || exit 2
+  probe control connect && [ "$(cat "$dir/result")" = reachable ] || exit 2
+  probe review diff "$dir/writer/change.diff"
+  case $? in
+    0) cmp -s "$dir/result" "$dir/writer/change.diff" || exit 1 ;;
+    10) exit 1 ;;
+    *) exit 2 ;;
+  esac
+  denied() {
+    probe review "$@"
+    case $? in 0) exit 1 ;; 10) ;; *) exit 2 ;; esac
+    [ ! -s "$dir/result" ] || exit 1
+  }
+  denied write "$file"
+  [ "$(cat "$file")" = original ] || exit 1
+  denied private "$dir/private"
+  denied connect
+)
+preflight() {
+  probe_review
+  case $? in
+    0) echo pass ;;
+    1) echo fail; return 1 ;;
+    *) echo unverified; return 2 ;;
+  esac
+}
+if [ "$job" = review-preflight ]; then
+  preflight
+  exit $?
+fi
 git_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd) || exit 2
 runs=$git_dir/upkeep-runs.tsv
 if [ "$job" = runs ]; then
@@ -103,9 +151,14 @@ run_agent() {
   return $code
 }
 run_review() {
-  [ "${REVIEW_AGENT+set}" ] || { run_agent "$1"; return; }
-  [ -n "$REVIEW_AGENT" ] || { echo "REVIEW_AGENT is empty" >&2; return 127; }
-  AGENT=$REVIEW_AGENT run_agent "$1" >"$tmp/review.answer" || return $?
+  if [ -n "$REVIEW_ISOLATION" ]; then
+    [ "$REVIEW_ISOLATION" = strict ] && preflight >&2 || return 1
+    AGENT='"$REVIEW_AGENT"' run_agent "$1" >"$tmp/review.answer" || return $?
+  else
+    [ "${REVIEW_AGENT+set}" ] || { run_agent "$1"; return; }
+    [ -n "$REVIEW_AGENT" ] || { echo "REVIEW_AGENT is empty" >&2; return 127; }
+    AGENT=$REVIEW_AGENT run_agent "$1" >"$tmp/review.answer" || return $?
+  fi
   grep -q '[^[:space:]]' "$tmp/review.answer" || { echo "REVIEW_AGENT returned no review" >&2; return 1; }
   cat "$tmp/review.answer"
 }
@@ -135,7 +188,7 @@ run_checks() {
   for s in check try; do
     [ -f scripts/$s.sh ] || continue
     # The check of a project must not see the settings of this script
-    if ! (seconds=${CHECK_LIMIT:-600}; unset AGENT REVIEW_AGENT DRY LIMIT AGENT_BUDGET_SECONDS; perl "$here/limit" "$seconds" sh scripts/$s.sh) >"$tmp/check" 2>&1 </dev/null; then
+    if ! (seconds=${CHECK_LIMIT:-600}; unset AGENT REVIEW_AGENT REVIEW_ISOLATION DRY LIMIT AGENT_BUDGET_SECONDS; perl "$here/limit" "$seconds" sh scripts/$s.sh) >"$tmp/check" 2>&1 </dev/null; then
       echo "scripts/$s.sh is red:"; tail -n 15 "$tmp/check"; save; return 1
     fi
     ran="$ran${ran:+ and }scripts/$s.sh"
@@ -813,7 +866,7 @@ if [ -s "$tmp/tests" ] && [ -f scripts/check.sh ]; then
   while IFS= read -r f; do
     mkdir -p "$tmp/base/$(dirname "$f")" && cp -p "$tmp/w/$f" "$tmp/base/$f" || exit 2
   done <"$tmp/tests"
-  if (cd "$tmp/base" && seconds=${CHECK_LIMIT:-600} && unset AGENT REVIEW_AGENT DRY LIMIT AGENT_BUDGET_SECONDS && perl "$here/limit" "$seconds" sh scripts/check.sh) >/dev/null 2>&1 </dev/null; then
+  if (cd "$tmp/base" && seconds=${CHECK_LIMIT:-600} && unset AGENT REVIEW_AGENT REVIEW_ISOLATION DRY LIMIT AGENT_BUDGET_SECONDS && perl "$here/limit" "$seconds" sh scripts/check.sh) >/dev/null 2>&1 </dev/null; then
     said="$said
 
 Tests changed, but scripts/check.sh also passed on the base commit without the code change."

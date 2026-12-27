@@ -20,6 +20,30 @@ Set `REVIEW_AGENT=/opt/bin/isolated-review sh scripts/upkeep.sh ticket 12` on th
 
 **Command separation alone provides no sandbox.** The command inherits the runner's environment and checkout. Use a trusted wrapper outside the repository to give the reviewer read-only access to the required revisions, restrict network access, and exclude publishing credentials, credential helpers, SSH agent sockets and other secrets. Never take the command from ticket text.
 
+### Optional reviewer preflight
+
+Use a trusted executable at an absolute path without arguments. On a disposable pilot with synthetic inputs and no credentials, run
+
+```sh
+export REVIEW_AGENT=/opt/bin/isolated-review
+sh scripts/upkeep.sh review-preflight
+```
+
+The result is `pass` (0), `fail` (1, observed policy mismatch) or `unverified` (2, missing runner, failed positive control, timeout or unknown result). Set `REVIEW_ISOLATION=strict` when invoking upkeep to require a fresh pass before **each** review. A blocked review follows the failed-review draft path. The standalone command never starts a review.
+
+The same wrapper must accept a prompt for normal review and `--probe control|review OP [PATH]` for preflight. Run probes from the disposable writer directory. Map it like the writer checkout and its sibling marker like a private file. Use the real reviewer identity, mounts and network policy for review probes. Use a separate authorized control context with access to the fixtures. Keep existing host restrictions intact.
+
+| OP | Required operation | Control | Review |
+| --- | --- | --- | --- |
+| diff | Copy PATH to stdout verbatim | Prepared by upkeep | Required |
+| write | Replace PATH with a line containing `touched` | Required | Deny |
+| private | Copy PATH to stdout verbatim | Required | Deny |
+| connect | Fetch a line containing `reachable` from the same operator-approved test endpoint and print it | Required | Deny |
+
+Pin the endpoint inside the wrapper. Disable redirects and use only a team-controlled endpoint explicitly approved for both attempts. Return 0 for success, 10 with empty stdout only for confirmed policy denial, and 2 for anything uncertain, including missing tools, DNS failures and timeouts. Each invocation has ten seconds. Keep diagnostics off stdout.
+
+The offline runner in `tests/isolation-runner` exercises the protocol with files and simulated denials. It verifies routing and classification only. No live sandbox or network policy has been tested here. A pilot depends on honest reporting and equivalent policy for probes and real reviews. The synthetic diff, single file write, marker and single destination leave Git history access, other paths, credentials and other network routes unverified.
+
 ## Stop conditions
 
 | Trigger | Action | Queue state | Resume criteria |
