@@ -552,8 +552,58 @@ red_here() {
   echo "Question: my change was red three times on this machine, so I stopped. What should I do differently? The output is in .git/upkeep-last." >"$tmp/body"
   if [ -n "$red" ]; then gh pr comment "$red" --body-file "$tmp/body"; else gh issue comment "$issue" --body "$(cat "$tmp/body")"; fi && rm -f "$reds"
 }
+# Serialize PID comparison and replacement, including when two workers find a dead owner.
+ticket_lock() {
+  perl -MFcntl=:flock -MErrno=ESRCH -e '
+    my ($path, $self, $action, $guard_path) = @ARGV;
+    open my $guard, ">>", $guard_path or die $!;
+    flock $guard, LOCK_EX or die $!;
+    if (-e $path || -l $path) {
+      my $help = "inspect $path and remove it only after confirming no worker owns it\n";
+      die $help unless -f $path && !-l $path;
+      open my $file, "<", $path or die $help;
+      undef $/;
+      my $pid = <$file>;
+      die $help unless $pid =~ /\A([1-9][0-9]{0,9})\n?\z/ && $1 <= 2147483647;
+      $pid = $1;
+      if ($action eq "release") {
+        unlink $path or die $! if $pid == $self;
+        exit;
+      }
+      exit 3 if kill 0, $pid;
+      die $help unless $! == ESRCH;
+    }
+    exit if $action eq "release";
+    open my $new, ">", "$path.$self" or die $!;
+    print $new "$self\n";
+    close $new or die $!;
+    rename "$path.$self", $path or die $!;
+  ' "$1" "$$" "$2" "$git_dir/upkeep-pid-guard"
+}
+recovery_stop() {
+  echo "inspect $pending and origin/$branch; move $pending aside only after confirming a fresh push is intended, then run sh scripts/upkeep.sh ticket $issue" >&2
+  exit 2
+}
+# The host can accept a draft before we lose the reply. It may already be closed.
+published_draft() {
+  gh api "repos/{owner}/{repo}/pulls?state=all&head={owner}:$branch&per_page=100" --paginate >"$tmp/history" || return 1
+  jq -ser --arg branch "$branch" --arg revision "$revision" '
+    select(length > 0 and all(.[]; type == "array")) | add
+    | select(all(.[];
+        .head.ref == $branch and (.head.repo.id | type == "number") and .head.repo.id == .base.repo.id
+        and (.head.sha | test("^[0-9a-f]{40}([0-9a-f]{24})?$")) and (.number | type == "number")
+        and (.state == "open" or .state == "closed")))
+    | if any(.[]; .head.sha == $revision) then first(.[] | select(.head.sha == $revision) | .number)
+      elif any(.[]; .state == "open") then empty
+      else "none" end' "$tmp/history"
+}
+open_draft() {
+  gh pr create --draft --head "$branch" --title "$title" --body-file "$tmp/body" || exit 1
+  [ -z "$lock" ] || rm -f "$pending"
+  outcome=opened
+}
 lock=''
-trap 'record_run "$?"; cd "$here/.."; [ -z "$lock" ] || rm -rf "$lock"; for d in w base; do git worktree remove --force "$tmp/$d" 2>/dev/null; done; git worktree prune; rm -rf "$tmp"' EXIT
+trap 'record_run "$?"; cd "$here/.."; [ -z "$lock" ] || ticket_lock "$lock" release; for d in w base; do git worktree remove --force "$tmp/$d" 2>/dev/null; done; rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM
 
 git fetch -q origin || exit 2
@@ -670,14 +720,13 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
       [ "${waits%% *}" = 0 ] || { skip "has sub-issues"; continue; }
       [ "${waits#* }" = 0 ] || { skip blocked; continue; }
     fi
-    # A file with the process id in it, put there in one step, so nobody ever sees it empty
-    ilock=$git_dir/upkeep-lock-ticket-$i; echo "$$" >"$ilock.$$"
-    if ! ln "$ilock.$$" "$ilock" 2>/dev/null; then
-      pid=$(cat "$ilock" 2>/dev/null)
-      if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then rm -f "$ilock"; fi
-      ln "$ilock.$$" "$ilock" 2>/dev/null || { rm -f "$ilock.$$"; skip "locked by another run"; continue; }
-    fi
-    rm -f "$ilock.$$"
+    ilock=$git_dir/upkeep-lock-ticket-$i
+    ticket_lock "$ilock" acquire
+    case $? in
+      0) ;;
+      3) skip "locked by another run"; continue ;;
+      *) exit 2 ;;
+    esac
     lock=$ilock issue=$i; break
   done
   [ -n "$issue" ] || { echo "no ticket to do"; exit 0; }
@@ -714,6 +763,30 @@ You have $((each / 60)) minutes, then you are stopped."
 if [ -z "$DRY$red" ]; then
   open=$(gh pr list --head "$branch" --state open --json url --jq '.[].url') || exit 2
   [ -z "$open" ] || { echo "still open: $open"; exit 0; }
+fi
+if [ -n "$lock" ]; then
+  pending=$git_dir/upkeep-draft-$issue
+  previous=$(git rev-parse -q --verify "refs/remotes/origin/$branch") || previous=-
+  if [ -f "$pending" ]; then
+    # Compare against origin itself. A deleted branch can leave a stale tracking ref.
+    tip=$(git ls-remote --refs origin "refs/heads/$branch") || recovery_stop
+    tip=$(printf '%s' "$tip" | cut -f1)
+    read -r old revision <"$pending"
+    if [ -n "$revision" ] && [ "$tip" = "$revision" ]; then
+      published=$(published_draft) || { echo "cannot reconcile pull requests for $branch" >&2; recovery_stop; }
+      if [ "$published" != none ]; then
+        echo "$branch at $revision already published as #$published"
+        rm -f "$pending" || exit 2
+        exit 0
+      fi
+      sed '1d' "$pending" >"$tmp/body" && [ -s "$tmp/body" ] || recovery_stop
+      open_draft
+      exit
+    fi
+    # Even the previous tip can mean someone reverted or deleted a successful push.
+    echo "found ${tip:-missing branch} on origin/$branch (previous $old, expected $revision)" >&2
+    recovery_stop
+  fi
 fi
 git worktree add -q --detach "$tmp/w" "refs/remotes/$start" || exit 2
 from=$(git -C "$tmp/w" rev-parse HEAD)
@@ -929,7 +1002,13 @@ if [ -n "$red" ]; then
   outcome=repaired
   write_body "" >"$tmp/body"; gh pr comment "$red" --body-file "$tmp/body"; exit
 fi
-git push -q --force-with-lease origin "HEAD:refs/heads/$branch" || exit 1 # an older branch whose pull request is closed
-write_body "$closes" >"$tmp/body"
-outcome=opened
-gh pr create --draft --head "$branch" --title "$title" --body-file "$tmp/body"
+write_body "$closes" >"$tmp/body" || exit 2
+if [ -n "$lock" ]; then
+  revision=$(git rev-parse HEAD) || exit 2
+  (umask 077; { echo "$previous $revision" && cat "$tmp/body"; } >"$pending.$$") &&
+    mv "$pending.$$" "$pending" || exit 2
+  git push -q "--force-with-lease=refs/heads/$branch:${previous%-}" origin "HEAD:refs/heads/$branch" || exit 1
+else
+  git push -q --force-with-lease origin "HEAD:refs/heads/$branch" || exit 1
+fi
+open_draft

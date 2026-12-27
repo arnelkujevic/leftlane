@@ -79,6 +79,17 @@ git ls-remote --heads origin
 
 Record incident timestamp, operator, observed behavior, affected tickets/PRs, proof of remediation, and resumption sign-off.
 
+## Interrupted ticket publication
+
+After confirming the previous worker stopped, rerun `sh scripts/upkeep.sh ticket 40` (replace 40 with the issue number).
+An open pull request keeps the ticket out of the queue. Once eligible, a pending ticket checks the remote tip and
+the full pull request history for that branch. A matching revision, even on a closed pull request, clears the
+receipt without another push or draft. Otherwise the saved body can be used to finish the original push.
+
+On exit 2, inspect the reported `upkeep-draft-40` file, the remote branch and its pull requests.
+If the lookup failed, restore access and rerun. Keep the receipt until you have reconciled any missing or changed
+branch and verified whether the draft was accepted. Move it aside only if a fresh push is intended.
+
 ## Operator drill
 
 Run `sh tests/drill.test.sh` to execute the full offline drill (mock GitHub + mock agent + local branch-protection hook) in seconds before running a live pilot. Expected markers:

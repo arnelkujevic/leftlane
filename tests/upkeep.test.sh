@@ -17,6 +17,19 @@ echo '[ ! -f red ] && [ -z "$AGENT$REVIEW_AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" 
 # gh: issues/<n> holds title and body, issues/<n>.comments one JSON list, open/<branch> an open pull request
 cat >"$tmp/bin/gh" <<'G'
 #!/bin/sh
+case "$INTERRUPT $*" in
+"lock issue view 40 --json title"*|"push pr create "*)
+  kill -9 "$(cat "$HUB/../p/.git/upkeep-lock-ticket-40")"; exit 1 ;;
+"compete pr create "*)
+  INTERRUPT= sh "$HUB/../p/scripts/upkeep.sh" ticket 40 >"$HUB/competitor" ;;
+esac
+if [ "$1 $2 $5" = "pr create ticket/40" ]; then
+  echo draft >>"$HUB/drafts"
+  if [ "$INTERRUPT" = published ]; then
+    echo 81 >"$HUB/open-ticket-40"
+    kill -9 "$(cat "$HUB/../p/.git/upkeep-lock-ticket-40")"; exit 1
+  fi
+fi
 echo "$*" >>"$HUB/log"
 [ "$1 $2 $3" != "pr list --author" ] || { if [ -f "$HUB/prs" ]; then jq -r "${12}" "$HUB/prs"; else cat "$HUB/red" 2>/dev/null; fi; exit 0; }
 case "$1 $2" in
@@ -32,6 +45,9 @@ case "$1 $2" in
   *) tail -n +2 "$HUB/issues/$3" ;;
   esac ;;
 "api repos/{owner}/{repo}/issues") [ ! -f "$HUB/issue-fail" ] || [ "$4" != "title=$(cat "$HUB/issue-fail")" ] || exit 1; echo "$4" >>"$HUB/made"; cp "${6#body=@}" "$HUB/last-body"; n=$(grep -c "" "$HUB/made"); echo "10$n 90$n" ;;
+"api repos/{owner}/{repo}/pulls?state=all&head={owner}:ticket/40&per_page=100")
+  [ "$3" = --paginate ] && [ ! -f "$HUB/history-fail" ] || exit 1
+  if [ -f "$HUB/history" ]; then cat "$HUB/history"; else echo '[]'; fi ;;
 "api repos/"*"/reviews?per_page=100")
   [ ! -f "$HUB/reviews-fail" ] || { echo "network error" >&2; exit 1; }
   [ -f "$HUB/reviews" ] || { echo '[]'; exit 0; }
@@ -87,6 +103,94 @@ want "runs counts the draft" 'sh scripts/upkeep.sh runs | grep -q "^1 runs, 1 op
 want "the commit subject comes from the agent's answer" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -q 'Took out dead code'"
 want "the agent gets .agents/cleanup.md" 'grep -Fxq "$cleanup_marker" "$HUB/prompt"'
 want "the own checkout is untouched" "[ -z \"\$(git status --porcelain)\" ] && [ \$(git worktree list | wc -l) -eq 1 ]"
+# Interrupt the owner at the first title lookup and at draft creation after push.
+(
+bad=0
+export TMPDIR="$tmp"
+git worktree add -q --detach "$tmp/other"
+echo keep >"$tmp/other/local"
+printf 'Recover\nWrite once\n' >"$HUB/issues/40"
+echo '{"comments":[]}' >"$HUB/issues/40.comments"
+printf '#!/bin/sh\ncat >>"$HUB/updates"\n' >"$tmp/remote.git/hooks/post-receive"
+chmod +x "$tmp/remote.git/hooks/post-receive"
+owner=.git/upkeep-lock-ticket-40
+echo unknown >"$owner"
+run 'exit 1' ticket 40
+want "unknown lock needs manual inspection" '[ "$code" = 2 ] && has "inspect.*upkeep-lock-ticket-40" && [ "$(cat "$owner")" = unknown ]'
+rm -f "$owner"
+export INTERRUPT=lock
+run 'exit 1' ticket 40
+want "killed after locking" '[ "$code" -gt 128 ] && [ -s "$owner" ] && ! on ticket/40'
+export INTERRUPT=push
+run 'echo first >result; echo Recovered' ticket 40
+want "restart pushes once before interruption" '[ "$code" -gt 128 ] && on ticket/40 && [ -s "$owner" ] && [ ! -f "$HUB/created" ]'
+history() {
+  jq -nc --arg state "$1" --arg sha "$2" '[{number:81,state:$state,head:{ref:"ticket/40",sha:$sha,repo:{id:7}},base:{repo:{id:7}}}]'
+}
+history closed "$(git rev-parse trunk)" >"$HUB/history"
+export INTERRUPT=compete
+run 'echo second >result' ticket 40
+unset INTERRUPT
+want "restart opens one draft from the original push without another writer" \
+  '[ "$code" = 0 ] && [ ! -f "$HUB/prompt" ] && grep -q Recovered "$HUB/body" && grep -q -- --draft "$HUB/created" && [ "$(wc -l <"$HUB/drafts")" -eq 1 ] && [ "$(wc -l <"$HUB/updates")" -eq 1 ] && [ "$(git -C "$tmp/remote.git" show ticket/40:result)" = first ]'
+want "concurrent worker respects active lock and unrelated worktree survives" \
+  'grep -q locked "$HUB/competitor" && [ ! -e "$owner" ] && grep -q keep "$tmp/other/local" && git worktree list | grep -q /other'
+pending=.git/upkeep-draft-40
+export INTERRUPT=published
+run 'echo delivered >result' ticket 40
+unset INTERRUPT
+tip=$(git -C "$tmp/remote.git" rev-parse ticket/40)
+want "killed after the host accepted the draft" \
+  '[ "$code" -gt 128 ] && [ -s "$pending" ] && [ "$(wc -l <"$HUB/drafts")" -eq 2 ] && [ "$(wc -l <"$HUB/updates")" -eq 2 ]'
+history open "$tip" >"$HUB/history"
+run 'exit 1' ticket 40
+want "the open draft still keeps its ticket out of the queue" \
+  'has "open pull request" && [ ! -f "$HUB/prompt" ] && [ ! -f "$HUB/created" ]'
+rm "$HUB/open-ticket-40"
+{ history closed "$(git rev-parse trunk)"; history closed "$tip"; } >"$HUB/history"
+run 'echo duplicate >result' ticket 40
+want "closing the accepted draft does not publish the same revision again" \
+  '[ "$code" = 0 ] && has "#81" && [ ! -f "$pending" ] && [ ! -f "$HUB/prompt" ] && [ ! -f "$HUB/created" ] && [ "$(wc -l <"$HUB/drafts")" -eq 2 ] && [ "$(wc -l <"$HUB/updates")" -eq 2 ]'
+export INTERRUPT=push
+run 'echo interrupted >result' ticket 40
+unset INTERRUPT
+tip=$(git -C "$tmp/remote.git" rev-parse ticket/40)
+cp "$pending" "$tmp/saved"
+for state in unavailable invalid other; do
+  cp "$tmp/saved" "$pending"
+  case $state in
+    unavailable) touch "$HUB/history-fail" ;;
+    invalid) echo '{}' >"$HUB/history" ;;
+    other) history open "$(git rev-parse trunk)" >"$HUB/history" ;;
+  esac
+  run 'exit 1' ticket 40
+  want "$state pull request history leaves recovery to the operator" \
+    '[ "$code" = 2 ] && has "upkeep-draft-40" && has "sh scripts/upkeep.sh ticket 40" && cmp -s "$tmp/saved" "$pending" && [ ! -f "$HUB/prompt" ] && [ ! -f "$HUB/created" ]'
+  rm -f "$HUB/history-fail"
+done
+cp "$tmp/saved" "$pending"
+history open "$tip" >"$HUB/history"
+run 'exit 1' ticket 40
+want "an open draft appearing during recovery is recognized by revision" \
+  '[ "$code" = 0 ] && has "#81" && [ ! -f "$pending" ] && [ ! -f "$HUB/prompt" ] && [ ! -f "$HUB/created" ]'
+rm "$HUB/history"
+git worktree remove --force "$tmp/other"
+rm "$tmp/remote.git/hooks/post-receive"
+git push -q origin --delete ticket/40
+export INTERRUPT=push
+run 'echo third >result' ticket 40
+unset INTERRUPT
+git push -q origin --delete ticket/40 || exit 1
+run 'echo replacement >result' ticket 40
+want "a deleted branch stays deleted until the operator reconciles the pending draft" \
+  '[ "$code" = 2 ] && has "missing.*ticket/40" && has "sh scripts/upkeep.sh ticket 40" && [ -f .git/upkeep-draft-40 ] && [ ! -f "$HUB/prompt" ] && [ ! -f "$HUB/created" ] && ! on ticket/40'
+git push -q -f origin trunk:ticket/40
+run 'exit 1' ticket 40
+want "a different tip stops recovery before writing or opening a draft" \
+  '[ "$code" = 2 ] && has "inspect.*upkeep-draft-40" && has "sh scripts/upkeep.sh ticket 40" && [ ! -f "$HUB/prompt" ] && [ ! -f "$HUB/created" ] && [ "$(git -C "$tmp/remote.git" rev-parse ticket/40)" = "$(git rev-parse trunk)" ]'
+rm "$HUB/issues/40" "$HUB/issues/40.comments"
+exit "$bad"
+) || bad=1
 run 'echo x >new; echo "### Blocked on me"; echo; echo "Removed unused files"' cleanup
 want "cleanup skips headings and blank lines" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Removed unused files'"
 run 'echo x >new; echo Summary; echo =======; echo; echo "Removed unused imports"' cleanup
