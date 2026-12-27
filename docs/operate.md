@@ -140,3 +140,26 @@ If push succeeds without `remote rejected`, enable [ruleset.json](../ruleset.jso
 - `tests/drill.test.sh` uses an offline mock GitHub, mock agent, and local remote hook rather than live team infrastructure.
 - Not tested: token revocation timing, live cron schedules, and agent binaries spawning processes outside their process group.
 - `tests/drill.test.sh` runs on Linux in CI. macOS CI was removed; Windows with WSL2 is not tested.
+
+### Team merge checks
+
+Run `sh verify.sh --team /path/to/project` from Leftlane with an authenticated
+`gh`. This read-only check uses the GitHub origin's default branch. The solo
+ruleset allows zero approvals. Team mode requires the `check` context, at least
+one approval, stale review dismissal, required owner review and no listed
+ruleset bypasses. Missing API access (including hidden bypass lists) blocks
+verification. Use a reader with visibility into the rulesets for the audit.
+
+Coverage checks tracked scripts, hooks, GitHub and agent configuration,
+AGENTS.md, CLAUDE.md, REVIEW.md, opencode.json and CODEOWNERS. Use `*`, root-relative
+file paths or root-relative directories with or without a trailing `/`. Other patterns or
+GitHub-reported owner errors block verification. This checks rulesets only.
+It cannot prove reviewer independence or test the actual merge decision.
+
+In a disposable repository with equivalent protections, use an existing
+non-admin contributor account without bypass rights. Open a test PR touching
+scripts/check.sh. Confirm a failing check blocks merging, then fix it and
+confirm green CI alone still leaves the merge blocked. Have the existing
+owners approve and meet the reported minimum. Confirm merging becomes
+available, then push another change and check that approvals are dismissed
+and merging is blocked again. Close the PR without merging.
