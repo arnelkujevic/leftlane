@@ -16,6 +16,13 @@ echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" ] && { [ -z "
 # gh: issues/<n> holds title and body, issues/<n>.comments one JSON list, open/<branch> an open pull request
 cat >"$tmp/bin/gh" <<'G'
 #!/bin/sh
+case "$INTERRUPT $*" in
+"lock issue view 40 --json title"*|"push pr create "*)
+  kill -9 "$(cat "$HUB/../p/.git/upkeep-lock-ticket-40")"; exit 1 ;;
+"compete pr create "*)
+  INTERRUPT= sh "$HUB/../p/scripts/upkeep.sh" ticket 40 >"$HUB/competitor" ;;
+esac
+[ "$1 $2 $5" != "pr create ticket/40" ] || echo draft >>"$HUB/drafts"
 echo "$*" >>"$HUB/log"
 [ "$1 $2 $3" != "pr list --author" ] || { if [ -f "$HUB/prs" ]; then jq -r "${12}" "$HUB/prs"; else cat "$HUB/red" 2>/dev/null; fi; exit 0; }
 case "$1 $2" in
@@ -86,6 +93,46 @@ want "runs counts the draft" 'sh scripts/upkeep.sh runs | grep -q "^1 runs, 1 op
 want "the commit subject comes from the agent's answer" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -q 'Took out dead code'"
 want "the agent gets .agents/cleanup.md" 'grep -Fxq "$cleanup_marker" "$HUB/prompt"'
 want "the own checkout is untouched" "[ -z \"\$(git status --porcelain)\" ] && [ \$(git worktree list | wc -l) -eq 1 ]"
+# Interrupt the owner at the first title lookup and at draft creation after push.
+(
+bad=0
+export TMPDIR="$tmp"
+git worktree add -q --detach "$tmp/other"
+echo keep >"$tmp/other/local"
+printf 'Recover\nWrite once\n' >"$HUB/issues/40"
+echo '{"comments":[]}' >"$HUB/issues/40.comments"
+printf '#!/bin/sh\ncat >>"$HUB/updates"\n' >"$tmp/remote.git/hooks/post-receive"
+chmod +x "$tmp/remote.git/hooks/post-receive"
+owner=.git/upkeep-lock-ticket-40
+echo unknown >"$owner"
+run 'exit 1' ticket 40
+want "unknown lock needs manual inspection" '[ "$code" = 2 ] && has "inspect.*upkeep-lock-ticket-40" && [ "$(cat "$owner")" = unknown ]'
+rm -f "$owner"
+export INTERRUPT=lock
+run 'exit 1' ticket 40
+want "killed after locking" '[ "$code" -gt 128 ] && [ -s "$owner" ] && ! on ticket/40'
+export INTERRUPT=push
+run 'echo first >result; echo Recovered' ticket 40
+want "restart pushes once before interruption" '[ "$code" -gt 128 ] && on ticket/40 && [ -s "$owner" ] && [ ! -f "$HUB/created" ]'
+export INTERRUPT=compete
+run 'echo second >result' ticket 40
+unset INTERRUPT
+want "restart opens one draft from the original push without another writer" \
+  '[ "$code" = 0 ] && [ ! -f "$HUB/prompt" ] && grep -q Recovered "$HUB/body" && grep -q -- --draft "$HUB/created" && [ "$(wc -l <"$HUB/drafts")" -eq 1 ] && [ "$(wc -l <"$HUB/updates")" -eq 1 ] && [ "$(git -C "$tmp/remote.git" show ticket/40:result)" = first ]'
+want "concurrent worker respects active lock and unrelated worktree survives" \
+  'grep -q locked "$HUB/competitor" && [ ! -e "$owner" ] && grep -q keep "$tmp/other/local" && git worktree list | grep -q /other'
+git worktree remove --force "$tmp/other"
+rm "$tmp/remote.git/hooks/post-receive"
+export INTERRUPT=push
+run 'echo third >result' ticket 40
+unset INTERRUPT
+git push -q -f origin trunk:ticket/40
+run 'exit 1' ticket 40
+want "a different tip stops recovery before writing or opening a draft" \
+  '[ "$code" = 2 ] && has "inspect.*upkeep-draft-40" && has "sh scripts/upkeep.sh ticket 40" && [ ! -f "$HUB/prompt" ] && [ ! -f "$HUB/created" ] && [ "$(git -C "$tmp/remote.git" rev-parse ticket/40)" = "$(git rev-parse trunk)" ]'
+rm "$HUB/issues/40" "$HUB/issues/40.comments"
+exit "$bad"
+) || bad=1
 run 'echo x >new; echo "### Blocked on me"; echo; echo "Removed unused files"' cleanup
 want "cleanup skips headings and blank lines" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -qx 'Removed unused files'"
 run 'echo x >new; echo Summary; echo =======; echo; echo "Removed unused imports"' cleanup
