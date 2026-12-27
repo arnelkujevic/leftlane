@@ -57,6 +57,8 @@ G
   probe 'map(select(.type!="pull_request"))' 1 'blocked .*stale approvals'
   printf '* @reviewers\n/scripts/check.sh\n' >owners
   probe . 1 'blocked .*owner coverage.*scripts/check.sh'
+  printf '* @reviewers\n/scripts\n' >owners
+  probe . 1 'blocked .*owner coverage.*scripts/check.sh'
   printf '* @reviewers\n/REVIEW.md\n' >owners
   probe . 1 'blocked .*owner coverage.*REVIEW.md'
   echo '* @reviewers' >owners

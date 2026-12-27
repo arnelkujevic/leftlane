@@ -122,7 +122,7 @@ verification. Use a reader with visibility into the rulesets for the audit.
 
 Coverage checks tracked scripts, hooks, GitHub and agent configuration,
 AGENTS.md, CLAUDE.md, REVIEW.md, opencode.json and CODEOWNERS. Use `*`, root-relative
-file paths or root-relative directories ending in `/`. Other patterns or
+file paths or root-relative directories with or without a trailing `/`. Other patterns or
 GitHub-reported owner errors block verification. This checks rulesets only.
 It cannot prove reviewer independence or test the actual merge decision.
 

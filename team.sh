@@ -45,7 +45,7 @@ coverage() {
       chomp; my $owned = 0;
       for my $rule (@rules) {
         my ($p,$n) = @$rule;
-        $owned = $n if $p eq "*" || $p eq "/$_" || ($p =~ m{/$} && index("/$_",$p)==0);
+        $owned = $n if $p eq "*" || $p eq "/$_" || index("/$_", $p =~ m{/$} ? $p : "$p/")==0;
       }
       print "$_\n" unless $owned;
     }' "$tmp/owners" "$tmp/files" >"$tmp/missing" 2>/dev/null
