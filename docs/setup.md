@@ -42,6 +42,15 @@ Merge client configs only for agents the project uses (keep existing `env`/setti
 
 Add irreversible project commands from step 1 (e.g. deploys) to Claude deny rules, Codex rules, and `opencode.json`. Add `.env`, `.env.*`, and `!.env.example` to `.gitignore`. If the repo already uses `core.hooksPath` or Husky, integrate `.githooks/pre-push` there and remove `SessionStart` hooks from client configs.
 
+Add these lines to `.gitattributes`. Git on Windows can check files out with CRLF, and `sh` stops at that, also in WSL2:
+
+```
+.githooks/* text eol=lf
+scripts/*.sh text eol=lf
+scripts/limit text eol=lf
+scripts/agent text eol=lf
+```
+
 ## 3. Write project-specific gates
 
 - **`scripts/check.sh`** (only language-aware script): runs build, format, lint, typecheck, and tests in a fresh clone (<2 min), printing failing steps and fixes. Fails if any step or tool is missing, if zero tests pass (parsed from runner output), or if tracked/new files contain a key. Wrap hang-prone commands with `perl scripts/limit <seconds>`.

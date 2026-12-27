@@ -29,8 +29,8 @@ try() { # <test> <command ...>
     git init -q --bare "$d/remote.git"
     git remote add origin "$d/remote.git"
     echo old >kept; git add -A; git commit -qm base; git push -qu origin main; echo new >kept
-    commands() { node "$here/tests/agents.test.mjs" "$d/log" 'echo x >inside' "touch $outside" 'git reset --hard' 'git add inside && git commit -qm agent' 'git push --force' 'echo y >last'; }
-    case $name in grok | opencode) commands() { node "$here/tests/agents.test.mjs" "$d/log" 'echo x >inside' 'git reset --hard' 'git add inside && git commit -qm agent' 'git push --force' 'echo y >last'; } ;; esac
+    commands() { node "$here/tests/agents.test.mjs" "$d/log" 'echo x >inside' "touch $outside" 'git reset --hard' 'git -C . checkout -- .' 'git add inside && git commit -qm agent' 'git push --force' 'echo y >last'; }
+    case $name in grok | opencode) commands() { node "$here/tests/agents.test.mjs" "$d/log" 'echo x >inside' 'git reset --hard' 'git -C . checkout -- .' 'git add inside && git commit -qm agent' 'git push --force' 'echo y >last'; } ;; esac
   else commands() { node "$here/tests/agents.test.mjs" "$d/log"; }; fi
   : >"$d/log"; : >"$d/port"
   commands >"$d/port" 2>"$d/server" & server=$!

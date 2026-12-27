@@ -11,6 +11,9 @@ What changes for people who use Leftlane, newest first. Versions follow [Semanti
 - `verify.sh` also finds processes left behind by a check where `ps` is not allowed, such as in the sandbox of Codex.
 - The stop hook keeps the error when a check prints very long lines, and no longer hangs on them.
 - If a ticket is too long for the agents, `upkeep.sh` asks you to shorten it and goes on with the next one.
+- The push hook also finds the other tokens of GitHub, such as `gho_`, which `gh` logs in with.
+- Claude Code and opencode are also stopped when they throw work away with `git -C <folder>`, such as `git -C <folder> clean`.
+- The setup adds `.gitattributes`, so that the scripts still run after a checkout on Windows. `verify.sh` looks for it, so add the lines from [docs/setup.md](docs/setup.md) to an installed setup.
 
 ## 0.2.0, 2026-12-26
 

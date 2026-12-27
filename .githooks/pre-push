@@ -2,7 +2,7 @@
 # Nobody pushes to the default branch, and no key leaves, not even one that a later commit removed.
 has_key() {
   { git log --format=%B "$@"; git log --cc --text -U0 --no-ext-diff --no-textconv --no-color --format= "$@" | perl -ne 'print if /^ *\+/'; } |
-    perl -ne 'if (/(ghp_|github_pat_|sk-ant-|sk-proj-|AKIA|xox[bp]-)[A-Za-z0-9_-]{16}|-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----(?!\0)/) { $found = 1; last } END { exit !$found }'
+    perl -ne 'if (/(gh[opsur]_|github_pat_|sk-ant-|sk-proj-|AKIA|xox[bp]-)[A-Za-z0-9_-]{16}|-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----(?!\0)/) { $found = 1; last } END { exit !$found }'
 }
 default=$(git symbolic-ref -q --short "refs/remotes/$1/HEAD" 2>/dev/null || git symbolic-ref -q --short refs/remotes/origin/HEAD)
 while read -r _ new ref old; do

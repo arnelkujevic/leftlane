@@ -113,6 +113,7 @@ T
 printf 'Refunds.\n\n```sh\n# all of it\nsh scripts/check.sh\n```\n' >AGENTS.md
 echo '@AGENTS.md' >CLAUDE.md
 printf '.env\n.env.*\n!.env.example\ntarget/\nbin/\nobj/\n' >.gitignore
+printf '%s text eol=lf\n' '.githooks/*' 'scripts/*.sh' scripts/limit scripts/agent >.gitattributes
 git add -A; git commit -qm "Set up"
 R=$right W=${wrong:-wanted} perl -pe 's/\Q$ENV{R}\E/$ENV{W}/' "$src" >"$tmp/r"; cat "$tmp/r" >"$src"; git diff >"$tmp/fault.patch"; git checkout -q "$src"
 sed "$off" "$tests" >"$tmp/r"; cat "$tmp/r" >"$tests"; git diff >"$tmp/no-tests.patch"; git checkout -q "$tests"
@@ -161,6 +162,7 @@ deny_pair() {
 
 # These do not get in each other's way, so they share a copy
 mistake "scripts/limit exists" 'git rm -q scripts/limit'
+mistake "scripts and hooks keep LF, also on Windows" 'change /limit/d .gitattributes'
 mistake "snapshot: does not match what was installed: scripts/stop.sh .gemini/settings.json|Claude: deny rules missing: Bash(git commit -na*)|opencode: work that cannot|Codex: work that cannot" '
   deny_pair "git commit -na*"
   change "/-na/d" .codex/rules/default.rules

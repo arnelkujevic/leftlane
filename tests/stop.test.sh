@@ -143,7 +143,7 @@ want "check.sh prints Fix: hints for broken links and keys" '[ $code != 0 ] && p
 # Written in two parts, so that this file does not look like one with a key
 fake() { printf '%s%s\n' "$1" 0123456789abcdefghij; }
 rm doc.md token.txt; git add -A
-for k in sk-proj- xoxb- xoxp- ghp_; do
+for k in sk-proj- xoxb- xoxp- ghp_ gho_; do
   fake $k >token.txt; a=$(sh scripts/check.sh 2>&1); want "check.sh finds a key that starts with $k" 'printf "%s" "$a" | grep -qx token.txt'
 done
 { printf 'a\000b\n'; fake ghp_; } >token.txt; a=$(sh scripts/check.sh 2>&1)
@@ -160,6 +160,7 @@ rm tests/one-more.test.sh tests/agents.test.sh
 git init -q --bare "$tmp/remote.git"; git commit -qm base; git remote add o "$tmp/remote.git"; git checkout -q -b topic
 push() { git add -A; git commit -q --no-verify -m x; a=$(git push o topic 2>&1); code=$?; git reset -q --hard HEAD~1; }
 fake sk-proj- >token.txt; push; want "the push hook refuses an sk-proj- key" '[ $code != 0 ] && printf "%s" "$a" | grep -q "a key in commit"'
+fake gho_ >token.txt; push; want "and the token gh logs in with" '[ $code != 0 ] && printf "%s" "$a" | grep -q "a key in commit"'
 { printf 'a\000b\n'; fake ghp_; } >token.bin; push; want "and one in a binary file" '[ $code != 0 ] && printf "%s" "$a" | grep -q "a key in commit"'
 { pem '\n'; } >k; push; want "and a private key" '[ $code != 0 ] && printf "%s" "$a" | grep -q "a key in commit"'
 { printf 'a\000b'; pem '\0000x\n'; } >fine.bin; push; want "but not a binary file without one" '[ $code = 0 ]'

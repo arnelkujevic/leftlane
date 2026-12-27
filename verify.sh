@@ -78,6 +78,7 @@ for f in scripts/check.sh scripts/try.sh scripts/stop.sh scripts/limit scripts/a
 [ ! -f CLAUDE.md ] && [ ! -f .claude/settings.json ] || part "CLAUDE.md loads AGENTS.md" "grep -qx '@AGENTS.md' CLAUDE.md"
 part ".env and .env.local are ignored" "git check-ignore -q --no-index .env && git check-ignore -q --no-index .env.local"
 part ".env.example is not ignored" "! git check-ignore -q --no-index .env.example"
+part "scripts and hooks keep LF, also on Windows" "! git check-attr eol -- scripts/check.sh scripts/try.sh scripts/stop.sh scripts/limit scripts/agent scripts/land.sh scripts/upkeep.sh .githooks/pre-push | grep -v ': lf$'"
 part "no .env file is in git" "! git ls-files | grep -E '(^|/)\.env(\..*)?$' | grep -qv '\.example$'"
 
 # What was installed, for a later update. Written again from here, each line has to be in it
