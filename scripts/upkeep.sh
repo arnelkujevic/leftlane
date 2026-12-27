@@ -697,10 +697,10 @@ if [ -n "$lock" ]; then
       open_draft
       exit
     fi
-    if [ "${tip:--}" != "$old" ] || [ -z "$revision" ]; then
-      echo "inspect $pending and origin/$branch; move $pending aside only after reconciling the branch, then run sh scripts/upkeep.sh ticket $issue" >&2
-      exit 2
-    fi
+    # Even the previous tip can mean someone reverted or deleted a successful push.
+    echo "found ${tip:-missing branch} on origin/$branch (previous $old, expected $revision)" >&2
+    echo "inspect $pending and origin/$branch; move $pending aside only after confirming a fresh push is intended, then run sh scripts/upkeep.sh ticket $issue" >&2
+    exit 2
   fi
 fi
 git worktree add -q --detach "$tmp/w" "refs/remotes/$start" || exit 2

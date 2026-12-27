@@ -123,9 +123,14 @@ want "concurrent worker respects active lock and unrelated worktree survives" \
   'grep -q locked "$HUB/competitor" && [ ! -e "$owner" ] && grep -q keep "$tmp/other/local" && git worktree list | grep -q /other'
 git worktree remove --force "$tmp/other"
 rm "$tmp/remote.git/hooks/post-receive"
+git push -q origin --delete ticket/40
 export INTERRUPT=push
 run 'echo third >result' ticket 40
 unset INTERRUPT
+git push -q origin --delete ticket/40 || exit 1
+run 'echo replacement >result' ticket 40
+want "a deleted branch stays deleted until the operator reconciles the pending draft" \
+  '[ "$code" = 2 ] && has "missing.*ticket/40" && has "sh scripts/upkeep.sh ticket 40" && [ -f .git/upkeep-draft-40 ] && [ ! -f "$HUB/prompt" ] && [ ! -f "$HUB/created" ] && ! on ticket/40'
 git push -q -f origin trunk:ticket/40
 run 'exit 1' ticket 40
 want "a different tip stops recovery before writing or opening a draft" \
