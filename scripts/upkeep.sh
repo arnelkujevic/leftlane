@@ -517,6 +517,23 @@ ticket_lock() {
     rename "$path.$self", $path or die $!;
   ' "$1" "$$" "$2" "$git_dir/upkeep-pid-guard"
 }
+recovery_stop() {
+  echo "inspect $pending and origin/$branch; move $pending aside only after confirming a fresh push is intended, then run sh scripts/upkeep.sh ticket $issue" >&2
+  exit 2
+}
+# The host can accept a draft before we lose the reply. It may already be closed.
+published_draft() {
+  gh api "repos/{owner}/{repo}/pulls?state=all&head={owner}:$branch&per_page=100" --paginate >"$tmp/history" || return 1
+  jq -ser --arg branch "$branch" --arg revision "$revision" '
+    select(length > 0 and all(.[]; type == "array")) | add
+    | select(all(.[];
+        .head.ref == $branch and (.head.repo.id | type == "number") and .head.repo.id == .base.repo.id
+        and (.head.sha | test("^[0-9a-f]{40}([0-9a-f]{24})?$")) and (.number | type == "number")
+        and (.state == "open" or .state == "closed")))
+    | if any(.[]; .head.sha == $revision) then first(.[] | select(.head.sha == $revision) | .number)
+      elif any(.[]; .state == "open") then empty
+      else "none" end' "$tmp/history"
+}
 open_draft() {
   gh pr create --draft --head "$branch" --title "$title" --body-file "$tmp/body" || exit 1
   [ -z "$lock" ] || rm -f "$pending"
@@ -689,18 +706,23 @@ if [ -n "$lock" ]; then
   previous=$(git rev-parse -q --verify "refs/remotes/origin/$branch") || previous=-
   if [ -f "$pending" ]; then
     # Compare against origin itself. A deleted branch can leave a stale tracking ref.
-    tip=$(git ls-remote --refs origin "refs/heads/$branch") || exit 2
+    tip=$(git ls-remote --refs origin "refs/heads/$branch") || recovery_stop
     tip=$(printf '%s' "$tip" | cut -f1)
     read -r old revision <"$pending"
     if [ -n "$revision" ] && [ "$tip" = "$revision" ]; then
-      sed '1d' "$pending" >"$tmp/body" && [ -s "$tmp/body" ] || exit 2
+      published=$(published_draft) || { echo "cannot reconcile pull requests for $branch" >&2; recovery_stop; }
+      if [ "$published" != none ]; then
+        echo "$branch at $revision already published as #$published"
+        rm -f "$pending" || exit 2
+        exit 0
+      fi
+      sed '1d' "$pending" >"$tmp/body" && [ -s "$tmp/body" ] || recovery_stop
       open_draft
       exit
     fi
     # Even the previous tip can mean someone reverted or deleted a successful push.
     echo "found ${tip:-missing branch} on origin/$branch (previous $old, expected $revision)" >&2
-    echo "inspect $pending and origin/$branch; move $pending aside only after confirming a fresh push is intended, then run sh scripts/upkeep.sh ticket $issue" >&2
-    exit 2
+    recovery_stop
   fi
 fi
 git worktree add -q --detach "$tmp/w" "refs/remotes/$start" || exit 2
