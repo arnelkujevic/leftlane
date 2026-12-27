@@ -17,6 +17,48 @@ lang=${1:-node} tool=${1:-node}
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 export HANG=1 # seconds until the hanging tool counts as hanging
+team() (
+  mkdir "$tmp/team"; cd "$tmp/team" || exit 2
+  git init -q; git remote add origin https://github.com/nobody/refunds.git
+  export PATH="$PWD:$PATH" HUB="$PWD"
+  cat >gh <<'G'
+#!/bin/sh
+case $2 in
+repos/nobody/refunds) echo '{"default_branch":"trunk"}' ;;
+*/rules/branches/trunk) cat "$HUB/rules" ;;
+*/rulesets/7) cat "$HUB/details" ;;
+*/git/trees/trunk?recursive=1) echo '{"truncated":false,"tree":[{"path":".github/CODEOWNERS","type":"blob"},{"path":"scripts/check.sh","type":"blob"}]}' ;;
+*/contents/.github/CODEOWNERS?ref=trunk) cat "$HUB/owners" ;;
+*/codeowners/errors?ref=trunk) echo '{"errors":[]}' ;;
+*) exit 1 ;;
+esac
+G
+  chmod +x gh
+  jq '.rules | map(.ruleset_id=7 | if .type=="pull_request" then
+    .parameters.required_approving_review_count=2 | .parameters.require_code_owner_review=true else . end)' "$here/ruleset.json" >base
+  echo '* @reviewers' >owners
+  echo '{"bypass_actors":[]}' >details
+  probe() {
+    jq "$1" base >rules
+    sh "$here/verify.sh" --team . >result 2>&1; status=$?
+    if [ "$status" = "$2" ] && grep -q "^$3" result; then echo "ok    team $3"
+    else echo "WRONG team $3 (exit $status)"; exit 1; fi
+  }
+  probe . 0 'clear .*minimum approvals: 2'
+  probe '(.[]|select(.type=="pull_request").parameters.required_approving_review_count)=0' 1 'blocked .*minimum approvals: 0'
+  probe 'map(select(.type!="required_status_checks"))' 1 'blocked .*required CI'
+  probe 'map(select(.type!="pull_request"))' 1 'blocked .*stale approvals'
+  printf '* @reviewers\n/scripts/check.sh\n' >owners
+  probe . 1 'blocked .*owner coverage.*scripts/check.sh'
+  echo '* @reviewers' >owners
+  echo '{"bypass_actors":[{"actor_type":"Team","bypass_mode":"always"}]}' >details
+  probe . 1 'blocked .*bypass.*Team.*always'
+  echo '{}' >details
+  probe . 1 'blocked .*bypass.*unknown'
+  rm details
+  probe . 1 'blocked .*bypass.*unknown'
+)
+team || exit 1
 
 good=$tmp/good
 mkdir -p "$good/scripts" "$good/.github/workflows"
