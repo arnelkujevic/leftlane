@@ -375,6 +375,14 @@ for BLANK in initial followup; do
   want "blank $BLANK review fails without writer fallback" '[ ! -f "$HUB/review-prompt" ] && grep -q "Review: failed" "$HUB/body"'
 done
 unset BLANK FIX_DO
+export REVIEW_EXIT=125
+for AGENT_BUDGET_SECONDS in '' 60; do
+  export AGENT_BUDGET_SECONDS
+  run 'touch fee' cleanup
+  want "reviewer exit 125 is a failure with budget '${AGENT_BUDGET_SECONDS}'" \
+    'grep -q "Review: failed" "$HUB/body" && ! grep -q "used up" "$HUB/body" && ! has "used up" && [ ! -f "$HUB/review-prompt" ]'
+done
+unset AGENT_BUDGET_SECONDS
 export REVIEW_EXIT=1
 for failure in failed missing empty; do
   [ "$failure" != empty ] || REVIEW_AGENT=
