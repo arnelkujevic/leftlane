@@ -25,7 +25,7 @@ coverage() {
   rule 'any(.[]; .type=="pull_request" and .parameters.require_code_owner_review==true)' >/dev/null || return 1
   api "$base/git/trees/$branch?recursive=1" >"$tmp/tree" &&
     jq -er 'select(.truncated==false) | .tree[] | select(.type=="blob").path |
-      select(test("^((scripts|\\.(github|githooks|agents|claude|codex|gemini|grok))/|((AGENTS|CLAUDE)\\.md|opencode\\.json|CODEOWNERS|docs/CODEOWNERS)$)"))' "$tmp/tree" >"$tmp/files" || return 1
+      select(test("^((scripts|\\.(github|githooks|agents|claude|codex|gemini|grok))/|((AGENTS|CLAUDE|REVIEW)\\.md|opencode\\.json|CODEOWNERS|docs/CODEOWNERS)$)"))' "$tmp/tree" >"$tmp/files" || return 1
   for path in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
     grep -qxF "$path" "$tmp/files" && break
   done

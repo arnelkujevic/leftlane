@@ -27,7 +27,7 @@ case $2 in
 repos/nobody/refunds) echo '{"default_branch":"trunk"}' ;;
 */rules/branches/trunk) cat "$HUB/rules" ;;
 */rulesets/7) cat "$HUB/details" ;;
-*/git/trees/trunk?recursive=1) echo '{"truncated":false,"tree":[{"path":".github/CODEOWNERS","type":"blob"},{"path":"scripts/check.sh","type":"blob"}]}' ;;
+*/git/trees/trunk?recursive=1) echo '{"truncated":false,"tree":[{"path":"REVIEW.md","type":"blob"},{"path":".github/CODEOWNERS","type":"blob"},{"path":"scripts/check.sh","type":"blob"}]}' ;;
 */contents/.github/CODEOWNERS?ref=trunk) cat "$HUB/owners" ;;
 */codeowners/errors?ref=trunk) echo '{"errors":[]}' ;;
 *) exit 1 ;;
@@ -57,6 +57,8 @@ G
   probe 'map(select(.type!="pull_request"))' 1 'blocked .*stale approvals'
   printf '* @reviewers\n/scripts/check.sh\n' >owners
   probe . 1 'blocked .*owner coverage.*scripts/check.sh'
+  printf '* @reviewers\n/REVIEW.md\n' >owners
+  probe . 1 'blocked .*owner coverage.*REVIEW.md'
   echo '* @reviewers' >owners
   echo '{"bypass_actors":[{"actor_type":"Team","bypass_mode":"always"}]}' >details
   probe . 1 'blocked .*bypass.*Team.*always'
