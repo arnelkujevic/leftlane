@@ -95,7 +95,7 @@ flowchart TD
 - **Automated audit warnings in the PR body**:
   - Checks whether newly added/modified test files already pass on the base commit without the code change (catches tautological tests).
   - Lists any edited gate/policy files (`scripts/*`, `.github/*`, hooks, agent configs).
-  - Lists any modified paths that appeared under `### Do not touch` in the issue body.
+  - Lists any modified paths that appeared under `### Do not touch` in the issue body. Set `STRICT_PATHS=1` to refuse publication instead if the final tree differs from the base on any matching path, including deletions and either side of a rename.
 - **Observability**: Every run records timing, outcome, Important findings, and retained repairs to `.git/upkeep-runs.tsv` (`sh scripts/upkeep.sh runs`), and archives up to 10 failure transcripts under `.git/upkeep-last/`.
 
 ---
