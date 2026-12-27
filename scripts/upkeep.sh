@@ -624,7 +624,7 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
     pack_comments "$tmp/issue-comments.json" "$tmp/comments-review" 4000 "$issue" reviewer
   fi
   title=$(gh issue view "$issue" --json title --jq .title) branch=ticket/$issue closes="Closes #$issue"
-  gh issue view "$issue" --json body --jq .body >"$tmp/issue-body"
+  gh issue view "$issue" --json body --jq .body >"$tmp/issue-body" || exit 1
   if review_check=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review_check" ]; then
     fit_issue_body 4000 "$tmp/issue-body" "$tmp/intent-body" "$issue"
   else
@@ -818,9 +818,10 @@ gate=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | 
 
 It changes what decides what passes, read this first: $gate"
 if [ -n "$issue" ] && [ -s "$tmp/issue-body" ]; then
-  touched=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | perl -e '
+  git diff --no-renames --name-only -z "$from" HEAD >"$tmp/changed-paths" || exit 1
+  touched=$(perl -e '
     my $body = shift;
-    open my $fh, "<", $body or exit 0;
+    open my $fh, "<", $body or die $!;
     my ($in, @paths);
     while (<$fh>) {
       if (/^### Do not touch\s*$/) { $in = 1; next }
@@ -836,12 +837,17 @@ if [ -n "$issue" ] && [ -s "$tmp/issue-body" ]; then
     exit 0 unless @paths;
     for (@paths) { $_ = quotemeta; s/\\\*/[^\/]*/g; s/\\\?/[^\/]/g }
     my @hit;
+    local $/ = "\0";
     while (my $f = <STDIN>) {
       chomp $f;
       push @hit, $f if grep { $f =~ m{^$_(?:/|$)} } @paths;
     }
     print join(" ", @hit);
-  ' "$tmp/issue-body")
+  ' "$tmp/issue-body" <"$tmp/changed-paths") || exit 1
+  if [ "$STRICT_PATHS" = 1 ] && [ -n "$touched" ]; then
+    printf 'Refused changes to Do not touch paths: %s\n' "$touched" >&2
+    exit 1
+  fi
   [ -z "$touched" ] || said="$said
 
 The ticket says not to touch this, but it changed: $touched"
