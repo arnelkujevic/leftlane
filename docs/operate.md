@@ -16,7 +16,7 @@ Reference for human operators running unattended jobs with `scripts/upkeep.sh`. 
 
 ## Separate review command
 
-Set `REVIEW_AGENT=/opt/bin/isolated-review sh scripts/upkeep.sh ticket 12` on the operator's runner. Like `AGENT`, the command receives the prompt as its last argument. Only initial and follow-up reviews use it. Writing and repairs keep using the usual agent. Leave it unset to use that agent for reviews too. A missing or failed reviewer leaves a draft marked as failed review without retrying through the writer.
+Set `REVIEW_AGENT=/opt/bin/isolated-review sh scripts/upkeep.sh ticket 12` on the operator's runner. Like `AGENT`, the command receives the prompt as its last argument. Only initial and follow-up reviews use it. Writing and repairs keep using the usual agent. Leave it unset to use that agent for reviews too. If the configured command is missing, fails or returns only whitespace or no output, the draft reports a failed review. The writer never retries it.
 
 **Command separation alone provides no sandbox.** The command inherits the runner's environment and checkout. Use a trusted wrapper outside the repository to give the reviewer read-only access to the required revisions, restrict network access, and exclude publishing credentials, credential helpers, SSH agent sockets and other secrets. Never take the command from ticket text.
 

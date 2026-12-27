@@ -105,7 +105,9 @@ run_agent() {
 run_review() {
   [ "${REVIEW_AGENT+set}" ] || { run_agent "$1"; return; }
   [ -n "$REVIEW_AGENT" ] || { echo "REVIEW_AGENT is empty" >&2; return 127; }
-  AGENT=$REVIEW_AGENT run_agent "$1"
+  AGENT=$REVIEW_AGENT run_agent "$1" >"$tmp/review.answer" || return $?
+  grep -q '[^[:space:]]' "$tmp/review.answer" || { echo "REVIEW_AGENT returned no review" >&2; return 1; }
+  cat "$tmp/review.answer"
 }
 export GIT_TERMINAL_PROMPT=0
 repair="Repair the red check"

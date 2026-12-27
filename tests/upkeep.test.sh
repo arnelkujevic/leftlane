@@ -360,13 +360,21 @@ want "a branch cannot turn off its own second look" "grep -q 'Found: line 3' '$H
 cat >"$tmp/bin/reviewer" <<'R'
 #!/bin/sh
 case "$1" in *"git diff "*) echo review >>"$HUB/routes" ;; *) exit 2 ;; esac
+[ "$BLANK" != initial ] || exit 0
+if [ "$BLANK" = followup ] && [ -f fixed ]; then printf ' \t\n'; exit 0; fi
 if [ -f fixed ]; then echo "Nothing found"; else echo "Important: bug"; fi
 exit "${REVIEW_EXIT:-0}"
 R
 export REVIEW_AGENT="sh $tmp/bin/reviewer" FIX_DO='echo fix >>"$HUB/routes"; touch fixed'
 run 'echo writer >"$HUB/routes"; touch fee' cleanup
 want "only reviews use the configured command, including the follow-up" 'test "$(paste -sd " " "$HUB/routes")" = "writer review fix review" && grep -q "Review: clean" "$HUB/body"'
-unset FIX_DO
+for BLANK in initial followup; do
+  export BLANK
+  rm -f "$HUB/review-prompt"
+  run 'touch fee' cleanup
+  want "blank $BLANK review fails without writer fallback" '[ ! -f "$HUB/review-prompt" ] && grep -q "Review: failed" "$HUB/body"'
+done
+unset BLANK FIX_DO
 export REVIEW_EXIT=1
 for failure in failed missing empty; do
   [ "$failure" != empty ] || REVIEW_AGENT=
