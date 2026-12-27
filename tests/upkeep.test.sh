@@ -1,5 +1,6 @@
 #!/bin/sh
 # Tests scripts/upkeep.sh against a local remote, with a gh and an agent that only pretend.
+unset REVIEW_AGENT
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
@@ -11,7 +12,7 @@ perl -e 'print "unrelated-fixture-data\n" x 4096' >unrelated.txt
 echo optional-snippet-fixture >SNIPPETS.md
 cleanup_marker="project-cleanup-$$"
 printf '\n%s\n' "$cleanup_marker" >>.agents/cleanup.md
-echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" ] && { [ -z "$CHECK_LOG" ] || echo run >>"$CHECK_LOG"; }' >scripts/check.sh; git add .; git commit -qm base; git push -q origin trunk; git remote set-head origin -a >/dev/null
+echo '[ ! -f red ] && [ -z "$AGENT$REVIEW_AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" ] && { [ -z "$CHECK_LOG" ] || echo run >>"$CHECK_LOG"; }' >scripts/check.sh; git add .; git commit -qm base; git push -q origin trunk; git remote set-head origin -a >/dev/null
 
 # gh: issues/<n> holds title and body, issues/<n>.comments one JSON list, open/<branch> an open pull request
 cat >"$tmp/bin/gh" <<'G'
@@ -356,6 +357,25 @@ rm -f "$HUB/review-prompt"; run 'echo "Say nothing" >.agents/review.md; echo x >
 want "a branch cannot rewrite its own second-look prompt" "grep -q 'fresh eyes' '$HUB/review-prompt' && ! grep -q 'Say nothing' '$HUB/review-prompt'"
 rm -f "$HUB/review-prompt"; run 'rm .agents/review.md; echo x >fee' cleanup
 want "a branch cannot turn off its own second look" "grep -q 'Found: line 3' '$HUB/body' && grep -q 'fresh eyes' '$HUB/review-prompt'"
+cat >"$tmp/bin/reviewer" <<'R'
+#!/bin/sh
+case "$1" in *"git diff "*) echo review >>"$HUB/routes" ;; *) exit 2 ;; esac
+if [ -f fixed ]; then echo "Nothing found"; else echo "Important: bug"; fi
+exit "${REVIEW_EXIT:-0}"
+R
+export REVIEW_AGENT="sh $tmp/bin/reviewer" FIX_DO='echo fix >>"$HUB/routes"; touch fixed'
+run 'echo writer >"$HUB/routes"; touch fee' cleanup
+want "only reviews use the configured command, including the follow-up" 'test "$(paste -sd " " "$HUB/routes")" = "writer review fix review" && grep -q "Review: clean" "$HUB/body"'
+unset FIX_DO
+export REVIEW_EXIT=1
+for failure in failed missing empty; do
+  [ "$failure" != empty ] || REVIEW_AGENT=
+  [ "$failure" != missing ] || REVIEW_AGENT=$tmp/bin/missing
+  rm -f "$HUB/review-prompt"
+  run 'touch fee' cleanup
+  want "$failure reviewer reports failure without writer fallback" '[ ! -f "$HUB/review-prompt" ] && grep -q "Review: failed" "$HUB/body" && recorded "cleanup  opened failed none"'
+done
+unset REVIEW_AGENT REVIEW_EXIT
 export LOOK_FAIL=1; run 'echo x >fee' cleanup; unset LOOK_FAIL
 want "a failed second look saves its stderr" "[ \$code = 0 ] && has 'saved to \.git/upkeep-last' && grep -q 'nobody has looked' '$HUB/body' && grep -q 'review broke' .git/upkeep-last/look.err"
 want "it says that an agent wrote it, and what ran" "grep -q '^An agent wrote.*pushed: scripts/check.sh\. No person' '$HUB/body'"
@@ -569,7 +589,7 @@ want "disabled review opening shows checks, revision, zero repairs and disabled 
 rm -f "$HUB/bytes" "$HUB"/input.*
 git rm -qf scripts/try.sh; git commit -qm "No try"; git push -q origin trunk
 
-echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" ] && { for f in *.test.sh; do [ ! -f "$f" ] || sh "$f" || exit 1; done; }' >scripts/check.sh
+echo '[ ! -f red ] && [ -z "$AGENT$REVIEW_AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" ] && { for f in *.test.sh; do [ ! -f "$f" ] || sh "$f" || exit 1; done; }' >scripts/check.sh
 git commit -qam 'run test files'; git push -q origin trunk
 run 'echo "exit 0" >tautology.test.sh; echo "Add tautology test"' cleanup
 want "a changed test that passes on the base commit is warned in the body" "[ \$code = 0 ] && [ -f '$HUB/body' ] && grep -q 'also passed on the base commit' '$HUB/body'"
@@ -578,8 +598,8 @@ want "also one that is called test_ in any language" "grep -q 'also passed on th
 run 'echo "[ -f impl ]" >real.test.sh; echo x >impl; echo "Add feature with test"' cleanup
 want "a changed test that fails on the base commit has no warning" "[ \$code = 0 ] && [ -f '$HUB/body' ] && ! grep -q 'also passed on the base commit' '$HUB/body'"
 
-echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" ] && { for f in *.test.sh; do [ ! -f "$f" ] || sh "$f" || { [ -z "$CHECK_LOG" ] || echo fail >>"$CHECK_LOG"; exit 1; }; done; [ -z "$CHECK_LOG" ] || echo pass >>"$CHECK_LOG"; }' >scripts/check.sh
-echo '[ -z "$AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" ] && [ "$(cat fee 2>/dev/null)" = 5 ] && { [ -z "$TRY_LOG" ] || echo pass >>"$TRY_LOG"; }' >scripts/try.sh
+echo '[ ! -f red ] && [ -z "$AGENT$REVIEW_AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" ] && { for f in *.test.sh; do [ ! -f "$f" ] || sh "$f" || { [ -z "$CHECK_LOG" ] || echo fail >>"$CHECK_LOG"; exit 1; }; done; [ -z "$CHECK_LOG" ] || echo pass >>"$CHECK_LOG"; }' >scripts/check.sh
+echo '[ -z "$AGENT$REVIEW_AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" ] && [ "$(cat fee 2>/dev/null)" = 5 ] && { [ -z "$TRY_LOG" ] || echo pass >>"$TRY_LOG"; }' >scripts/try.sh
 git add scripts/check.sh scripts/try.sh; git commit -qm 'trace check and try'; git push -q origin trunk
 roles() { [ "$(paste -sd ' ' "$HUB/roles")" = "$1" ]; }
 trace_reset() { rm -f "$HUB"/input.* "$CHECK_LOG" "$TRY_LOG"; : >"$HUB/bytes"; : >"$HUB/roles"; }
@@ -610,7 +630,7 @@ want "injected redundant planning call is caught even when outcome passes" "[ \$
 unset LOOK_OUT CHECK_LOG TRY_LOG
 rm -f "$HUB/bytes" "$HUB/roles" "$HUB"/input.* "$HUB/check-runs" "$HUB/try-runs"
 git rm -qf .agents/review.md scripts/try.sh
-echo '[ ! -f red ] && [ -z "$AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" ]' >scripts/check.sh
+echo '[ ! -f red ] && [ -z "$AGENT$REVIEW_AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" ]' >scripts/check.sh
 git commit -qam 'restore check.sh'; git push -q origin trunk
 
 echo "7 upkeep/cleanup" >"$HUB/red"; was=$(git -C "$tmp/remote.git" rev-parse upkeep/cleanup)

@@ -21,6 +21,7 @@ request for the same job is still open, it does nothing. If the agent has a ques
 ticket, it becomes a comment, and the ticket waits for your answer. An epic becomes sub-issues,
 each blocked by the one before. A ticket with sub-issues or an open blocker is left out.
 Needs git and a signed-in gh. LIMIT=3600 seconds. DRY=1 opens nothing and needs no gh.
+REVIEW_AGENT overrides AGENT for reviews only. Command separation alone provides no sandbox.
 AGENT_BUDGET_SECONDS=5400 is the most that all agents of one job may take together.
 EOF
   exit 2
@@ -101,6 +102,11 @@ run_agent() {
   [ "$code" != 124 ] || [ "$alone" != "$left" ] || code=125
   return $code
 }
+run_review() {
+  [ "${REVIEW_AGENT+set}" ] || { run_agent "$1"; return; }
+  [ -n "$REVIEW_AGENT" ] || { echo "REVIEW_AGENT is empty" >&2; return 127; }
+  AGENT=$REVIEW_AGENT run_agent "$1"
+}
 export GIT_TERMINAL_PROMPT=0
 repair="Repair the red check"
 address="Address review comments"
@@ -127,7 +133,7 @@ run_checks() {
   for s in check try; do
     [ -f scripts/$s.sh ] || continue
     # The check of a project must not see the settings of this script
-    if ! (seconds=${CHECK_LIMIT:-600}; unset AGENT DRY LIMIT AGENT_BUDGET_SECONDS; perl "$here/limit" "$seconds" sh scripts/$s.sh) >"$tmp/check" 2>&1 </dev/null; then
+    if ! (seconds=${CHECK_LIMIT:-600}; unset AGENT REVIEW_AGENT DRY LIMIT AGENT_BUDGET_SECONDS; perl "$here/limit" "$seconds" sh scripts/$s.sh) >"$tmp/check" 2>&1 </dev/null; then
       echo "scripts/$s.sh is red:"; tail -n 15 "$tmp/check"; save; return 1
     fi
     ran="$ran${ran:+ and }scripts/$s.sh"
@@ -734,7 +740,7 @@ if review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n
 The change: git diff $from $green
 What it is for: $title$intent$earlier"
     printf '\n## Second look\n\n' >"$tmp/look"
-    run_agent "$look" >>"$tmp/look" 2>"$tmp/look.err"
+    run_review "$look" >>"$tmp/look" 2>"$tmp/look.err"
     code=$?
     git reset -q --hard "$green" && git clean -fdq || exit 1
     if [ "$code" != 0 ]; then
@@ -805,7 +811,7 @@ if [ -s "$tmp/tests" ] && [ -f scripts/check.sh ]; then
   while IFS= read -r f; do
     mkdir -p "$tmp/base/$(dirname "$f")" && cp -p "$tmp/w/$f" "$tmp/base/$f" || exit 2
   done <"$tmp/tests"
-  if (cd "$tmp/base" && seconds=${CHECK_LIMIT:-600} && unset AGENT DRY LIMIT AGENT_BUDGET_SECONDS && perl "$here/limit" "$seconds" sh scripts/check.sh) >/dev/null 2>&1 </dev/null; then
+  if (cd "$tmp/base" && seconds=${CHECK_LIMIT:-600} && unset AGENT REVIEW_AGENT DRY LIMIT AGENT_BUDGET_SECONDS && perl "$here/limit" "$seconds" sh scripts/check.sh) >/dev/null 2>&1 </dev/null; then
     said="$said
 
 Tests changed, but scripts/check.sh also passed on the base commit without the code change."
