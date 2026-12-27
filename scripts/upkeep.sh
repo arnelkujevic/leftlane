@@ -492,8 +492,8 @@ red_here() {
 # Serialize PID comparison and replacement, including when two workers find a dead owner.
 ticket_lock() {
   perl -MFcntl=:flock -MErrno=ESRCH -e '
-    my ($path, $self, $action) = @ARGV;
-    open my $guard, ">>", "$path.guard" or die $!;
+    my ($path, $self, $action, $guard_path) = @ARGV;
+    open my $guard, ">>", $guard_path or die $!;
     flock $guard, LOCK_EX or die $!;
     if (-e $path || -l $path) {
       my $help = "inspect $path and remove it only after confirming no worker owns it\n";
@@ -515,7 +515,7 @@ ticket_lock() {
     print $new "$self\n";
     close $new or die $!;
     rename "$path.$self", $path or die $!;
-  ' "$1" "$$" "$2"
+  ' "$1" "$$" "$2" "$git_dir/upkeep-pid-guard"
 }
 open_draft() {
   gh pr create --draft --head "$branch" --title "$title" --body-file "$tmp/body" || exit 1
