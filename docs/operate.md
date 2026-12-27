@@ -86,6 +86,10 @@ An open pull request keeps the ticket out of the queue. Once eligible, a pending
 the full pull request history for that branch. A matching revision, even on a closed pull request, clears the
 receipt without another push or draft. Otherwise the saved body can be used to finish the original push.
 
+If either run uses `STRICT_PATHS=1`, the retry checks the saved base and pushed revision against the current
+ticket exclusions. A refusal leaves the receipt in place. Older receipts without a base require manual
+inspection in strict mode.
+
 On exit 2, inspect the reported `upkeep-draft-40` file, the remote branch and its pull requests.
 If the lookup failed, restore access and rerun. Keep the receipt until you have reconciled any missing or changed
 branch and verified whether the draft was accepted. Move it aside only if a fresh push is intended.

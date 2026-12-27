@@ -174,6 +174,31 @@ run 'exit 1' ticket 40
 want "an open draft appearing during recovery is recognized by revision" \
   '[ "$code" = 0 ] && has "#81" && [ ! -f "$pending" ] && [ ! -f "$HUB/prompt" ] && [ ! -f "$HUB/created" ]'
 rm "$HUB/history"
+export INTERRUPT=push STRICT_PATHS=1
+run 'echo scoped >result.txt' ticket 40
+unset INTERRUPT
+tip=$(git -C "$tmp/remote.git" rev-parse ticket/40)
+cp "$pending" "$tmp/scoped"
+# The default branch can move between the push and the retry.
+git -C "$tmp/remote.git" update-ref refs/heads/trunk "$tip"
+printf 'Recover\n### Do not touch\n- `result.txt`\n' >"$HUB/issues/40"
+awk 'NR == 1 {print $1, $2; next} {print}' "$tmp/scoped" >"$pending"
+run 'exit 1' ticket 40
+want "strict mode cannot guess the base of a legacy receipt" \
+  '[ "$code" = 2 ] && has "inspect.*upkeep-draft-40" && [ -f "$pending" ] && [ ! -f "$HUB/created" ] && [ ! -f "$HUB/prompt" ]'
+for mode in current saved; do
+  cp "$tmp/scoped" "$pending"
+  run 'exit 1' ticket 40
+  want "$mode strict mode rechecks the original diff against today's exclusions" \
+    '[ "$code" = 1 ] && has "Refused.*result.txt" && cmp -s "$tmp/scoped" "$pending" && [ ! -f "$HUB/prompt" ] && [ ! -f "$HUB/created" ]'
+  unset STRICT_PATHS
+done
+git -C "$tmp/remote.git" update-ref refs/heads/trunk "$(git rev-parse trunk)"
+printf 'Recover\nWrite once\n' >"$HUB/issues/40"
+cp "$tmp/scoped" "$pending"
+run 'exit 1' ticket 40
+want "lifting the exclusion finishes the same push without another writer" \
+  '[ "$code" = 0 ] && [ ! -e "$pending" ] && [ ! -f "$HUB/prompt" ] && [ -f "$HUB/created" ] && [ "$(wc -l <"$HUB/updates")" -eq 4 ] && [ "$(wc -l <"$HUB/drafts")" -eq 3 ]'
 git worktree remove --force "$tmp/other"
 rm "$tmp/remote.git/hooks/post-receive"
 git push -q origin --delete ticket/40

@@ -580,6 +580,42 @@ ticket_lock() {
     rename "$path.$self", $path or die $!;
   ' "$1" "$$" "$2" "$git_dir/upkeep-pid-guard"
 }
+check_paths() {
+  [ -n "$issue" ] && [ -s "$tmp/issue-body" ] || return 0
+  git diff --no-renames --name-only -z "$1" "$2" >"$tmp/changed-paths" || exit 1
+  touched=$(perl -e '
+    my $body = shift;
+    open my $fh, "<", $body or die $!;
+    my ($in, @paths);
+    while (<$fh>) {
+      if (/^### Do not touch\s*$/) { $in = 1; next }
+      last if $in && /^### /;
+      next unless $in;
+      push @paths, $1 if /^\s*[-*]\s+([^\s`]*\.[^\s`]*)/;
+      push @paths, $1 while /`([^`]+)`/g;
+      s/`[^`]*`/ /g;
+      push @paths, $1 while /(?:^|[\s(,])([^\s(,;)]*\/[^\s(,;)]*)/g;
+    }
+    close $fh;
+    @paths = grep { $_ ne "" } map { s/[.,;:)]+$//; s/^\.\///; s/\/+$//; $_ } @paths;
+    exit 0 unless @paths;
+    for (@paths) { $_ = quotemeta; s/\\\*/[^\/]*/g; s/\\\?/[^\/]/g }
+    my @hit;
+    $/ = "\0";
+    while (my $f = <STDIN>) {
+      chomp $f;
+      push @hit, $f if grep { $f =~ m{^$_(?:/|$)} } @paths;
+    }
+    print join(" ", @hit);
+  ' "$tmp/issue-body" <"$tmp/changed-paths") || exit 1
+  if [ "$STRICT_PATHS" = 1 ] && [ -n "$touched" ]; then
+    printf 'Refused changes to Do not touch paths: %s\n' "$touched" >&2
+    exit 1
+  fi
+  [ -z "$touched" ] || said="$said
+
+The ticket says not to touch this, but it changed: $touched"
+}
 recovery_stop() {
   echo "inspect $pending and origin/$branch; move $pending aside only after confirming a fresh push is intended, then run sh scripts/upkeep.sh ticket $issue" >&2
   exit 2
@@ -771,13 +807,19 @@ if [ -n "$lock" ]; then
     # Compare against origin itself. A deleted branch can leave a stale tracking ref.
     tip=$(git ls-remote --refs origin "refs/heads/$branch") || recovery_stop
     tip=$(printf '%s' "$tip" | cut -f1)
-    read -r old revision <"$pending"
+    read -r old revision base saved_strict <"$pending"
     if [ -n "$revision" ] && [ "$tip" = "$revision" ]; then
       published=$(published_draft) || { echo "cannot reconcile pull requests for $branch" >&2; recovery_stop; }
       if [ "$published" != none ]; then
         echo "$branch at $revision already published as #$published"
         rm -f "$pending" || exit 2
         exit 0
+      fi
+      # The default branch and the exclusions can both move while the draft is pending.
+      if [ "$STRICT_PATHS" = 1 ] || [ "$saved_strict" = 1 ]; then
+        printf '%s\n' "$base" | grep -Eq '^[0-9a-f]{40}([0-9a-f]{24})?$' &&
+          git merge-base --is-ancestor "$base" "$revision" || recovery_stop
+        STRICT_PATHS=1 check_paths "$base" "$revision"
       fi
       sed '1d' "$pending" >"$tmp/body" && [ -s "$tmp/body" ] || recovery_stop
       open_draft
@@ -953,41 +995,7 @@ gate=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | 
 [ -z "$gate" ] || said="$said
 
 It changes what decides what passes, read this first: $gate"
-if [ -n "$issue" ] && [ -s "$tmp/issue-body" ]; then
-  git diff --no-renames --name-only -z "$from" HEAD >"$tmp/changed-paths" || exit 1
-  touched=$(perl -e '
-    my $body = shift;
-    open my $fh, "<", $body or die $!;
-    my ($in, @paths);
-    while (<$fh>) {
-      if (/^### Do not touch\s*$/) { $in = 1; next }
-      last if $in && /^### /;
-      next unless $in;
-      push @paths, $1 if /^\s*[-*]\s+([^\s`]*\.[^\s`]*)/;
-      push @paths, $1 while /`([^`]+)`/g;
-      s/`[^`]*`/ /g;
-      push @paths, $1 while /(?:^|[\s(,])([^\s(,;)]*\/[^\s(,;)]*)/g;
-    }
-    close $fh;
-    @paths = grep { $_ ne "" } map { s/[.,;:)]+$//; s/^\.\///; s/\/+$//; $_ } @paths;
-    exit 0 unless @paths;
-    for (@paths) { $_ = quotemeta; s/\\\*/[^\/]*/g; s/\\\?/[^\/]/g }
-    my @hit;
-    $/ = "\0";
-    while (my $f = <STDIN>) {
-      chomp $f;
-      push @hit, $f if grep { $f =~ m{^$_(?:/|$)} } @paths;
-    }
-    print join(" ", @hit);
-  ' "$tmp/issue-body" <"$tmp/changed-paths") || exit 1
-  if [ "$STRICT_PATHS" = 1 ] && [ -n "$touched" ]; then
-    printf 'Refused changes to Do not touch paths: %s\n' "$touched" >&2
-    exit 1
-  fi
-  [ -z "$touched" ] || said="$said
-
-The ticket says not to touch this, but it changed: $touched"
-fi
+check_paths "$from" HEAD
 [ -z "$DRY" ] || { outcome=nothing; echo "would open a pull request:"; git diff --stat "$from" HEAD; cat "$tmp/look"; exit 0; }
 write_body() {
   printf '%s\n' "$said"
@@ -1005,7 +1013,8 @@ fi
 write_body "$closes" >"$tmp/body" || exit 2
 if [ -n "$lock" ]; then
   revision=$(git rev-parse HEAD) || exit 2
-  (umask 077; { echo "$previous $revision" && cat "$tmp/body"; } >"$pending.$$") &&
+  strict=0; [ "$STRICT_PATHS" != 1 ] || strict=1
+  (umask 077; { echo "$previous $revision $from $strict" && cat "$tmp/body"; } >"$pending.$$") &&
     mv "$pending.$$" "$pending" || exit 2
   git push -q "--force-with-lease=refs/heads/$branch:${previous%-}" origin "HEAD:refs/heads/$branch" || exit 1
 else
