@@ -837,7 +837,7 @@ if [ -n "$issue" ] && [ -s "$tmp/issue-body" ]; then
     exit 0 unless @paths;
     for (@paths) { $_ = quotemeta; s/\\\*/[^\/]*/g; s/\\\?/[^\/]/g }
     my @hit;
-    local $/ = "\0";
+    $/ = "\0";
     while (my $f = <STDIN>) {
       chomp $f;
       push @hit, $f if grep { $f =~ m{^$_(?:/|$)} } @paths;
