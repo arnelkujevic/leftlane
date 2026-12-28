@@ -189,4 +189,11 @@ want "check.sh parity catches gate regex drift" '[ $code != 0 ] && printf "%s" "
 want "check.sh parity catches TESTS regex drift" '[ $code != 0 ] && printf "%s" "$a" | grep -q "TESTS regex differs"'
 want "check.sh parity catches missing opencode deny rule" '[ $code != 0 ] && printf "%s" "$a" | grep -q "git clean \*"'
 want "check.sh external_refs catches external URL" '[ $code != 0 ] && printf "%s" "$a" | grep -q "https://example.com/tool"'
+
+# verify.sh compares a project with this file, so it cannot see a rule that is missing here. check.sh parity covers opencode.json
+for r in 'clean *' 'checkout -- .' 'restore .' 'stash drop *' 'stash clear*'; do
+  for g in git 'git -C *'; do
+    want ".claude/settings.json denies: $g $r" 'jq -e --arg r "Bash($g $r)" ".permissions.deny | index(\$r)" "$here/.claude/settings.json" >/dev/null'
+  done
+done
 exit $bad
