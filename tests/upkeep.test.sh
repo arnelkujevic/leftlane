@@ -784,6 +784,11 @@ want "a changed test that fails on the base commit has no warning" "[ \$code = 0
 echo '[ ! -f red ] && [ -z "$AGENT$REVIEW_AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" ] && { for f in *.test.sh; do [ ! -f "$f" ] || sh "$f" || { [ -z "$CHECK_LOG" ] || echo fail >>"$CHECK_LOG"; exit 1; }; done; [ -z "$CHECK_LOG" ] || echo pass >>"$CHECK_LOG"; }' >scripts/check.sh
 echo '[ -z "$AGENT$REVIEW_AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" ] && [ "$(cat fee 2>/dev/null)" = 5 ] && { [ -z "$TRY_LOG" ] || echo pass >>"$TRY_LOG"; }' >scripts/try.sh
 git add scripts/check.sh scripts/try.sh; git commit -qm 'trace check and try'; git push -q origin trunk
+prior_cleanup=$(git ls-remote origin refs/heads/upkeep/cleanup)
+for damage in 'mv scripts/check.sh disabled' ': >scripts/check.sh' 'mv scripts/try.sh disabled' 'mv scripts/try.sh saved; ln -s ../saved scripts/try.sh'; do
+  run "echo 5 >fee; $damage" cleanup
+  want "no push or draft after $damage" '[ "$code" = 1 ] && has "Restore scripts/" && recorded "cleanup  red off none" && [ ! -f "$HUB/created" ] && [ "$(git ls-remote origin refs/heads/upkeep/cleanup)" = "$prior_cleanup" ]'
+done
 roles() { [ "$(paste -sd ' ' "$HUB/roles")" = "$1" ]; }
 trace_reset() { rm -f "$HUB"/input.* "$CHECK_LOG" "$TRY_LOG"; : >"$HUB/bytes"; : >"$HUB/roles"; }
 routine_do='cat <<\EOF >fee.test.sh

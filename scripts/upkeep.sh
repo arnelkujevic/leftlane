@@ -188,7 +188,18 @@ check_secrets() {
 run_checks() {
   ran=''
   for s in check try; do
-    [ -f scripts/$s.sh ] || continue
+    # Projects without a smoke test can omit it. A change cannot drop an existing one.
+    if [ "$s" = try ] && [ ! -e scripts/try.sh ] && [ ! -L scripts/try.sh ]; then
+      installed=$(git ls-tree --name-only "refs/remotes/$main" -- scripts/try.sh) || return 1
+      if [ -z "$installed" ] && [ "$start" != "$main" ]; then
+        installed=$(git ls-tree --name-only "$from" -- scripts/try.sh) || return 1
+      fi
+      [ -n "$installed" ] || continue
+    fi
+    if [ -L scripts ] || [ -L "scripts/$s.sh" ] || [ ! -f "scripts/$s.sh" ] || [ ! -s "scripts/$s.sh" ]; then
+      echo "Restore scripts/$s.sh as a nonempty regular file before publishing." >"$tmp/check"
+      cat "$tmp/check"; save; return 1
+    fi
     # The check of a project must not see the settings of this script
     if ! (seconds=${CHECK_LIMIT:-600}; unset AGENT REVIEW_AGENT REVIEW_ISOLATION DRY LIMIT AGENT_BUDGET_SECONDS; perl "$here/limit" "$seconds" sh scripts/$s.sh) >"$tmp/check" 2>&1 </dev/null; then
       echo "scripts/$s.sh is red:"; tail -n 15 "$tmp/check"; save; return 1
