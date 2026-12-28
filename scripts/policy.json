@@ -1,0 +1,74 @@
+{
+  "files": [
+    "scripts/check.sh",
+    "scripts/try.sh",
+    "scripts/stop.sh",
+    "scripts/limit",
+    "scripts/agent",
+    "scripts/land.sh",
+    "scripts/upkeep.sh",
+    "opencode.json",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "CODEOWNERS",
+    "docs/CODEOWNERS",
+    "REVIEW.md",
+    "scripts/policy.json",
+    "scripts/render-policy.sh"
+  ],
+  "directories": [
+    ".github",
+    ".githooks",
+    ".agents",
+    ".claude",
+    ".codex",
+    ".gemini"
+  ],
+  "tests": "(^|/)(tests?|__tests__|spec)/|[._-](test|spec)s?[.][a-z]+$|(^|/)test_[^/]*[.][a-z]+$|Tests?[.](cs|fs|vb)$",
+  "key": "(gh[opsur]_|github_pat_|sk-ant-|sk-proj-|AKIA|xox[bp]-)[A-Za-z0-9_-]{16}|-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----(?!\\0)",
+  "deny": [
+    "git *--no-verify*",
+    "git commit -n",
+    "git commit -n *",
+    "git commit -nm *",
+    "git commit -anm *",
+    "git commit * -n",
+    "git commit -na*",
+    "git commit -a -n *",
+    "git * --hard*",
+    {
+      "git": [
+        "clean *",
+        "checkout -- .",
+        "restore .",
+        "stash drop *",
+        "stash clear*"
+      ]
+    },
+    "gh pr merge*",
+    "gh api */merge*",
+    "gh api *mergePullRequest*",
+    "sh scripts/land.sh*",
+    "bash scripts/land.sh*",
+    "scripts/land.sh*",
+    "./scripts/land.sh*",
+    "git push --force",
+    "git push --force *",
+    "git push * --force",
+    "git push * --force *",
+    "git push * +*",
+    "git push -f",
+    "git push -f *",
+    "git push * -f",
+    "git push * -f *"
+  ],
+  "seconds": {
+    "suite": 240,
+    "stop": 300,
+    "hook": 600,
+    "check": 600,
+    "agent": 3600,
+    "checks": 1800,
+    "ci": 600
+  }
+}

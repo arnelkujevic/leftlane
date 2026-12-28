@@ -53,6 +53,8 @@ pr 10 scripts/check.sh true
 pr 24 AGENTS.md "new rule"
 pr 25 docs/CODEOWNERS "* @other"
 pr 27 REVIEW.md "review rules"
+pr 34 scripts/policy.json "{}"
+pr 35 scripts/render-policy.sh "exit 0"
 pr 11 h 1; touch "$GH/11/moves"
 pr 12 i 1; echo CHANGES_REQUESTED >"$GH/12/review"
 pr 13 j 1; echo b1 >"$GH/13/base"
@@ -100,10 +102,12 @@ want "a test in another language is merged" "merged 32"
 want "a test that became a link is left" "! merged 33 && has '#33: takes tests away.*tests/three.sh'"
 want "an emptied test is left" "! merged 29 && has '#29: takes tests away.*tests/one.sh'"
 want "a test with another ending is left" "! merged 30 && has '#30: takes tests away.*tests/three.sh'"
-out=$(sh "$here/scripts/land.sh" 24 25 27 2>&1)
+out=$(sh "$here/scripts/land.sh" 24 25 27 34 35 2>&1)
 want "a changed AGENTS.md is left" "! merged 24 && has '#24: changes what decides.*AGENTS.md'"
 want "a changed CODEOWNERS is left" "! merged 25 && has '#25: changes what decides.*docs/CODEOWNERS'"
 want "a changed REVIEW.md is left" "! merged 27 && has '#27: changes what decides.*REVIEW.md'"
+want "the policy source is left" "! merged 34 && has '#34: changes what decides.*scripts/policy.json'"
+want "the policy renderer is left" "! merged 35 && has '#35: changes what decides.*scripts/render-policy.sh'"
 pr 17 hang 1; pr 18 m 1; touch "$GH/18/slow"; pr 19 n 1
 out=$(LIMIT=2 CHECKS=2 sh "$here/scripts/land.sh" 17 18 19 2>&1)
 want "a check that hangs is ended and left" "! merged 17 && has '#17: scripts/check.sh did not finish'"
