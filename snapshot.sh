@@ -14,12 +14,35 @@ EOF
 [ -n "$1" ] || usage
 project=$(cd "$1" && pwd) && cd "$(dirname "$0")" || exit 2
 [ -d "$project/.agents" ] || { echo "no .agents in $project, copy the files first"; exit 2; }
-{
-  echo "Leftlane $(cat VERSION)"
-  for f in scripts/limit scripts/stop.sh scripts/agent scripts/land.sh scripts/upkeep.sh .githooks/* .agents/*.md \
-    .github/PULL_REQUEST_TEMPLATE.md \
-    .github/ISSUE_TEMPLATE/task.yml .github/ISSUE_TEMPLATE/bug.yml .github/ISSUE_TEMPLATE/epic.yml \
-    .claude/settings.json .codex/config.toml .codex/hooks.json .codex/rules/* .gemini/settings.json opencode.json; do
-    [ ! -f "$project/$f" ] || echo "$(git hash-object --no-filters "$f") $f"
-  done
-} >"$project/.agents/installed"
+set --
+for f in scripts/limit scripts/stop.sh scripts/agent scripts/land.sh scripts/upkeep.sh .githooks/* .agents/*.md \
+  .github/PULL_REQUEST_TEMPLATE.md \
+  .github/ISSUE_TEMPLATE/task.yml .github/ISSUE_TEMPLATE/bug.yml .github/ISSUE_TEMPLATE/epic.yml \
+  .claude/settings.json .codex/config.toml .codex/hooks.json .codex/rules/* .gemini/settings.json opencode.json; do
+  [ ! -f "$project/$f" ] || set -- "$@" "$f"
+done
+
+manifest() {
+  version=$(cat VERSION) && [ -n "$version" ] && printf 'Leftlane %s\n' "$version" || return 1
+  [ "$#" -gt 0 ] || return 0
+  hashes=$(git hash-object --no-filters -- "$@") || return 1
+  {
+    for f do
+      IFS= read -r hash || return 1
+      case $hash in *[!0-9a-f]*) return 1 ;; esac
+      case ${#hash} in 40|64) ;; *) return 1 ;; esac
+      printf '%s %s\n' "$hash" "$f" || return 1
+    done
+    ! IFS= read -r extra
+  } <<EOF
+$hashes
+EOF
+}
+
+list=$project/.agents/installed
+[ ! -d "$list" ] || exit 1
+tmp=$(mktemp "$list.XXXXXXXX") || exit 1
+trap 'rm -f "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+manifest "$@" >"$tmp" || { echo "cannot build $list, check the kit files and Git" >&2; exit 1; }
+mv -f "$tmp" "$list"

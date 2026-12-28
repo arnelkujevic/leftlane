@@ -15,6 +15,48 @@ want() { if eval "$2"; then echo "ok    $1"; else echo "WRONG $1"; cat "$tmp/out
 mkdir "$tmp/old"; git -C "$here" archive "$old" | tar -xf - -C "$tmp/old"
 kit=$tmp/new; mkdir "$kit"
 (cd "$here" && cp -Rp VERSION update.sh snapshot.sh scripts .githooks .agents .github .claude .codex .gemini opencode.json "$kit/")
+
+# A failed hash must not turn a partial list into the baseline for the next update.
+project="$tmp/project with spaces"
+mkdir -p "$project/.agents" "$tmp/hash-bin"
+cat >"$tmp/hash-bin/git" <<'G'
+#!/bin/sh
+if [ "$1" = hash-object ]; then
+  echo run >>"$calls"
+  case $fault in
+    fail) exit 1 ;;
+    short) exit 0 ;;
+    invalid) echo broken; exit 0 ;;
+    extra) "$real_git" "$@" && echo extra; exit ;;
+  esac
+fi
+exec "$real_git" "$@"
+G
+chmod +x "$tmp/hash-bin/git"
+real_git=$(command -v git) calls=$tmp/hashes
+export real_git calls
+snapshot() {
+  : >"$calls"
+  PATH="$tmp/hash-bin:$PATH" fault=$1 sh "$kit/snapshot.sh" "$project" >"$tmp/out" 2>&1
+  code=$?
+}
+list=$project/.agents/installed
+echo "Leftlane $(cat "$kit/VERSION")" >"$tmp/expected"
+snapshot ok
+want "empty installation needs no hashes" '[ "$code" = 0 ] && [ ! -s "$calls" ] && cmp -s "$list" "$tmp/expected"'
+mkdir "$project/scripts"; echo edited >"$project/scripts/agent"
+echo "$(git hash-object --no-filters "$kit/scripts/agent") scripts/agent" >>"$tmp/expected"
+snapshot ok
+want "one edited file records the kit hash" '[ "$code" = 0 ] && cmp -s "$list" "$tmp/expected"'
+for fault in fail short invalid extra; do
+  cp "$tmp/expected" "$list"
+  snapshot "$fault"
+  want "hash output $fault preserves the previous list" '[ "$code" != 0 ] && cmp -s "$list" "$tmp/expected" && [ -z "$(find "$project/.agents" -name "installed.*")" ]'
+done
+cp -Rp "$kit/." "$project/"
+snapshot ok
+want "one hash batch for a full installation" '[ "$code" = 0 ] && [ "$(wc -l <"$calls")" -eq 1 ] && [ "$(wc -l <"$list")" -gt 2 ]'
+
 # The commands of UPGRADE.md, as they stand there, in a shell of their own
 page() { awk -v s="## $1" '/^## / {on = $0 == s} on && /^```/ {f = !f; next} on && f' "$here/docs/upgrade.md" | K=$kit perl -pe 's/<kit>/$ENV{K}/g'; }
 page "Update" >"$tmp/update"; page "Rollback" >"$tmp/undo"
