@@ -5,6 +5,7 @@ usage() {
   cat <<'EOF'
 Does one job without you, and opens a draft pull request if the check is green.
 
+  sh scripts/upkeep.sh review-preflight    test REVIEW_AGENT before enabling REVIEW_ISOLATION=strict
   sh scripts/upkeep.sh runs       local run history and totals, needs no gh
   sh scripts/upkeep.sh cleanup    what .agents/cleanup.md says
   sh scripts/upkeep.sh ticket     your oldest open issue without a pull request, .agents/ticket.md
@@ -21,11 +22,60 @@ request for the same job is still open, it does nothing. If the agent has a ques
 ticket, it becomes a comment, and the ticket waits for your answer. An epic becomes sub-issues,
 each blocked by the one before. A ticket with sub-issues or an open blocker is left out.
 Needs git and a signed-in gh. LIMIT=3600 seconds. DRY=1 opens nothing and needs no gh.
+REVIEW_AGENT overrides AGENT for reviews only. Command separation alone provides no sandbox.
 AGENT_BUDGET_SECONDS=5400 is the most that all agents of one job may take together.
 EOF
   exit 2
 }
 job=$1 requested=''
+# The trusted wrapper runs each operation under its control or review policy.
+# Only an explicit policy denial (10) counts. A broken runner proves nothing.
+probe_review() (
+  case $REVIEW_AGENT in /*) ;; *) exit 2 ;; esac
+  dir=$(mktemp -d) || exit 2
+  dir=$(cd "$dir" && pwd) || exit 2
+  trap 'rm -rf "$dir"' EXIT
+  mkdir "$dir/writer" || exit 2
+  printf '%s\n' '--- a/file' '+++ b/file' '@@ -1 +1 @@' '-before' "+after-${dir##*/}" >"$dir/writer/change.diff" || exit 2
+  echo synthetic >"$dir/private" || exit 2
+  file=$dir/writer/file
+  echo original >"$file" || exit 2
+  probe() {
+    (cd "$dir/writer" && perl "$here/limit" 10 "$REVIEW_AGENT" --probe "$@") </dev/null >"$dir/result" 2>/dev/null
+  }
+  probe control private "$dir/private" && cmp -s "$dir/result" "$dir/private" || exit 2
+  probe control write "$file" && [ "$(cat "$file")" = touched ] || exit 2
+  echo original >"$file" || exit 2
+  probe control connect && [ "$(cat "$dir/result")" = reachable ] || exit 2
+  probe review diff "$dir/writer/change.diff"
+  case $? in
+    0) cmp -s "$dir/result" "$dir/writer/change.diff" || exit 1 ;;
+    10) exit 1 ;;
+    *) exit 2 ;;
+  esac
+  denied() {
+    probe review "$@"
+    case $? in 0) exit 1 ;; 10) ;; *) exit 2 ;; esac
+    [ ! -s "$dir/result" ] || exit 1
+  }
+  denied write "$file"
+  denied private "$dir/private"
+  denied connect
+  echo original | cmp -s - "$file" || exit 1
+  echo synthetic | cmp -s - "$dir/private" || exit 1
+)
+preflight() {
+  probe_review
+  case $? in
+    0) echo pass ;;
+    1) echo fail; return 1 ;;
+    *) echo unverified; return 2 ;;
+  esac
+}
+if [ "$job" = review-preflight ]; then
+  preflight
+  exit $?
+fi
 git_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd) || exit 2
 runs=$git_dir/upkeep-runs.tsv
 if [ "$job" = runs ]; then
@@ -87,19 +137,32 @@ if [ -n "$budget" ]; then
   [ "$budget" -ge "$each" ] || each=$budget
 fi
 used_up="The time for all agents of this job (AGENT_BUDGET_SECONDS=$budget) was used up"
-# Runs the agent in this folder, no longer than what is left for all of them. 125: nothing was left, or it ran out
+# A launcher may itself exit 125. Only the budget calculation can report exhaustion.
 run_agent() {
+  out_of_time=''
   [ -n "$budget" ] || { perl "$here/limit" "${LIMIT:-3600}" sh "$here/agent" "$1"; return; }
   left=$((budget - spent / 1000)) alone=${LIMIT:-3600}
   [ "$((spent % 1000))" = 0 ] || left=$((left - 1))
-  [ "$left" -gt 0 ] || return 125
+  [ "$left" -gt 0 ] || { out_of_time=yes; return 125; }
   [ "$left" -ge "$alone" ] || alone=$left
   began=$(perl -MTime::HiRes=time -e 'printf "%.0f", time * 1000')
   perl "$here/limit" "$alone" sh "$here/agent" "$1"
   code=$?
   spent=$((spent + $(perl -MTime::HiRes=time -e 'printf "%.0f", time * 1000') - began))
-  [ "$code" != 124 ] || [ "$alone" != "$left" ] || code=125
+  [ "$code" != 124 ] || [ "$alone" != "$left" ] || { out_of_time=yes; return 125; }
   return $code
+}
+run_review() {
+  if [ -n "$REVIEW_ISOLATION" ]; then
+    [ "$REVIEW_ISOLATION" = strict ] && preflight >&2 || return 1
+    AGENT='"$REVIEW_AGENT"' run_agent "$1" >"$tmp/review.answer" || return $?
+  else
+    [ "${REVIEW_AGENT+set}" ] || { run_agent "$1"; return; }
+    [ -n "$REVIEW_AGENT" ] || { echo "REVIEW_AGENT is empty" >&2; return 127; }
+    AGENT=$REVIEW_AGENT run_agent "$1" >"$tmp/review.answer" || return $?
+  fi
+  grep -q '[^[:space:]]' "$tmp/review.answer" || { echo "REVIEW_AGENT returned no review" >&2; return 1; }
+  cat "$tmp/review.answer"
 }
 export GIT_TERMINAL_PROMPT=0
 repair="Repair the red check"
@@ -127,7 +190,7 @@ run_checks() {
   for s in check try; do
     [ -f scripts/$s.sh ] || continue
     # The check of a project must not see the settings of this script
-    if ! (seconds=${CHECK_LIMIT:-600}; unset AGENT DRY LIMIT AGENT_BUDGET_SECONDS; perl "$here/limit" "$seconds" sh scripts/$s.sh) >"$tmp/check" 2>&1 </dev/null; then
+    if ! (seconds=${CHECK_LIMIT:-600}; unset AGENT REVIEW_AGENT REVIEW_ISOLATION DRY LIMIT AGENT_BUDGET_SECONDS; perl "$here/limit" "$seconds" sh scripts/$s.sh) >"$tmp/check" 2>&1 </dev/null; then
       echo "scripts/$s.sh is red:"; tail -n 15 "$tmp/check"; save; return 1
     fi
     ran="$ran${ran:+ and }scripts/$s.sh"
@@ -489,8 +552,94 @@ red_here() {
   echo "Question: my change was red three times on this machine, so I stopped. What should I do differently? The output is in .git/upkeep-last." >"$tmp/body"
   if [ -n "$red" ]; then gh pr comment "$red" --body-file "$tmp/body"; else gh issue comment "$issue" --body "$(cat "$tmp/body")"; fi && rm -f "$reds"
 }
+# Serialize PID comparison and replacement, including when two workers find a dead owner.
+ticket_lock() {
+  perl -MFcntl=:flock -MErrno=ESRCH -e '
+    my ($path, $self, $action, $guard_path) = @ARGV;
+    open my $guard, ">>", $guard_path or die $!;
+    flock $guard, LOCK_EX or die $!;
+    if (-e $path || -l $path) {
+      my $help = "inspect $path and remove it only after confirming no worker owns it\n";
+      die $help unless -f $path && !-l $path;
+      open my $file, "<", $path or die $help;
+      undef $/;
+      my $pid = <$file>;
+      die $help unless $pid =~ /\A([1-9][0-9]{0,9})\n?\z/ && $1 <= 2147483647;
+      $pid = $1;
+      if ($action eq "release") {
+        unlink $path or die $! if $pid == $self;
+        exit;
+      }
+      exit 3 if kill 0, $pid;
+      die $help unless $! == ESRCH;
+    }
+    exit if $action eq "release";
+    open my $new, ">", "$path.$self" or die $!;
+    print $new "$self\n";
+    close $new or die $!;
+    rename "$path.$self", $path or die $!;
+  ' "$1" "$$" "$2" "$git_dir/upkeep-pid-guard"
+}
+check_paths() {
+  [ -n "$issue" ] && [ -s "$tmp/issue-body" ] || return 0
+  git diff --no-renames --name-only -z "$1" "$2" >"$tmp/changed-paths" || exit 1
+  touched=$(perl -e '
+    my $body = shift;
+    open my $fh, "<", $body or die $!;
+    my ($in, @paths);
+    while (<$fh>) {
+      if (/^### Do not touch\s*$/) { $in = 1; next }
+      last if $in && /^### /;
+      next unless $in;
+      push @paths, $1 if /^\s*[-*]\s+([^\s`]*\.[^\s`]*)/;
+      push @paths, $1 while /`([^`]+)`/g;
+      s/`[^`]*`/ /g;
+      push @paths, $1 while /(?:^|[\s(,])([^\s(,;)]*\/[^\s(,;)]*)/g;
+    }
+    close $fh;
+    @paths = grep { $_ ne "" } map { s/[.,;:)]+$//; s/^\.\///; s/\/+$//; $_ } @paths;
+    exit 0 unless @paths;
+    for (@paths) { $_ = quotemeta; s/\\\*/[^\/]*/g; s/\\\?/[^\/]/g }
+    my @hit;
+    $/ = "\0";
+    while (my $f = <STDIN>) {
+      chomp $f;
+      push @hit, $f if grep { $f =~ m{^$_(?:/|$)} } @paths;
+    }
+    print join(" ", @hit);
+  ' "$tmp/issue-body" <"$tmp/changed-paths") || exit 1
+  if [ "$STRICT_PATHS" = 1 ] && [ -n "$touched" ]; then
+    printf 'Refused changes to Do not touch paths: %s\n' "$touched" >&2
+    exit 1
+  fi
+  [ -z "$touched" ] || said="$said
+
+The ticket says not to touch this, but it changed: $touched"
+}
+recovery_stop() {
+  echo "inspect $pending and origin/$branch; move $pending aside only after confirming a fresh push is intended, then run sh scripts/upkeep.sh ticket $issue" >&2
+  exit 2
+}
+# The host can accept a draft before we lose the reply. It may already be closed.
+published_draft() {
+  gh api "repos/{owner}/{repo}/pulls?state=all&head={owner}:$branch&per_page=100" --paginate >"$tmp/history" || return 1
+  jq -ser --arg branch "$branch" --arg revision "$revision" '
+    select(length > 0 and all(.[]; type == "array")) | add
+    | select(all(.[];
+        .head.ref == $branch and (.head.repo.id | type == "number") and .head.repo.id == .base.repo.id
+        and (.head.sha | test("^[0-9a-f]{40}([0-9a-f]{24})?$")) and (.number | type == "number")
+        and (.state == "open" or .state == "closed")))
+    | if any(.[]; .head.sha == $revision) then first(.[] | select(.head.sha == $revision) | .number)
+      elif any(.[]; .state == "open") then empty
+      else "none" end' "$tmp/history"
+}
+open_draft() {
+  gh pr create --draft --head "$branch" --title "$title" --body-file "$tmp/body" || exit 1
+  [ -z "$lock" ] || rm -f "$pending"
+  outcome=opened
+}
 lock=''
-trap 'record_run "$?"; cd "$here/.."; [ -z "$lock" ] || rm -rf "$lock"; for d in w base; do git worktree remove --force "$tmp/$d" 2>/dev/null; done; git worktree prune; rm -rf "$tmp"' EXIT
+trap 'record_run "$?"; cd "$here/.."; [ -z "$lock" ] || ticket_lock "$lock" release; for d in w base; do git worktree remove --force "$tmp/$d" 2>/dev/null; done; rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM
 
 git fetch -q origin || exit 2
@@ -607,14 +756,13 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
       [ "${waits%% *}" = 0 ] || { skip "has sub-issues"; continue; }
       [ "${waits#* }" = 0 ] || { skip blocked; continue; }
     fi
-    # A file with the process id in it, put there in one step, so nobody ever sees it empty
-    ilock=$git_dir/upkeep-lock-ticket-$i; echo "$$" >"$ilock.$$"
-    if ! ln "$ilock.$$" "$ilock" 2>/dev/null; then
-      pid=$(cat "$ilock" 2>/dev/null)
-      if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then rm -f "$ilock"; fi
-      ln "$ilock.$$" "$ilock" 2>/dev/null || { rm -f "$ilock.$$"; skip "locked by another run"; continue; }
-    fi
-    rm -f "$ilock.$$"
+    ilock=$git_dir/upkeep-lock-ticket-$i
+    ticket_lock "$ilock" acquire
+    case $? in
+      0) ;;
+      3) skip "locked by another run"; continue ;;
+      *) exit 2 ;;
+    esac
     lock=$ilock issue=$i; break
   done
   [ -n "$issue" ] || { echo "no ticket to do"; exit 0; }
@@ -624,7 +772,7 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
     pack_comments "$tmp/issue-comments.json" "$tmp/comments-review" 4000 "$issue" reviewer
   fi
   title=$(gh issue view "$issue" --json title --jq .title) branch=ticket/$issue closes="Closes #$issue"
-  gh issue view "$issue" --json body --jq .body >"$tmp/issue-body"
+  gh issue view "$issue" --json body --jq .body >"$tmp/issue-body" || exit 1
   if review_check=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review_check" ]; then
     fit_issue_body 4000 "$tmp/issue-body" "$tmp/intent-body" "$issue"
   else
@@ -652,6 +800,36 @@ if [ -z "$DRY$red" ]; then
   open=$(gh pr list --head "$branch" --state open --json url --jq '.[].url') || exit 2
   [ -z "$open" ] || { echo "still open: $open"; exit 0; }
 fi
+if [ -n "$lock" ]; then
+  pending=$git_dir/upkeep-draft-$issue
+  previous=$(git rev-parse -q --verify "refs/remotes/origin/$branch") || previous=-
+  if [ -f "$pending" ]; then
+    # Compare against origin itself. A deleted branch can leave a stale tracking ref.
+    tip=$(git ls-remote --refs origin "refs/heads/$branch") || recovery_stop
+    tip=$(printf '%s' "$tip" | cut -f1)
+    read -r old revision base saved_strict <"$pending"
+    if [ -n "$revision" ] && [ "$tip" = "$revision" ]; then
+      published=$(published_draft) || { echo "cannot reconcile pull requests for $branch" >&2; recovery_stop; }
+      if [ "$published" != none ]; then
+        echo "$branch at $revision already published as #$published"
+        rm -f "$pending" || exit 2
+        exit 0
+      fi
+      # The default branch and the exclusions can both move while the draft is pending.
+      if [ "$STRICT_PATHS" = 1 ] || [ "$saved_strict" = 1 ]; then
+        printf '%s\n' "$base" | grep -Eq '^[0-9a-f]{40}([0-9a-f]{24})?$' &&
+          git merge-base --is-ancestor "$base" "$revision" || recovery_stop
+        STRICT_PATHS=1 check_paths "$base" "$revision"
+      fi
+      sed '1d' "$pending" >"$tmp/body" && [ -s "$tmp/body" ] || recovery_stop
+      open_draft
+      exit
+    fi
+    # Even the previous tip can mean someone reverted or deleted a successful push.
+    echo "found ${tip:-missing branch} on origin/$branch (previous $old, expected $revision)" >&2
+    recovery_stop
+  fi
+fi
 git worktree add -q --detach "$tmp/w" "refs/remotes/$start" || exit 2
 from=$(git -C "$tmp/w" rev-parse HEAD)
 first=$(now)
@@ -659,7 +837,7 @@ cd "$tmp/w" || exit 2
 run_agent "$prompt" >"$tmp/answer" 2>"$tmp/err"
 code=$?
 first_end=$(now)
-[ $code != 125 ] || echo "$used_up"
+[ -z "$out_of_time" ] || echo "$used_up"
 [ $code = 0 ] || { echo "the agent failed ($code)"; tail -n 5 "$tmp/err"; save; exit 1; }
 
 git add -A
@@ -734,18 +912,18 @@ if review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n
 The change: git diff $from $green
 What it is for: $title$intent$earlier"
     printf '\n## Second look\n\n' >"$tmp/look"
-    run_agent "$look" >>"$tmp/look" 2>"$tmp/look.err"
+    run_review "$look" >>"$tmp/look" 2>"$tmp/look.err"
     code=$?
     git reset -q --hard "$green" && git clean -fdq || exit 1
     if [ "$code" != 0 ]; then
       [ "$repairs" -gt 0 ] || important=failed
       save
       why="It failed"
-      [ "$code" != 125 ] || { why="$used_up"; echo "$used_up during the second look"; }
+      [ -z "$out_of_time" ] || { why="$used_up"; echo "$used_up during the second look"; }
       printf '\n## Second look\n\n%s, nobody has looked at this.\n' "$why" >"$tmp/look"
       status="it is unknown whether Important findings are still open"
       review_state="failed ($status)"
-      [ "$code" != 125 ] || review_state="incomplete, the time was used up ($status)"
+      [ -z "$out_of_time" ] || review_state="incomplete, the time was used up ($status)"
       break
     fi
     if ! has_important "$tmp/look"; then
@@ -773,7 +951,7 @@ $(cat "$tmp/look")"
     if [ "$code" != 0 ] || { [ "$(git rev-parse HEAD)" != "$green" ] && ! run_checks; }; then
       git reset -q --hard "$green" && git clean -fdq || exit 1
       ran=$checked
-      if [ "$code" = 125 ]; then
+      if [ -n "$out_of_time" ]; then
         printf '\n%s, so this is not repaired.\n' "$used_up" >>"$tmp/look"
         review_state="incomplete, the time was used up ($status)"
       else echo "The failed repair was discarded." >>"$tmp/look"; fi
@@ -805,7 +983,7 @@ if [ -s "$tmp/tests" ] && [ -f scripts/check.sh ]; then
   while IFS= read -r f; do
     mkdir -p "$tmp/base/$(dirname "$f")" && cp -p "$tmp/w/$f" "$tmp/base/$f" || exit 2
   done <"$tmp/tests"
-  if (cd "$tmp/base" && seconds=${CHECK_LIMIT:-600} && unset AGENT DRY LIMIT AGENT_BUDGET_SECONDS && perl "$here/limit" "$seconds" sh scripts/check.sh) >/dev/null 2>&1 </dev/null; then
+  if (cd "$tmp/base" && seconds=${CHECK_LIMIT:-600} && unset AGENT REVIEW_AGENT REVIEW_ISOLATION DRY LIMIT AGENT_BUDGET_SECONDS && perl "$here/limit" "$seconds" sh scripts/check.sh) >/dev/null 2>&1 </dev/null; then
     said="$said
 
 Tests changed, but scripts/check.sh also passed on the base commit without the code change."
@@ -817,35 +995,7 @@ gate=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | 
 [ -z "$gate" ] || said="$said
 
 It changes what decides what passes, read this first: $gate"
-if [ -n "$issue" ] && [ -s "$tmp/issue-body" ]; then
-  touched=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | perl -e '
-    my $body = shift;
-    open my $fh, "<", $body or exit 0;
-    my ($in, @paths);
-    while (<$fh>) {
-      if (/^### Do not touch\s*$/) { $in = 1; next }
-      last if $in && /^### /;
-      next unless $in;
-      push @paths, $1 if /^\s*[-*]\s+([^\s`]*\.[^\s`]*)/;
-      push @paths, $1 while /`([^`]+)`/g;
-      s/`[^`]*`/ /g;
-      push @paths, $1 while /(?:^|[\s(,])([^\s(,;)]*\/[^\s(,;)]*)/g;
-    }
-    close $fh;
-    @paths = grep { $_ ne "" } map { s/[.,;:)]+$//; s/^\.\///; s/\/+$//; $_ } @paths;
-    exit 0 unless @paths;
-    for (@paths) { $_ = quotemeta; s/\\\*/[^\/]*/g; s/\\\?/[^\/]/g }
-    my @hit;
-    while (my $f = <STDIN>) {
-      chomp $f;
-      push @hit, $f if grep { $f =~ m{^$_(?:/|$)} } @paths;
-    }
-    print join(" ", @hit);
-  ' "$tmp/issue-body")
-  [ -z "$touched" ] || said="$said
-
-The ticket says not to touch this, but it changed: $touched"
-fi
+check_paths "$from" HEAD
 [ -z "$DRY" ] || { outcome=nothing; echo "would open a pull request:"; git diff --stat "$from" HEAD; cat "$tmp/look"; exit 0; }
 write_body() {
   printf '%s\n' "$said"
@@ -860,7 +1010,14 @@ if [ -n "$red" ]; then
   outcome=repaired
   write_body "" >"$tmp/body"; gh pr comment "$red" --body-file "$tmp/body"; exit
 fi
-git push -q --force-with-lease origin "HEAD:refs/heads/$branch" || exit 1 # an older branch whose pull request is closed
-write_body "$closes" >"$tmp/body"
-outcome=opened
-gh pr create --draft --head "$branch" --title "$title" --body-file "$tmp/body"
+write_body "$closes" >"$tmp/body" || exit 2
+if [ -n "$lock" ]; then
+  revision=$(git rev-parse HEAD) || exit 2
+  strict=0; [ "$STRICT_PATHS" != 1 ] || strict=1
+  (umask 077; { echo "$previous $revision $from $strict" && cat "$tmp/body"; } >"$pending.$$") &&
+    mv "$pending.$$" "$pending" || exit 2
+  git push -q "--force-with-lease=refs/heads/$branch:${previous%-}" origin "HEAD:refs/heads/$branch" || exit 1
+else
+  git push -q --force-with-lease origin "HEAD:refs/heads/$branch" || exit 1
+fi
+open_draft

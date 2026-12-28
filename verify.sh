@@ -2,6 +2,7 @@
 
 here=$(cd "$(dirname "$0")" && pwd)
 cwd=$PWD tool=''
+team=0; [ "$1" != --team ] || { team=1; shift; }
 [ "$1" != --tool ] || { tool=$2; shift 2; }
 usage() {
   cat <<'EOF'
@@ -9,6 +10,7 @@ Checks that a project is really set up, by trying each part instead of looking f
 It works in throwaway clones of the last commit and changes nothing.
 
   sh verify.sh --tool cargo <project> no-tests.patch fault.patch ...
+  sh verify.sh --team <project>  (GitHub team protections only)
 
 --tool   the program that runs the project's tests, such as cargo, npm or dotnet
 patches  mistakes that have to turn the check red. The first one switches off every test,
@@ -37,6 +39,9 @@ ok()   { echo "clear      $1"; }
 fail() { echo "blocked    $1"; bad=$((bad + 1)); [ -z "$2" ] || tail -n 5 "$2" | sed 's/^/           /'; }
 you()  { echo "your turn  $1"; open=$((open + 1)); }
 expect() { if eval "$2" >/dev/null 2>&1; then ok "$1"; else fail "$1"; fi; }
+
+api() { perl "$here/scripts/limit" 30 gh api "$@" 2>"$tmp/out"; }
+if [ "$team" = 1 ]; then . "$here/team.sh"; exit; fi
 
 # The default branch, whatever it is called. Asks the remote, because a clone may not know
 default=$(perl "$here/scripts/limit" 20 git -C "$project" ls-remote --symref origin HEAD 2>/dev/null | sed -n 's|^ref: refs/heads/\(.*\)[[:space:]]HEAD$|\1|p')
@@ -331,7 +336,6 @@ fi
 
 echo "== GitHub"
 repo=$(git -C "$project" config remote.origin.url | sed -n 's|.*github\.com[:/]\(.*\)$|\1|p' | sed 's|\.git$||; s|/$||')
-api() { perl "$here/scripts/limit" 30 gh api "$@" 2>"$tmp/out"; }
 if [ -z "$repo" ]; then you "GitHub: there is no repository on GitHub yet, so nothing stops a red merge"
 elif ! api "repos/$repo" >"$tmp/repo"; then you "GitHub: cannot read $repo, sign in with gh auth login"
 else
