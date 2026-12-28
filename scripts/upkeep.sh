@@ -991,7 +991,7 @@ Tests changed, but scripts/check.sh also passed on the base commit without the c
   git worktree remove --force "$tmp/base" 2>/dev/null
 fi
 # The agent may change the check, but nobody should have to find that in the diff. The same list as in stop.sh
-gate=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | grep -E '^(scripts/(check\.sh|try\.sh|stop\.sh|limit|agent|land\.sh|upkeep\.sh)$|(AGENTS\.md|CLAUDE\.md|CODEOWNERS|docs/CODEOWNERS|REVIEW\.md|opencode\.json)$|\.(github|githooks|agents|claude|codex|gemini)/)' | paste -sd ' ' -)
+gate=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | grep -E '^((scripts/check\.sh|scripts/try\.sh|scripts/stop\.sh|scripts/limit|scripts/agent|scripts/land\.sh|scripts/upkeep\.sh|opencode\.json|AGENTS\.md|CLAUDE\.md|CODEOWNERS|docs/CODEOWNERS|REVIEW\.md|scripts/policy\.json|scripts/render-policy\.sh)$|(\.github|\.githooks|\.agents|\.claude|\.codex|\.gemini)/)' | paste -sd ' ' -)
 [ -z "$gate" ] || said="$said
 
 It changes what decides what passes, read this first: $gate"

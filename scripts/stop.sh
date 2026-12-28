@@ -123,7 +123,7 @@ if [ $result = 0 ]; then
   rm -f "$tries"; [ "$(tree)" != "$now" ] || echo "$now" >"$state/green"
   # Not forbidden, but nobody should have to find it in the diff
   gate=$({ git -c core.quotePath=false diff --no-renames --name-only "$main...HEAD"; git -c core.quotePath=false diff --no-renames --name-only HEAD; git -c core.quotePath=false ls-files -o --exclude-standard; } 2>/dev/null |
-    grep -E '^(scripts/(check\.sh|try\.sh|stop\.sh|limit|agent|land\.sh|upkeep\.sh)$|(AGENTS\.md|CLAUDE\.md|CODEOWNERS|docs/CODEOWNERS|REVIEW\.md|opencode\.json)$|\.(github|githooks|agents|claude|codex|gemini)/)' | LC_ALL=C sort -u | paste -sd ' ' -)
+    grep -E '^((scripts/check\.sh|scripts/try\.sh|scripts/stop\.sh|scripts/limit|scripts/agent|scripts/land\.sh|scripts/upkeep\.sh|opencode\.json|AGENTS\.md|CLAUDE\.md|CODEOWNERS|docs/CODEOWNERS|REVIEW\.md|scripts/policy\.json|scripts/render-policy\.sh)$|(\.github|\.githooks|\.agents|\.claude|\.codex|\.gemini)/)' | LC_ALL=C sort -u | paste -sd ' ' -)
   {
     [ -z "$gate" ] || echo "The check is green, but this branch changes what decides that: $gate"
     [ ! -s "$used" ] || { echo "scripts/try.sh used it and ended with:"; tail -n 5 "$used" | tail -c 1000; }

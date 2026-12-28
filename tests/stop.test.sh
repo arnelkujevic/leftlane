@@ -75,7 +75,10 @@ want "a changed check is not blocked, but named" 'is ".decision == null and (.sy
 mkdir -p .agents; echo a rule >.agents/a.md; git add .agents; git commit -qm rule; git update-ref refs/remotes/origin/main HEAD; git mv .agents/a.md b.md; echo x >.agents/ü.md; stop
 want "one that was renamed, and one with an umlaut, are named too" 'is ".systemMessage | contains(\".agents/a.md .agents/ü.md\")"'
 rm .agents/ü.md; git reset -q --hard
-echo x >AGENTS.md; echo x >CLAUDE.md; echo x >REVIEW.md; mkdir -p docs; echo x >docs/CODEOWNERS; stop
+echo x >AGENTS.md; echo x >CLAUDE.md; echo x >REVIEW.md; mkdir -p docs; echo x >docs/CODEOWNERS
+echo '{}' >scripts/policy.json; echo true >scripts/render-policy.sh; stop
+want "a change to the policy or its renderer is named" 'is ".systemMessage | contains(\"scripts/policy.json scripts/render-policy.sh\")"'
+rm scripts/policy.json scripts/render-policy.sh
 want "changed rule and owner files are named too" 'is ".systemMessage | contains(\"AGENTS.md CLAUDE.md REVIEW.md docs/CODEOWNERS\")"'
 rm -rf AGENTS.md CLAUDE.md REVIEW.md docs; git reset -q --hard
 printf 'echo "try failed"\n[ ! -f try_hang ] || { echo "waiting for port 5"; sleep 1000; }\n[ ! -f try_red ]\n' >scripts/try.sh
@@ -132,7 +135,7 @@ cp -p "$here/.githooks/"* "$tmp/check/.githooks/"
 cd "$tmp/check" || exit 2
 git init -q -b main
 printf 'echo ok\n' >tests/verify.test.sh
-for t in land stop upkeep; do cp tests/verify.test.sh "tests/$t.test.sh"; done
+for t in land stop upkeep policy; do cp tests/verify.test.sh "tests/$t.test.sh"; done
 printf '#!/bin/sh\n' >scripts/agent
 echo '[bad](missing.md)' >doc.md
 printf 'ghp_%s\n' '0123456789abcdef' >token.txt
@@ -172,21 +175,16 @@ cp -p "$here/.githooks/"* "$tmp/lint/.githooks/"
 cd "$tmp/lint" || exit 2
 git init -q -b main
 echo 'echo ok' >tests/verify.test.sh
-for t in land stop upkeep; do cp tests/verify.test.sh "tests/$t.test.sh"; done
+for t in land stop upkeep policy; do cp tests/verify.test.sh "tests/$t.test.sh"; done
 printf '#!/bin/sh\nsed %s "s/a/b/" f\n' -i >scripts/agent
 echo 'leftlane leak' >.agents/note.md
 printf 'See https://example.com/tool\n' >AGENTS.md
-printf '#!/bin/sh\ngrep -E '\''^(a)$'\'' x\n' >scripts/stop.sh
-printf '#!/bin/sh\ntests='\''^a$'\''\ngate=$(git diff | grep -E '\''^(b)$'\'')\n' >scripts/upkeep.sh
-printf '#!/bin/sh\ntests='\''^b$'\''\n' >scripts/land.sh
 printf '{"permissions":{"deny":["Bash(git clean *)","Read(.env)","Bash(git -C * clean *)"]}}\n' >.claude/settings.json
 printf '{"permission":{"bash":{"*":"allow"}}}\n' >opencode.json
 git add -A
 a=$(sh scripts/check.sh 2>&1); code=$?
 want "check.sh portable catches GNU in-place sed" '[ $code != 0 ] && printf "%s" "$a" | grep -q "scripts/agent:2:"'
 want "check.sh templates catches repo leak" '[ $code != 0 ] && printf "%s" "$a" | grep -q "\.agents/note\.md:1:"'
-want "check.sh parity catches gate regex drift" '[ $code != 0 ] && printf "%s" "$a" | grep -q "gate-file regex differs"'
-want "check.sh parity catches TESTS regex drift" '[ $code != 0 ] && printf "%s" "$a" | grep -q "TESTS regex differs"'
 want "check.sh names both missing shell rules, ignoring read rules" '[ $code != 0 ] && printf "%s\n" "$a" | grep -Fxq "git clean *" && printf "%s\n" "$a" | grep -Fxq "git -C * clean *" && ! printf "%s" "$a" | grep -q "Read("'
 want "check.sh external_refs catches external URL" '[ $code != 0 ] && printf "%s" "$a" | grep -q "https://example.com/tool"'
 

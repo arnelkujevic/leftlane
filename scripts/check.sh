@@ -7,8 +7,8 @@ trap 'rm -rf "$out"' EXIT
 red=''
 step() { echo "== $1"; shift; "$@"; }
 tests() { # each prints "ok" for every test that passed. None is as bad as a failed one
-  # These four have to exist, the others run when they are there. tests/agents.test.sh needs the five programs
-  all=$( (printf '%s\n' verify land stop upkeep; ls tests/*.test.sh 2>/dev/null | sed 's|^tests/||; s/\.test\.sh$//') | sort -u | grep -vx agents)
+  # These five have to exist, the others run when they are there. tests/agents.test.sh needs the five programs
+  all=$( (printf '%s\n' verify land stop upkeep policy; ls tests/*.test.sh 2>/dev/null | sed 's|^tests/||; s/\.test\.sh$//') | sort -u | grep -vx agents)
   for t in $all; do
     (perl scripts/limit 240 sh "tests/$t.test.sh"; echo $? >"$out/$t.code") >"$out/$t" 2>&1 &
   done
@@ -81,23 +81,6 @@ templates() {
   return 1
 }
 parity() {
-  bad=0
-  if [ -f scripts/stop.sh ] && [ -f scripts/upkeep.sh ]; then
-    g1=$(perl -ne 'print $1 if /grep -E '\''([^'\'']+)'\''/' scripts/stop.sh)
-    g2=$(perl -ne 'print $1 if /^gate=.*grep -E '\''([^'\'']+)'\''/' scripts/upkeep.sh)
-    if [ "$g1" != "$g2" ] || [ -z "$g1" ]; then
-      echo "gate-file regex differs between scripts/stop.sh and scripts/upkeep.sh. Fix: keep both regexes identical."
-      bad=1
-    fi
-  fi
-  if [ -f scripts/land.sh ] && [ -f scripts/upkeep.sh ]; then
-    t1=$(grep '^tests=' scripts/land.sh)
-    t2=$(grep '^tests=' scripts/upkeep.sh)
-    if [ "$t1" != "$t2" ] || [ -z "$t1" ]; then
-      echo "TESTS regex differs between scripts/land.sh and scripts/upkeep.sh. Fix: keep both definitions identical."
-      bad=1
-    fi
-  fi
   if [ -f .claude/settings.json ] && [ -f opencode.json ]; then
     if ! miss=$(jq -ner --slurpfile want .claude/settings.json --slurpfile have opencode.json '
       select(($want | length) == 1 and ($have | length) == 1) |
@@ -111,10 +94,9 @@ parity() {
     if [ -n "$miss" ]; then
       printf 'Missing in opencode.json:\n%s\n' "$miss"
       echo "Fix: mirror every Claude Bash(...) deny rule as \"deny\" in opencode.json."
-      bad=1
+      return 1
     fi
   fi
-  return $bad
 }
 external_refs() {
   files=''
