@@ -2,11 +2,17 @@
 
 What changes for people who use Leftlane, newest first. Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new minor version may change what the setup copies.
 
-## Unreleased
+## 0.3.0, 2026-12-28
 
 - `sh scripts/upkeep.sh ticket 12` does issue 12 instead of the oldest one.
 - `sh <kit>/update.sh --undo .` takes the last update back, also after a commit or if it broke off. [docs/upgrade.md](docs/upgrade.md) says what it does not bring back.
 - `AGENT_BUDGET_SECONDS` limits the time of all agents in one `upkeep.sh` job together.
+- `STRICT_PATHS=1` enforces ticket exclusions. A retry after an interrupted push checks the branch, pull request history and active exclusions before opening a draft.
+- `REVIEW_AGENT` selects a separate review command. Use `sh scripts/upkeep.sh review-preflight` to test an isolated runner before enabling `REVIEW_ISOLATION=strict`.
+- `sh verify.sh --team .` checks the effective GitHub rules, including required reviews and owner coverage.
+- The kit checks shared gate paths, deny rules, secret patterns and timeouts against `scripts/policy.json`. Installed scripts still work on their own.
+- Ticket replay ignores a review command inherited from the shell. Use `sh tests/replay.test.sh --trial` for one run with an explicit adapter.
+- Client tests now target opencode v2 in standalone mode. Support for v1 has ended.
 - The setup gives each rule it keeps in `AGENTS.md` a short reason.
 - `verify.sh` also finds processes left behind by a check where `ps` is not allowed, such as in the sandbox of Codex.
 - The stop hook keeps the error when a check prints very long lines, and no longer hangs on them.
