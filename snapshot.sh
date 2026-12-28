@@ -4,6 +4,7 @@ usage() {
 Writes down what the setup installed, so that a later version can tell your changes from its own.
 
   sh snapshot.sh <project>    writes .agents/installed. Commit it, and never edit it
+  sh snapshot.sh --print <project>    prints the expected list without changing the project
 
 First line: the version. Then the hash of each file as it is here, before the project changed
 it, and its path. The hash is the one of git, so git cat-file -p <hash> shows the file here.
@@ -11,6 +12,8 @@ Only files that are copied. What is written for the project, such as scripts/che
 EOF
   exit 2
 }
+print=''
+if [ "$1" = --print ]; then print=1; shift; fi
 [ -n "$1" ] || usage
 project=$(cd "$1" && pwd) && cd "$(dirname "$0")" || exit 2
 [ -d "$project/.agents" ] || { echo "no .agents in $project, copy the files first"; exit 2; }
@@ -39,6 +42,7 @@ $hashes
 EOF
 }
 
+if [ -n "$print" ]; then manifest "$@"; exit; fi
 list=$project/.agents/installed
 [ ! -d "$list" ] || exit 1
 tmp=$(mktemp "$list.XXXXXXXX") || exit 1
