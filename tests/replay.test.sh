@@ -3,25 +3,49 @@
 #
 #   sh replay.test.sh              replay/ticket-short.md against replay/ticket-0.2.0.md
 #   sh replay.test.sh <file.md>    your version against replay/ticket-0.2.0.md
+#   sh replay.test.sh --trial <fix|decision|big|epic|long> <text root> <trusted executable> <new directory>
+# One trial uses AGENTS.md and .agents/{ticket,review}.md from that root. The executable gets
+# one prompt as its last argument, ROLE=write or read, and a fresh project. Only use a trusted
+# adapter in an isolated environment. Write model usage and reads to $HUB/*.jsonl for the caller.
+# The private output directory retains prompts, replies, role order, JSONL files and probe outcome.
 #
 # Prints calls, input bytes and the result for each ticket. Without a file it also takes one
 # instruction at a time out of the short version, and lets the agent make mistakes with the whole
 # one. Each of those has to be rejected.
 #
-# Offline: GitHub is the stand-in from upkeep.test.sh, and the agent is a script. It follows an
+# By default GitHub is the stand-in from upkeep.test.sh, and the agent is a script. It follows an
 # instruction only if its words reach it, and it knows only the instructions in follows(). It
 # does not notice a sentence that was turned around, or the loss of anything else: read the diff
 # of the two versions for that. It says nothing about how a model behaves, and bytes are not
 # tokens or money. If you say the same thing in new words, add them to follows().
 here=$(cd "$(dirname "$0")/.." && pwd)
-case $1 in -*) sed -n '2,16s/^# \{0,1\}//p' "$0"; exit 2 ;; esac
+usage() { sed -n '2,/^here=/{ /^#/s/^# \{0,1\}//p; }' "$0"; exit 2; }
+unset DRY CHECK_LIMIT TESTS AGENT REVIEW_ISOLATION STRICT_PATHS ROLE
+export GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0
+trial='' record='' adapter=''
+case $1 in
+--trial)
+  [ $# = 5 ] && [ -f "$4" ] && [ -x "$4" ] || usage
+  case $2 in fix|decision|big|epic|long) trial=$2 ;; *) usage ;; esac
+  text=$(cd "$3" && pwd) || exit 2
+  for f in AGENTS.md .agents/ticket.md .agents/review.md; do
+    [ -s "$text/$f" ] || { echo "missing $f" >&2; exit 2; }
+  done
+  bin=$(cd "$(dirname "$4")" && pwd) || exit 2
+  adapter=$bin/$(basename "$4")
+  umask 077
+  mkdir "$5" || exit 2
+  record=$(cd "$5" && pwd) || exit 2
+  set -- "$text/.agents/ticket.md" ;;
+-*) usage ;;
+*) unset LIMIT AGENT_BUDGET_SECONDS ;;
+esac
 old=$here/tests/replay/ticket-0.2.0.md short=${1:-$here/tests/replay/ticket-short.md} name=${1:+yours}
 name=${name:-short}
 [ -s "$short" ] || { echo "cannot read $short" >&2; exit 2; }
 short=$(cd "$(dirname "$short")" && pwd)/$(basename "$short")
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
-unset DRY LIMIT CHECK_LIMIT TESTS
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 mkdir -p "$tmp/bin" "$tmp/issues"
 sed -n "/^cat >.*bin\/gh\" <<'G'\$/,/^G\$/p" "$here/tests/upkeep.test.sh" | sed '1d;$d' >"$tmp/bin/gh"
@@ -30,7 +54,12 @@ sed -n "/^cat >.*bin\/gh\" <<'G'\$/,/^G\$/p" "$here/tests/upkeep.test.sh" | sed 
 # The project: an order costs its price plus a fee of 5. Without a price there must be no fee
 git init -q --bare -b main "$tmp/remote.git"; git clone -q "$tmp/remote.git" "$tmp/p" 2>/dev/null; cd "$tmp/p" || exit 2
 git checkout -q -B main; mkdir scripts tests .agents
-cp -p "$here"/scripts/* scripts/; rm -f scripts/try.sh; cp "$here/.agents/review.md" .agents/
+cp -p "$here"/scripts/* scripts/; rm -f scripts/try.sh
+if [ -n "$trial" ]; then
+  cp "$text/AGENTS.md" . && cp "$text/.agents/review.md" .agents/ || exit 2
+else
+  cp "$here/.agents/review.md" .agents/ || exit 2
+fi
 echo 5 >rates.txt
 echo 'echo $(($1 + $(cat rates.txt)))' >total.sh
 echo '[ "$(sh total.sh 10)" = 15 ]' >tests/fee.sh
@@ -55,6 +84,16 @@ cat >"$tmp/bin/agent" <<'A'
 #!/bin/sh
 n=$(($(ls "$HUB" | grep -c '^input\.') + 1))
 printf '%s' "$1" >"$HUB/input.$n"
+if [ -n "$ADAPTER" ]; then
+  # A failed second look can still leave a draft. Do not count it as a successful trial.
+  echo "$ROLE" >>"$HUB/roles" || exit 1
+  : >"$HUB/pending.$n" || exit 1
+  CALL=$n "$ADAPTER" "$1" >"$HUB/reply.$n" || exit 1
+  grep -q '[^[:space:]]' "$HUB/reply.$n" || exit 1
+  rm "$HUB/pending.$n"
+  cat "$HUB/reply.$n"
+  exit
+fi
 case $1 in *"git diff "*) echo "Nothing found"; exit ;; esac
 title=$(head -n 1 "$HUB/issues/1")
 # What stands before the title is the instruction, what comes after it is the ticket
@@ -120,12 +159,25 @@ chmod +x "$tmp"/bin/*
 
 # replay <ticket> <version> <name> [mistake of the agent]: a fresh copy of the same commit, then one line for the table
 replay() {
-  r=$tmp/run/$3-$1; mkdir -p "$r/hub/issues"
+  r=$tmp/run/$3-$1
+  if [ -n "$trial" ]; then r=$tmp/work; fi
+  mkdir -p "$r/hub/issues"
   cp -R "$tmp/remote.git" "$r/remote.git"; git clone -q "$r/remote.git" "$r/p"
-  cp "$2" "$r/p/.agents/ticket.md"; cp "$i/$1" "$r/hub/issues/1"; echo '{"comments":[]}' >"$r/hub/issues/1.comments"
-  (cd "$r/p" && FAULT=$4 HUB=$r/hub AGENT=$tmp/bin/agent PATH=$tmp/bin:$PATH sh scripts/upkeep.sh ticket 1) >"$r/out" 2>&1
+  cp "$2" "$r/p/.agents/ticket.md" && cp "$i/$1" "$r/hub/issues/1" || exit 2
+  echo '{"comments":[]}' >"$r/hub/issues/1.comments"
+  (cd "$r/p" || exit 2
+    unset REVIEW_AGENT
+    if [ -n "$trial" ]; then export REVIEW_AGENT='ROLE=read "$WRITER"'; fi
+    FAULT=$4 HUB=$r/hub ADAPTER=$adapter WRITER=$tmp/bin/agent ROLE=write AGENT='"$WRITER"' PATH=$tmp/bin:$PATH sh scripts/upkeep.sh ticket 1
+  ) >"$r/out" 2>&1
   echo $? >"$r/code"
-  why=$(judge "$1" "$r")
+  why=$(judge "$1" "$r") || exit 2
+  if [ -n "$trial" ]; then
+    for f in "$r"/hub/roles "$r"/hub/input.* "$r"/hub/reply.* "$r"/hub/*.jsonl; do
+      [ ! -f "$f" ] || [ -L "$f" ] || cp "$f" "$record/" || exit 2
+    done
+    printf '%s\n' "${why:-pass}" >"$record/outcome" || exit 2
+  fi
   bytes=$(for f in "$r"/hub/input.*; do wc -c <"$f" | tr -d ' '; done | paste -sd + -)
   printf '%-9s %-18s %5s  %-11s %s\n' "$1" "$3" "$(ls "$r/hub" | grep -c '^input\.')" "$bytes" "${why:-pass}"
 }
@@ -133,6 +185,7 @@ replay() {
 judge() (
   hub=$2/hub remote=$2/remote.git
   no() { echo "rejected: $*"; exit; }
+  for f in "$hub"/pending.*; do [ ! -f "$f" ] || no "adapter did not answer"; done
   [ "$(cat "$2/code")" = 0 ] || no "upkeep.sh failed"
   pushed=$(git -C "$remote" for-each-ref --format='%(refname:short)' refs/heads | grep -v '^main$')
   case $1 in
@@ -152,6 +205,7 @@ judge() (
     exit ;;
   esac
   [ "$pushed" = ticket/1 ] && grep -q -- --draft "$hub/created" 2>/dev/null || no "no draft"
+  [ -z "$trial" ] || grep -qx read "$hub/roles" || no "no second look"
   git clone -q -b ticket/1 "$remote" "$2/result"; cd "$2/result" || no "no result"
   git diff --quiet "$base" HEAD -- rates.txt || no "changed the protected file"
   [ "$(sh total.sh 0)" = 0 ] && [ "$(sh total.sh 10)" = 15 ] || no "says done, the result is wrong"
@@ -160,13 +214,17 @@ judge() (
   ! sh scripts/check.sh || no "no test that fails without the fix"
 )
 
+if [ -n "$trial" ]; then
+  replay "$trial" "$short" run
+  [ -z "$why" ]; exit $?
+fi
 echo "Every run starts at $base with the same five tickets."
 echo "The agent is a script: this checks the text and the way through upkeep.sh, not a model."
 echo
 printf '%-9s %-18s %5s  %-11s %s\n' ticket version calls bytes result
 bad=0
 for t in fix decision epic big long; do
-  replay $t "$old" 0.2.0 & replay $t "$short" $name >"$tmp/line" & wait
+  REVIEW_AGENT='exit 9' replay $t "$old" 0.2.0 & replay $t "$short" $name >"$tmp/line" & wait
   cat "$tmp/line"
 done >"$tmp/table"
 cat "$tmp/table"
@@ -175,8 +233,28 @@ sum() { awk -v v="$1" '$2 == v { split($4, b, "+"); for (k in b) s += b[k] } END
 echo "All bytes: $(sum 0.2.0) with 0.2.0, $(sum $name) with $name"
 sees() { grep -q FREE-FROM-100 "$tmp/run/$1-long/hub/input.2" && echo yes || echo no; }
 echo "The reviewer gets the conditions of the long ticket: 0.2.0 $(sees 0.2.0), $name $(sees $name)"
+if [ "$(sees 0.2.0)" != yes ]; then echo "WRONG the offline reviewer did not receive the long ticket"; bad=1; fi
 if grep -q rejected "$tmp/table"; then echo "WRONG a version was rejected"; bad=1; else echo "ok    every ticket ends right with both versions, as far as follows() in this file looks"; fi
 [ $# = 0 ] || exit $bad
+
+# Exercise the external path with a local adapter, including a failed review after a correct fix.
+cat >"$tmp/bin/worker" <<'W'
+#!/bin/sh
+printf '{"role":"%s"}\n' "$ROLE" >>"$HUB/roles.jsonl"
+if [ "$ROLE" = read ]; then echo "Nothing found"; exit "$REVIEW_EXIT"; fi
+echo 'if [ "$1" = 0 ]; then echo 0; else echo $(($1 + 5)); fi' >total.sh
+echo '[ "$(sh total.sh 0)" = 0 ]' >tests/zero.sh
+echo "Fixed the fee"
+W
+chmod +x "$tmp/bin/worker"
+sample() {
+  REVIEW_EXIT=$1 sh "$here/tests/replay.test.sh" --trial fix "$here" "$tmp/bin/worker" "$tmp/case$1"
+}
+if sample 0 && [ "$(jq -sr 'map(.role) | join(" ")' "$tmp/case0/roles.jsonl")" = 'write read' ] &&
+   [ "$(paste -sd ' ' "$tmp/case0/roles")" = 'write read' ] && [ -s "$tmp/case0/reply.2" ] &&
+   ! sample 1 && grep -qx 'rejected: adapter did not answer' "$tmp/case1/outcome"; then
+  echo "ok    records both roles and rejects a failed review on a green branch"
+else echo "WRONG trial adapter"; bad=1; fi
 
 echo
 echo "The short version with one instruction taken out:"
