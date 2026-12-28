@@ -99,10 +99,15 @@ parity() {
     fi
   fi
   if [ -f .claude/settings.json ] && [ -f opencode.json ]; then
-    miss=$(jq -r '.permissions.deny[] | select(startswith("Bash(")) | sub("^Bash\\(";"") | sub("\\)$";"")' .claude/settings.json |
-      while IFS= read -r r; do
-        jq -e --arg r "$r" '.permission.bash[$r] == "deny"' opencode.json >/dev/null || printf '%s\n' "$r"
-      done)
+    if ! miss=$(jq -ner --slurpfile want .claude/settings.json --slurpfile have opencode.json '
+      select(($want | length) == 1 and ($have | length) == 1) |
+      $have[0].permission.bash as $rules | $want[0].permissions.deny |
+      select(type == "array" and ($rules | type) == "object") |
+      map(select(startswith("Bash(")) | ltrimstr("Bash(") | rtrimstr(")") |
+          select($rules[.] != "deny")) | join("\n")'); then
+      echo "Fix: check .claude/settings.json permissions.deny and opencode.json permission.bash."
+      return 1
+    fi
     if [ -n "$miss" ]; then
       printf 'Missing in opencode.json:\n%s\n' "$miss"
       echo "Fix: mirror every Claude Bash(...) deny rule as \"deny\" in opencode.json."

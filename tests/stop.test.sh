@@ -179,7 +179,7 @@ printf 'See https://example.com/tool\n' >AGENTS.md
 printf '#!/bin/sh\ngrep -E '\''^(a)$'\'' x\n' >scripts/stop.sh
 printf '#!/bin/sh\ntests='\''^a$'\''\ngate=$(git diff | grep -E '\''^(b)$'\'')\n' >scripts/upkeep.sh
 printf '#!/bin/sh\ntests='\''^b$'\''\n' >scripts/land.sh
-printf '{"permissions":{"deny":["Bash(git clean *)"]}}\n' >.claude/settings.json
+printf '{"permissions":{"deny":["Bash(git clean *)","Read(.env)","Bash(git -C * clean *)"]}}\n' >.claude/settings.json
 printf '{"permission":{"bash":{"*":"allow"}}}\n' >opencode.json
 git add -A
 a=$(sh scripts/check.sh 2>&1); code=$?
@@ -187,8 +187,19 @@ want "check.sh portable catches GNU in-place sed" '[ $code != 0 ] && printf "%s"
 want "check.sh templates catches repo leak" '[ $code != 0 ] && printf "%s" "$a" | grep -q "\.agents/note\.md:1:"'
 want "check.sh parity catches gate regex drift" '[ $code != 0 ] && printf "%s" "$a" | grep -q "gate-file regex differs"'
 want "check.sh parity catches TESTS regex drift" '[ $code != 0 ] && printf "%s" "$a" | grep -q "TESTS regex differs"'
-want "check.sh parity catches missing opencode deny rule" '[ $code != 0 ] && printf "%s" "$a" | grep -q "git clean \*"'
+want "check.sh names both missing shell rules, ignoring read rules" '[ $code != 0 ] && printf "%s\n" "$a" | grep -Fxq "git clean *" && printf "%s\n" "$a" | grep -Fxq "git -C * clean *" && ! printf "%s" "$a" | grep -q "Read("'
 want "check.sh external_refs catches external URL" '[ $code != 0 ] && printf "%s" "$a" | grep -q "https://example.com/tool"'
+
+cd "$tmp/check" || exit 2
+for t in verify land upkeep; do cp tests/stop.test.sh "tests/$t.test.sh"; done
+mkdir -p .claude
+printf '{"permission":{"bash":{"git clean *":"deny","git -C * clean *":"deny"}}}\n' >opencode.json
+echo '{"permissions":{"deny":["Bash(git clean *)"]}}' >.claude/settings.json
+a=$(sh scripts/check.sh 2>&1); code=$?
+want "extra opencode restrictions are allowed" '[ $code = 0 ]'
+echo '{"permissions":{}}' >.claude/settings.json
+a=$(sh scripts/check.sh 2>&1); code=$?
+want "a missing deny list cannot pass as an empty comparison" '[ $code != 0 ] && printf "%s" "$a" | grep -Fq "Fix: check .claude/settings.json"'
 
 # verify.sh compares a project with this file, so it cannot see a rule that is missing here. check.sh parity covers opencode.json
 for r in 'clean *' 'checkout -- .' 'restore .' 'stash drop *' 'stash clear*'; do
