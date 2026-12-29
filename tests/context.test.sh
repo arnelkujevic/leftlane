@@ -2,17 +2,142 @@
 # Shows what stands in each request that scripts/upkeep.sh sends for a small ticket, and goes red
 # if more gets in.
 #
-#   sh context.test.sh
+#   sh tests/context.test.sh
+#   sh tests/context.test.sh --decision snapshot|policy|gate [full-commit-id]
+#   sh tests/context.test.sh --goals
+#   sh tests/context.test.sh --experiment SUITE BEFORE1 AFTER1 BEFORE2 AFTER2 BEFORE3 AFTER3 ...
+# Before changing the design, run the cited proof with one planted failure. For timing,
+# use matching warm runs of the same offline fixture and report build time separately.
 #
 # GitHub is the stand-in from upkeep.test.sh, and the agent only writes down what it gets. What a
 # real agent loads by itself, such as AGENTS.md, comes on top and is not counted.
 here=$(cd "$(dirname "$0")/.." && pwd)
+# Check the cited change against local history. A shallow checkout can still run the normal suite.
+decision() {
+  case $1 in
+    snapshot) rev=c6a439e363b9304e4cb862137a8be4722e047a17
+      reason='Keep the prior manifest if Git returns fewer hashes than paths.'
+      proof=tests/upgrade.test.sh ;;
+    policy) rev=2f4479fc6603d19d6a36b5cac25032de558a643e
+      reason='Check every consumer. Matching stop and upkeep patterns can hide a stale land list.'
+      proof=tests/policy.test.sh ;;
+    gate) rev=d496f981bbbb16ab49dcc69f5e6c18f11eae239e
+      reason='Compare successful runs with equal coverage. An empty suite can finish early.'
+      proof=tests/stop.test.sh ;;
+    *) echo 'choose snapshot, policy or gate' >&2; return 2 ;;
+  esac
+  [ "${2-$rev}" = "$rev" ] || { echo "wrong citation for $1" >&2; return 1; }
+  git -C "$here" merge-base --is-ancestor "$rev" HEAD 2>/dev/null &&
+    git -C "$here" diff-tree --no-commit-id --name-only -r "$rev" -- "$proof" | grep -Fxq "$proof" &&
+    [ -s "$here/$proof" ] || { echo "unknown: need local history and $proof for $rev" >&2; return 1; }
+  printf '%s %s\n%s\nProof: sh %s\n' "$1" "$rev" "$reason" "$proof"
+}
+
+# Each pair comes from two independent LEFTLANE_TIMINGS directories for the same fixture.
+experiment() {
+  perl - "$@" <<'PERL'
+use strict;
+use warnings;
+my $suite = shift;
+sub unknown { print "unknown: $_[0]\n"; exit 1 }
+@ARGV >= 6 && @ARGV % 2 == 0 or unknown("need at least three before/after pairs");
+my (%seen, $count);
+sub sample {
+    my ($dir) = @_;
+    open my $f, '<', "$dir/suites.tsv" or unknown("missing suites.tsv");
+    my ($dev, $ino) = stat $f;
+    !$seen{"$dev:$ino"}++ or unknown("reused measurement");
+    my $header = <$f> // '';
+    $header eq "suite\tstart_s\tend_s\telapsed_s\texit_code\tok_count\tcalls\n" or unknown("bad header");
+    my $time;
+    while (<$f>) {
+        chomp;
+        my @row = split /\t/, $_, -1;
+        next unless $row[0] eq $suite;
+        !defined $time && @row == 7 && $row[4] eq '0'
+            && $row[5] =~ /^[1-9]\d*$/ && $row[6] eq '1' or unknown("invalid or failed $suite run");
+        for (@row[1..3]) { /^\d+(?:\.\d+)?$/ or unknown("invalid time") }
+        abs($row[2] - $row[1] - $row[3]) < 0.0005 or unknown("inconsistent time");
+        $count //= $row[5];
+        $row[5] == $count or unknown("different assertion counts");
+        $time = $row[3];
+    }
+    defined $time or unknown("missing $suite run");
+    return $time;
+}
+sub median {
+    my @v = sort { $a <=> $b } @_;
+    return ($v[int($#v/2)] + $v[int(@v/2)]) / 2;
+}
+my (@base, @candidate, @delta);
+while (@ARGV) {
+    push @base, sample(shift @ARGV);
+    push @candidate, sample(shift @ARGV);
+    push @delta, $candidate[-1] - $base[-1];
+}
+printf "%s pairs=%d median_s before=%.4f after=%.4f paired_delta=%+.4f\n",
+    $suite, scalar @delta, median(@base), median(@candidate), median(@delta);
+PERL
+}
+
+case $1 in
+  --decision) [ $# = 2 ] || [ $# = 3 ] || exit 2; shift; decision "$@"; exit $? ;;
+  --goals)
+    [ $# = 1 ] && cd "$here" || exit 2
+    echo 'Status checks file presence only. Run the listed proofs to test these limits.'
+    GOPROXY=off go run ./cmd/leftlane goals || exit 1
+    cat <<'G'
+Subsystem       Metric                                 Baseline    Fail when
+snapshot        changed manifests after hash faults    0           >0
+policy          stale kit copies after regeneration     0           >0
+gate            red, empty or timed-out suites accepted 0           >0
+stop-push-limit consecutive failures before breaker     3           !=3
+upkeep-context  repeated long-line bytes per request    0           >0
+G
+    exit 0 ;;
+  --experiment) [ $# -ge 2 ] || exit 2; shift; experiment "$@"; exit $? ;;
+  '') ;;
+  *) echo 'use --decision, --goals or --experiment' >&2; exit 2 ;;
+esac
+
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 unset DRY LIMIT CHECK_LIMIT TESTS AGENT REVIEW_AGENT REVIEW_ISOLATION AGENT_BUDGET_SECONDS STRICT_PATHS
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 bad=0
 want() { if eval "$2"; then echo "ok    $1"; else echo "WRONG $1"; bad=1; fi; }
+# Exercise the opt-in commands without running a nested gate or fetching history.
+recipe() { sh "$here/tests/context.test.sh" "$@"; }
+want "an invented citation fails even with a real proof file" '! recipe --decision snapshot 0000000000000000000000000000000000000000 >"$tmp/out" 2>&1 && grep -q "wrong citation" "$tmp/out"'
+if [ "$(git -C "$here" rev-parse --is-shallow-repository)" = false ]; then
+  for topic in snapshot policy gate; do
+    want "$topic cites a commit that changed the proof" 'recipe --decision "$topic"'
+  done
+else
+  echo "unknown: decision history in shallow checkout"
+fi
+want "goals separate file presence from results and name all five thresholds" 'recipe --goals >"$tmp/goals" &&
+  grep -q "file presence only" "$tmp/goals" && grep -q "live_token_usage.*unknown" "$tmp/goals" &&
+  [ "$(grep -Ec "^(snapshot|policy|gate|stop-push-limit|upkeep-context) +.*(>0|!=3)$" "$tmp/goals")" = 5 ]'
+
+timing() {
+  mkdir -p "$tmp/$1"
+  printf 'suite\tstart_s\tend_s\telapsed_s\texit_code\tok_count\tcalls\npolicy\t0\t%s\t%s\t%s\t%s\t1\n' "$2" "$2" "${3:-0}" "${4:-4}" >"$tmp/$1/suites.tsv"
+}
+timing a 3; timing b 2; timing c 5; timing d 4; timing e 4; timing f 9
+compare() { recipe --experiment policy "$tmp/a" "$tmp/b" "$tmp/c" "$tmp/d" "$@" >"$tmp/result"; }
+unknown() { ! compare "$@" && grep -q '^unknown:' "$tmp/result"; }
+want "two pairs leave speed unknown" 'unknown'
+want "a repeated pair is not another observation" 'unknown "$tmp/a" "$tmp/b"'
+want "a missing observation leaves speed unknown" 'unknown "$tmp/e" "$tmp/missing"'
+want "one outlier does not decide the paired median" 'compare "$tmp/e" "$tmp/f" && grep -Fq "before=4.0000 after=4.0000 paired_delta=-1.0000" "$tmp/result"'
+perl -pi -e 's/^policy\t0/policy\t8/' "$tmp/f/suites.tsv"
+want "inconsistent elapsed time leaves speed unknown" 'unknown "$tmp/e" "$tmp/f"'
+timing f 1 1
+want "a failed run cannot establish a speedup" 'unknown "$tmp/e" "$tmp/f"'
+timing f 1 0 3
+want "fewer assertions cannot establish a speedup" 'unknown "$tmp/e" "$tmp/f"'
+
 mkdir "$tmp/bin" "$tmp/part"
 cp -p "$here/tests/mock-gh" "$tmp/bin/gh"
 # The first review finds one thing, the second another one, the third nothing
