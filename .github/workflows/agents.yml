@@ -3,7 +3,7 @@
 name: agents
 on:
   pull_request:
-    paths: [tests/agents.test.*, scripts/stop.sh, scripts/limit, .claude/**, .codex/**, .gemini/**, opencode.json, .github/workflows/agents.yml]
+    paths: [docs/opencode-stop.js, tests/agents.test.*, scripts/stop.sh, scripts/limit, .claude/**, .codex/**, .gemini/**, opencode.json, .github/workflows/agents.yml]
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:

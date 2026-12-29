@@ -572,7 +572,7 @@ func (s *session) phaseAgents() ([]agentEntry, string) {
 		} else {
 			s.fail("opencode: work that cannot be brought back is locked", "")
 		}
-		s.you("opencode: nothing sends it back on a red check, and it has no sandbox. Run sh scripts/check.sh yourself")
+		s.you("opencode: no sandbox. Retry feedback requires the optional stop plugin. Run sh scripts/check.sh yourself")
 	}
 
 	unnamed := findUnnamedMCPServers(s.clone)
