@@ -4,6 +4,8 @@ Bug reports with reproduction steps (`verify.sh` output, language/toolchain, exp
 
 ## Development workflow
 
+To test the kit itself, install the Go toolchain specified in [go.mod](../go.mod) or a compatible newer version, plus Git, a POSIX shell, Perl, jq and Node.js for the verifier fixture. The repository gate runs `go test ./...` and builds the CLI with the module proxy disabled. The CLI currently implements `version` and `help`. Installed projects use shell entry points.
+
 1. Add a regression test that fails before your fix.
 2. Run the full gate: `sh scripts/check.sh` (runs all static lints and `tests/*.test.sh` except `tests/agents.test.sh`).
 3. If you modified `scripts/stop.sh`, `scripts/limit`, or any client config, also run `sh tests/agents.test.sh`.
@@ -15,7 +17,7 @@ Bug reports with reproduction steps (`verify.sh` output, language/toolchain, exp
 ## Design rules
 
 - Every new lint or check must catch a real failure mode. Every new deny rule must protect against an irreversible action. Prefer deleting or simplifying over adding layers.
-- Keep `AGENTS.md`, `CLAUDE.md`, and `.agents/*.md` concise (every session pays for them; enforced by `tests/context.test.sh`). To extract a single section from a guide without loading the whole file:
+- Keep `AGENTS.md`, `CLAUDE.md` and `.agents/*.md` concise. `tests/context.test.sh` measures what the ticket script sends. Clients can load additional files on their own. Read one section of a guide with the following command.
 
 ```sh
 awk -v h='## Tickets' '$0 == h {on = found = 1; print; next} /^## / {on = 0} on; END {exit !found}' docs/setup.md
