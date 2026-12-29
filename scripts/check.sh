@@ -1,6 +1,8 @@
 #!/bin/sh
 # Decides whether this repository is fine. The agents, the hooks and GitHub all run this file.
 cd "$(dirname "$0")/.." || exit 1
+if [ -f go.mod ] && [ -n "$LEFTLANE_GATE_ACTIVE" ]; then echo "recursive kit check refused" >&2; exit 1; fi
+if [ ! -f go.mod ] && [ -f scripts/policy.json ]; then echo "Fix: restore the kit go.mod." >&2; exit 1; fi
 git config core.hooksPath >/dev/null || { hooks=$(git rev-parse --git-path hooks) && mkdir -p "$hooks" && cp -p .githooks/* "$hooks/"; }
 out=$(mktemp -d) || exit 1
 trap 'rm -rf "$out"' EXIT
@@ -23,6 +25,13 @@ step() {
   return "$trc"
 }
 tests() { # each prints "ok" for every test that passed. None is as bad as a failed one
+  if [ -f go.mod ]; then
+    [ -x "$out/leftlane" ] || { echo "Fix: build the kit CLI before running suites."; return 1; }
+    current=$(source_id) || return 1
+    LEFTLANE_GATE_ACTIVE=1 LEFTLANE_TIMINGS="$tdir" "$out/leftlane" check "$current"
+    return
+  fi
+  # The standalone fixture has no kit, compiler or policy file.
   # These five have to exist, the others run when they are there. tests/agents.test.sh needs the five programs
   all=$( (printf '%s\n' verify land stop upkeep policy; ls tests/*.test.sh 2>/dev/null | sed 's|^tests/||; s/\.test\.sh$//') | sort -u | grep -vx agents)
   for t in $all; do
@@ -140,11 +149,28 @@ external_refs() {
   echo "Fix: remove external URLs from agent-facing and ecosystem docs."
   return 1
 }
+source_id() {
+  revision=$(git rev-parse HEAD) || return 1
+  perl -MDigest::SHA -MFile::Find -e '
+    my $sha = Digest::SHA->new(256);
+    $sha->add(shift);
+    my @files = ("go.mod", "VERSION");
+    push @files, "go.sum" if -f "go.sum";
+    find({no_chdir => 1, wanted => sub { push @files, $_ if /\.go$/ }}, "cmd", "internal");
+    for (sort @files) {
+      open my $f, "<", $_ or die "$_: $!";
+      $sha->add($_, "\0")->addfile($f);
+    }
+    print $sha->hexdigest;
+  ' "$revision"
+}
 go_cli() {
   [ -f go.mod ] || return 0
   command -v go >/dev/null || { echo "Fix: install Go to run Leftlane's own CLI tests and build."; return 1; }
-  GOPROXY=off go test ./... || return 1
-  GOPROXY=off CGO_ENABLED=0 go build -trimpath -o "$out/leftlane" ./cmd/leftlane || return 1
+  stamp=$(source_id) || return 1
+  go_result=0
+  GOPROXY=off go test ./... || go_result=1
+  GOPROXY=off CGO_ENABLED=0 go build -trimpath -ldflags "-X github.com/arnelkujevic/leftlane/internal/check.SourceID=$stamp" -o "$out/leftlane" ./cmd/leftlane || return 1
   want=$(cat VERSION) || return 1
   got=$(cd "$out" && ./leftlane version) || return 1
   [ "$got" = "$want" ] || { echo "leftlane version printed '$got', expected '$want'"; return 1; }
@@ -154,6 +180,7 @@ go_cli() {
   fi
   grep -q 'usage:' "$out/go-err" || { echo "leftlane bogus did not print usage"; return 1; }
   [ -z "$(ls -A "$out/go-probe")" ] || { echo "leftlane bogus created side effects"; return 1; }
+  return "$go_result"
 }
 step syntax syntax || red="$red syntax"
 step "files with a key in them" keys || red="$red keys"
