@@ -70,6 +70,18 @@ func invokeStop(t *testing.T, repo, session string, extraEnv ...string) map[stri
 	return m
 }
 
+func TestStopBeforeFirstCommit(t *testing.T) {
+	repo, _ := setupProject(t)
+	runGit(t, repo, "checkout", "--orphan", "new")
+	if err := os.WriteFile(filepath.Join(repo, "red"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", "red")
+	if got := invokeStop(t, repo, "first"); got["decision"] != "block" || !strings.Contains(got["reason"], "red marker") {
+		t.Fatalf("expected check feedback before first commit, got %v", got)
+	}
+}
+
 func TestStopCleanCachedDirtyRenameSymlinkBreakerTimeout(t *testing.T) {
 	repo, _ := setupProject(t)
 
