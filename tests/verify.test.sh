@@ -9,8 +9,12 @@
 # The hooks and the settings are the ones of this repository, as SETUP.md hands them on.
 here=$(cd "$(dirname "$0")/.." && pwd)
 if [ $# -gt 1 ]; then
+  mtmp=$(mktemp -d) || exit 2
+  trap 'rm -rf "$mtmp"' EXIT
   red=0
-  for l; do echo "== $l"; sh "$here/tests/verify.test.sh" "$l" || red=1; done
+  for l; do (sh "$here/tests/verify.test.sh" "$l"; echo $? >"$mtmp/$l.rc") >"$mtmp/$l.log" 2>&1 & done
+  wait
+  for l; do echo "== $l"; cat "$mtmp/$l.log"; [ "$(cat "$mtmp/$l.rc")" = 0 ] || red=1; done
   exit $red
 fi
 lang=${1:-node} tool=${1:-node}
@@ -69,7 +73,7 @@ G
   rm details
   probe . 1 'blocked .*bypass.*unknown'
 )
-team || exit 1
+# team runs in the worker pool below when $# = 0
 
 good=$tmp/good
 mkdir -p "$good/scripts" "$good/.github/workflows"
@@ -141,10 +145,10 @@ passed='$passed'
 T
 cat >>scripts/check.sh <<'T'
 cd "$(dirname "$0")/.." || exit 1
+git ls-files -co --exclude-standard | xargs grep -lE 'ghp_[A-Za-z0-9]{36}' && { echo "token found"; exit 1; }
 red=0
 out=$(run 2>&1) || { echo "$out"; red=1; }
 echo "$out" | grep -Eq "$passed" || { echo "no test passed"; red=1; }
-git ls-files -co --exclude-standard | xargs grep -lE 'ghp_[A-Za-z0-9]{36}' && { echo "token found"; red=1; }
 exit $red
 T
 cat >scripts/try.sh <<T
@@ -177,17 +181,33 @@ sed "$off" "$tests" >"$tmp/r"; cat "$tmp/r" >"$tests"; git diff >"$tmp/no-tests.
 verify() { p=$1; shift; sh "$here/verify.sh" --tool $tool "$p" "$tmp/no-tests.patch" "$tmp/fault.patch" "$@"; }
 
 failed=0
-verify "$good" >"$tmp/out" 2>&1 &&
-  ! grep -q '^blocked' "$tmp/out" &&
-  grep -q '^clear  *no-tests.patch: check is red' "$tmp/out" && grep -q "^clear  *without $tool: check is red" "$tmp/out" && [ -z "$(git status --porcelain)" ] && echo "ok    good $lang project passes" ||
-  { echo "WRONG good $lang project fails"; cat "$tmp/out"; exit 1; }
+# Dynamic 4-worker pool (no wave barrier stalls): each worker reads one token, runs, returns token
+mkfifo "$tmp/pool"
+exec 9<>"$tmp/pool"
+printf 'x\nx\nx\nx\n' >&9
+spawn() {
+  read -r _tok <&9
+  (
+    trap 'printf "x\n" >&9' EXIT
+    "$@"
+  ) &
+}
+run_good() {
+  verify "$good" >"$tmp/good.out" 2>&1 &&
+    ! grep -q '^blocked' "$tmp/good.out" &&
+    grep -q '^clear  *no-tests.patch: check is red' "$tmp/good.out" && grep -q "^clear  *without $tool: check is red" "$tmp/good.out" && [ -z "$(git -C "$good" status --porcelain)" ] && echo "ok    good $lang project passes" ||
+    { echo "WRONG good $lang project fails"; cat "$tmp/good.out"; }
+}
+run_good_log() { run_good >"$tmp/00_good.0.log" 2>&1; }
+run_team_log() { team >"$tmp/00_team.0.log" 2>&1 || echo "WRONG team failed"; }
 
-# <lines verify.sh has to report, with | between them> <command that plants the mistakes>. Four at a time, each in its own copy
+# <lines verify.sh has to report, with | between them> <command that plants the mistakes>. Up to four at a time, each in its own copy
 count=0
 mistake() {
-  count=$((count + 1)); plant "$tmp/m$count" "$1" "$2" >"$tmp/m$count.log" 2>&1 &
-  [ $((count % 4)) != 0 ] || wait
+  count=$((count + 1))
+  spawn run_plant "$tmp/m$count" "$1" "$2"
 }
+run_plant() { plant "$1" "$2" "$3" >"$1.log" 2>&1; }
 plant() {
   cp -R "$good" "$1"; cd "$1" || exit 2
   eval "$3"; git add -Af; git commit -qm mistake || { echo "WRONG nothing planted: $2"; return; }
@@ -197,7 +217,14 @@ plant() {
     else echo "WRONG missed: $line"; cat "$1.out"; fi
   done
 }
-planted() { wait; cat "$tmp"/m*.log; ! grep -q '^WRONG' "$tmp"/m*.log || failed=1; }
+planted() {
+  wait
+  for _f in "$tmp"/00_team.0.log "$tmp"/00_good.0.log "$tmp"/m*.log; do
+    [ -f "$_f" ] || continue
+    cat "$_f"
+    ! grep -q '^WRONG' "$_f" || failed=1
+  done
+}
 change() { sed "$1" "$2" >../x.$$.$count && cat ../x.$$.$count >"$2"; }
 edit() { jq "$1" "$2" >../j.$count && cat ../j.$count >"$2"; }
 
@@ -209,8 +236,10 @@ finds() {
 }
 copy() { rm -rf "$tmp/m"; cp -R "$good" "$tmp/m"; cd "$tmp/m" || exit 2; }
 
+spawn run_good_log
 no_tool='change "s/^out=/command -v $tool >\/dev\/null || exit 0; &/" scripts/check.sh'
 if [ $# = 1 ]; then mistake "without $tool" "$no_tool"; planted; exit $failed; fi
+spawn run_team_log
 
 deny_pair() {
   edit "del(.permissions.deny[] | select(. == \"Bash($1)\"))" .claude/settings.json
@@ -218,7 +247,6 @@ deny_pair() {
 }
 
 # These do not get in each other's way, so they share a copy
-mistake "scripts/limit exists" 'git rm -q scripts/limit'
 mistake "snapshot: cannot rebuild" '
   echo "# local edit" >>scripts/agent
   mkdir "$tmp/failed-kit"
@@ -226,30 +254,41 @@ mistake "snapshot: cannot rebuild" '
   here=$tmp/failed-kit
   printf "echo partial\nexit 1\n" >"$here/snapshot.sh"'
 mistake "snapshot: does not match what was installed" 'echo "bogus scripts/unknown" >>.agents/installed'
-mistake "scripts and hooks keep LF, also on Windows" 'change /limit/d .gitattributes'
-mistake "snapshot: does not match what was installed: scripts/stop.sh .gemini/settings.json|Claude: deny rules missing: Bash(git commit -na*)|opencode: work that cannot|Codex: work that cannot" '
+mistake "scripts and hooks keep LF, also on Windows|snapshot: does not match what was installed: scripts/stop.sh .gemini/settings.json|Claude: deny rules missing: Bash(git commit -na*)|opencode: work that cannot|Codex: work that cannot|no-tests.patch: check stayed green|a change after green|node hangs: the agent is not sent back|CLAUDE.md loads|AGENTS.md has a directory tree|does not work: npm run nothing|ticket: an epic becomes|Codex says done on red" '
+  change /limit/d .gitattributes
   deny_pair "git commit -na*"
   change "/-na/d" .codex/rules/default.rules
-  change "/stop.sh/d; s/^[0-9a-f]*\( .gemini\)/0123\1/" .agents/installed'
-mistake "AGENTS.md has no commands|AGENTS.md has a directory tree|AGENTS.md is over 30 lines|.github/PULL_REQUEST_TEMPLATE.md exists|snapshot: .agents/installed is missing|scripts/try.sh: shows nothing|Claude: deny rules missing: Bash(git push * +*)|opencode: work that cannot|Codex: work that cannot" '
+  change "/stop.sh/d; s/^[0-9a-f]*\( .gemini\)/0123\1/" .agents/installed
+  change "/no test passed/d" scripts/check.sh
+  change "s/git ls-files -o --exclude-standard -z/true/" scripts/stop.sh
+  change "s/^if \[ .result = 124.*/[ \$result != 124 ] || exit 0; &/" scripts/stop.sh
+  git rm -q CLAUDE.md; printf "\nsrc/ - the code\n  main.js\n\n\140\140\140bash\nnpm run nothing\n\140\140\140\n" >>AGENTS.md
+  change "s/blocked_by\" -F/nothing\" -F/" scripts/upkeep.sh
+  edit ".hooks.Stop[0].hooks[0].command=\"sh /nowhere/stop.sh\"" .codex/hooks.json'
+mistake "AGENTS.md has no commands|AGENTS.md has a directory tree|AGENTS.md is over 30 lines|.github/PULL_REQUEST_TEMPLATE.md exists|snapshot: .agents/installed is missing|scripts/try.sh: shows nothing|Claude: deny rules missing: Bash(git push * +*)|opencode: work that cannot|Codex: work that cannot|without node|node hangs: something it started still runs" '
   deny_pair "git push * +*"
   change "/bash.*land/d" .codex/rules/default.rules
   git rm -q .github/PULL_REQUEST_TEMPLATE.md .agents/installed; echo true >scripts/try.sh
-  printf "hello\nsrc/\n├─ main.js\n" >AGENTS.md; i=3; while [ "$i" -lt 30 ]; do i=$((i + 1)); echo "line $i" >>AGENTS.md; done; printf "last" >>AGENTS.md'
-mistake "ticket: .github/ISSUE_TEMPLATE/bug.yml is not a valid form|ticket: the fields of task.yml do not|ticket: an epic becomes|does not work: npm run nothing|Claude: deny rules missing: Bash(gh api *mergePullRequest*)|opencode: work that cannot" '
+  printf "hello\nsrc/\n├─ main.js\n" >AGENTS.md; i=3; while [ "$i" -lt 30 ]; do i=$((i + 1)); echo "line $i" >>AGENTS.md; done; printf "last" >>AGENTS.md
+  '"$no_tool"'
+  change "s/setpgrp(0, 0);//; s/=> -.pid/=> \$pid/" scripts/limit'
+mistake "ticket: .github/ISSUE_TEMPLATE/bug.yml is not a valid form|ticket: the fields of task.yml do not|ticket: an epic becomes|does not work: npm run nothing|Claude: deny rules missing: Bash(gh api *mergePullRequest*)|opencode: work that cannot|fault.patch: check stayed green" '
   deny_pair "gh api *mergePullRequest*"
   change "s/^sh scripts.*/&\nnpm run nothing/" AGENTS.md
   change "s/label: How/lable: How/" .github/ISSUE_TEMPLATE/bug.yml
-  change "s/--json body --jq .body/--json title --jq .title/; s/^    for t in .*Done when.*/    exit 0/" scripts/upkeep.sh'
+  change "s/--json body --jq .body/--json title --jq .title/; s/^    for t in .*Done when.*/    exit 0/" scripts/upkeep.sh
+  change "s/900), 500/200), 200/" test/refund.test.js'
 mistake "scripts/try.sh: using|MCP: AGENTS.md does not say what these are for: codexserver shop|cleanup: the agent does not hear|second look: no report|Claude: deny rules missing: Bash(bash scripts/land.sh*)|opencode: work that cannot" '
   deny_pair "bash scripts/land.sh*"
   echo "exit 1" >scripts/try.sh
   echo "{\"mcpServers\":{\"shop\":{}}}" >.mcp.json; echo "[mcp_servers.codexserver]" >>.codex/config.toml
   change "s/--since=/--until=/; s/git reset -q --hard .*/git add -A; git commit -qm x/" scripts/upkeep.sh'
-mistake "cleanup: a trial run|Claude: deny rules missing: Bash(git commit -n), Bash(sh scripts/land.sh*), Bash(git push --force)|opencode: work that cannot" '
+mistake "cleanup: a trial run|Claude: deny rules missing: Bash(git commit -n), Bash(sh scripts/land.sh*), Bash(git push --force)|opencode: work that cannot|workflow runs scripts/check.sh|after three tries it may stop" '
   change "/git commit/d" scripts/upkeep.sh
   edit "del(.permissions.deny[] | select(. == \"Bash(git push --force)\" or . == \"Bash(git commit -n)\" or . == \"Bash(sh scripts/land.sh*)\"))" .claude/settings.json
-  edit "del(.permission.bash[\"git push --force\"])" opencode.json'
+  edit "del(.permission.bash[\"git push --force\"])" opencode.json
+  perl -pi -e "s/- run: sh scripts.check.sh/- name: sh scripts\/check.sh\n        run: true/" .github/workflows/check.yml
+  change "s/-gt 3/-gt 99/" scripts/stop.sh'
 mistake "CLAUDE.md loads|no .env file is in git|workflow runs scripts/check.sh|workflow runs scripts/try.sh|workflow has read-only|workflow has a timeout|workflow has no if|actions are pinned|Claude: deny rules missing: Bash(git clean *)|Claude: commands run in the sandbox|Codex: commands run in the sandbox|Codex: work that cannot|Gemini: reads AGENTS.md|opencode: work that cannot|.codex/hooks.json is not valid JSON" '
   echo hello >CLAUDE.md
   echo A=1 >.env
@@ -261,36 +300,36 @@ mistake "CLAUDE.md loads|no .env file is in git|workflow runs scripts/check.sh|w
   edit "del(.context)" .gemini/settings.json
   edit "del(.permission.bash[\"git clean *\"])" opencode.json
   echo "{" >.codex/hooks.json'
-mistake ".env and .env.local|Claude: no Stop hook|Codex: no Stop hook|Gemini: no AfterAgent hook|push to main: went through|push with a key in an older commit" '
-  echo x >.gitignore
-  for f in .claude/settings.json .codex/hooks.json .gemini/settings.json; do edit "del(.hooks.Stop, .hooks.AfterAgent)" $f; done
-  printf "#!/bin/sh\nexit 0\n" >.githooks/pre-push'
-mistake "CLAUDE.md loads|AGENTS.md has a directory tree|does not work: npm run nothing|ticket: an epic becomes|Codex says done on red" '
-  git rm -q CLAUDE.md; printf "\nsrc/ - the code\n  main.js\n\n\140\140\140bash\nnpm run nothing\n\140\140\140\n" >>AGENTS.md
-  change "s/blocked_by\" -F/nothing\" -F/" scripts/upkeep.sh
-  edit ".hooks.Stop[0].hooks[0].command=\"sh /nowhere/stop.sh\"" .codex/hooks.json'
 mistake "workflow runs scripts/check.sh|workflow runs scripts/try.sh|MCP: AGENTS.md does not say what these are for: deep dotted git git.evil one|AGENTS.md has a directory tree|Claude says done on red" '
   change "s/- run: sh scripts.check.sh/# &/; s/- run: \\(sh scripts.try.sh\\)/- name: \\1/" .github/workflows/check.yml; echo "        run: true" >>.github/workflows/check.yml
   echo "{\"mcpServers\":{\"git\":{}}}" >.mcp.json; printf "[mcp_servers.\"git.evil\"]\n  [mcp_servers.deep.env]\n[mcp_servers.\\047one\\047]\n[x]\nmcp_servers.dotted.command = \"a\"\n" >>.codex/config.toml
   printf "\nNever commit server secrets to git.\n\n\140\140\140\nsrc/\n  refund.js\n\140\140\140\n" >>AGENTS.md
   change "s/decision/decided/" scripts/stop.sh'
-mistake "workflow runs scripts/check.sh|after three tries it may stop" '
-  perl -pi -e "s/- run: sh scripts.check.sh/- name: sh scripts\/check.sh\n        run: true/" .github/workflows/check.yml
-  change "s/-gt 3/-gt 99/" scripts/stop.sh'
-mistake "a change after green" 'change "s/git ls-files -o --exclude-standard -z/true/" scripts/stop.sh'
-mistake "node hangs: the agent is not sent back" 'change "s/^if \[ .result = 124.*/[ \$result != 124 ] || exit 0; &/" scripts/stop.sh'
-mistake "node hangs: something it started still runs" 'change "s/setpgrp(0, 0);//; s/=> -.pid/=> \$pid/" scripts/limit'
+mistake "scripts/limit exists|.env and .env.local|Claude: no Stop hook|Codex: no Stop hook|Gemini: no AfterAgent hook|push to main: went through|push with a key in an older commit|token in a new file" '
+  git rm -q scripts/limit
+  echo x >.gitignore
+  for f in .claude/settings.json .codex/hooks.json .gemini/settings.json; do edit "del(.hooks.Stop, .hooks.AfterAgent)" $f; done
+  printf "#!/bin/sh\nexit 0\n" >.githooks/pre-push
+  change /ghp_/d scripts/check.sh'
 mistake "good code: check is red" 'change "s/900), 500/900), 501/" test/refund.test.js'
-mistake "token in a new file" 'change /ghp_/d scripts/check.sh'
-mistake "no-tests.patch: check stayed green" 'change "/no test passed/d" scripts/check.sh'
-mistake "without node" "$no_tool"
-mistake "fault.patch: check stayed green" 'change "s/900), 500/200), 200/" test/refund.test.js'
-planted
+
+# Shared lightweight base for cases that only check Push or GitHub (no agents, upkeep, or Node runs)
+small_good=$tmp/small_good
+cp -R "$good" "$small_good"
+(
+  cd "$small_good" || exit 2
+  git rm -rq .claude .codex .gemini opencode.json .agents scripts/upkeep.sh
+  printf '#!/bin/sh\necho ok\n' >scripts/check.sh
+  printf '#!/bin/sh\necho ok\n' >scripts/try.sh
+  git add -A; git commit -qm "Small base"
+) || exit 2
 
 # <what it is> <pattern the output needs>, in the last output
 finds() { if grep -Eq "$2" "$out"; then echo "ok    $1"; else echo "WRONG $1"; cat "$out"; fi; }
 copy() { m=$tmp/$1 out=$tmp/$1.out; cp -R "$good" "$m"; cd "$m" || exit 2; }
+small_copy() { m=$tmp/$1 out=$tmp/$1.out; cp -R "$small_good" "$m"; cd "$m" || exit 2; }
 look() { verify "$m" >"$out" 2>&1; }
+look_small() { sh "$here/verify.sh" "$m" >"$out" 2>&1; }
 
 only_claude() {
   copy claude; rm -r .codex .gemini; sh "$here/snapshot.sh" .; echo "# mine" >>scripts/agent
@@ -331,8 +370,9 @@ update_kit() {
 # Settings of the person, for all their repositories
 own_hooks() {
   mkdir "$tmp/own"; printf '#!/bin/sh\n# mine\n' >"$tmp/own/pre-push"; chmod +x "$tmp/own/pre-push"
-  copy own-hooks; export GIT_CONFIG_GLOBAL="$tmp/own.config"; git config --file "$GIT_CONFIG_GLOBAL" core.hooksPath "$tmp/own"
-  look
+  copy own-hooks; git rm -q scripts/upkeep.sh; printf '#!/bin/sh\necho ok\n' >scripts/check.sh; printf '#!/bin/sh\necho ok\n' >scripts/try.sh; git commit -qam "Push only"
+  export GIT_CONFIG_GLOBAL="$tmp/own.config"; git config --file "$GIT_CONFIG_GLOBAL" core.hooksPath "$tmp/own"
+  look_small
   finds "core.hooksPath: said, and the push goes through there" "^ +git runs the hooks in .*own|^blocked  *push to main: went through"
   for f in .claude/settings.json .codex/hooks.json .gemini/settings.json; do
     sh -c "$(jq -r '.hooks.SessionStart[0].hooks[0].command' $f)" 2>/dev/null
@@ -344,15 +384,16 @@ signing() {
   look; finds "commits have to be signed, and signing fails: nothing is blocked" '^0 blocked'
 }
 color_always() {
-  copy color; export GIT_CONFIG_GLOBAL="$tmp/color.config"; git config --file "$GIT_CONFIG_GLOBAL" color.ui always
-  look; finds "color.ui=always: key in an older commit is still refused" '^clear  *push with a key in an older commit: refused'
+  small_copy color; export GIT_CONFIG_GLOBAL="$tmp/color.config"; git config --file "$GIT_CONFIG_GLOBAL" color.ui always
+  look_small; finds "color.ui=always: key in an older commit is still refused" '^clear  *push with a key in an older commit: refused'
 }
 # Any default branch is protected, also when the setup is on another one
 on_trunk() { # <copy>
   copy "$1"; git branch -qm trunk; git init -q --bare -b trunk "$m.git"; git remote add origin "$m.git"; git push -q origin trunk; git checkout -qb setup
 }
 unknown_trunk() {
-  on_trunk unknown; look
+  small_copy unknown; git branch -qm trunk; git init -q --bare -b trunk "$m.git"; git remote add origin "$m.git"; git push -q origin trunk; git checkout -qb setup
+  look_small
   finds "a clone that does not know its default branch: told how" '^blocked  *this clone does not know.*set-head'
   finds "trunk is not protected then" '^blocked  *push to trunk: went through'
 }
@@ -371,27 +412,23 @@ case $2 in
 esac
 G
 chmod +x "$tmp/bin/gh"
-hub() { # <copy>
-  copy "$1"; git init -q --bare -b main "$m.git"; git remote add origin https://github.com/nobody/refunds.git
+# These only ask what is said about GitHub. Without agents, that takes a fraction of a second
+small_hub() { # <copy>
+  small_copy "$1"; git init -q --bare -b main "$m.git"; git remote add origin https://github.com/nobody/refunds.git
   git config url."$m.git".insteadOf https://github.com/nobody/refunds.git; git push -q origin main
   export HUB="$m.hub" PATH="$tmp/bin:$PATH"; mkdir "$HUB"; echo success >"$HUB/run"
 }
 free() {
-  hub free; look
+  small_hub free; look_small
   finds "GitHub: a private repository without a plan" '^your turn  *GitHub: a red pull request can be merged. Protection needs'
   finds "GitHub: Dependabot is off, with the command" '^your turn  *Dependabot: gh api -X PUT repos/nobody/refunds/'
 }
 protected() {
-  hub protected; jq '.rules' "$here/ruleset.json" >"$HUB/rules"; touch "$HUB/alerts"; look
+  small_hub protected; jq '.rules' "$here/ruleset.json" >"$HUB/rules"; touch "$HUB/alerts"; look_small
   finds "GitHub: our own ruleset counts as protection" '^clear  *GitHub: nothing gets into'
   finds "GitHub: Dependabot is on" '^clear  *Dependabot'
   finds "GitHub: without CODEOWNERS it says who has to look" '^  *GitHub: no CODEOWNERS'
 }
-# These only ask what is said about GitHub. Without agents, that takes a second instead of eight
-small_hub() { # <copy>
-  hub "$1"; git rm -rq .claude .codex .gemini opencode.json .agents scripts/upkeep.sh; git commit -qm "No agents"; git push -q origin main
-}
-look_small() { sh "$here/verify.sh" "$m" >"$out" 2>&1; }
 owners() { # <copy> <true or false>
   small_hub "$1"; mkdir -p .github; echo '/scripts/ @someone' >.github/CODEOWNERS; git add .; git commit -qm owners; git push -q origin main
   jq --argjson on "$2" '.rules | map(if .type == "pull_request" then .parameters.require_code_owner_review = $on else . end)' "$here/ruleset.json" >"$HUB/rules"; look_small
@@ -412,13 +449,12 @@ no_thread() { rule_off no_thread "without required_review_thread_resolution" '.r
 no_strict() { rule_off no_strict "without strict_required_status_checks_policy" '.rules | map(if .type == "required_status_checks" then .parameters.strict_required_status_checks_policy = false else . end)'; }
 no_delete() { rule_off no_delete "without deletion" '.rules | map(select(.type != "deletion"))'; }
 no_nff() { rule_off no_nff "without non_fast_forward" '.rules | map(select(.type != "non_fast_forward"))'; }
-(update_kit) >"$tmp/update_kit.log" 2>&1
-n=0
-for case in own_hooks signing color_always only_claude unknown_trunk trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff; do
-  n=$((n + 1)); ($case) >"$tmp/$case.log" 2>&1 &
-  [ $((n % 4)) != 0 ] || wait
+
+run_case() { ($1) >"$tmp/$1.log" 2>&1; }
+for case in signing only_claude trunk own_hooks color_always unknown_trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff update_kit; do
+  spawn run_case "$case"
 done
-wait
+planted
 cat "$tmp"/*[a-z].log; ! grep -q '^WRONG' "$tmp"/*[a-z].log || failed=1
 [ $failed = 0 ] && echo "all planted mistakes found"
 exit $failed
