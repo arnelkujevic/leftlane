@@ -1,8 +1,10 @@
 #!/bin/sh
-# Tests scripts/stop.sh and scripts/limit. Needs git, jq and perl.
+# Tests scripts/stop.sh and scripts/limit. Needs git, Go and perl.
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
+fixture=$tmp/fixture
+(cd "$here" && GOPROXY=off go build -trimpath -o "$fixture" ./internal/testutil/cmd/fixture) || exit 1
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 mkdir -p "$tmp/p/scripts"; cd "$tmp/p" || exit 2
 git init -q -b main
@@ -14,82 +16,82 @@ bad=0
 want() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; echo "$a"; bad=1; fi; }
 stop() { a=$(echo "{\"session_id\":\"${1:-one}\",\"stop_hook_active\":false}" | sh scripts/stop.sh); }
 runs() { wc -l <../runs 2>/dev/null | tr -d ' ' || echo 0; }
-is() { printf '%s\n' "$a" | jq -e "$1" >/dev/null 2>&1; }
+is() { printf '%s\n' "$a" | "$fixture" reply "$@"; }
 
 stop; stop; want "green: may stop, and the check runs only once" '[ -z "$a" ] && [ "$(runs)" = 1 ]'
 echo new >file; stop; want "a new file: runs again" '[ "$(runs)" = 2 ]'
 touch red; printf 'quote " backslash \\ tab\t umlaut \303\274 colour \033[31m\nlast line\n' >out
-stop; want "red: sent back, with the output" 'is ".decision == \"block\" and (.reason | contains(\"quote \\\" backslash \\\\ tab\\t umlaut ü\") and contains(\"last line\"))"'
-want "first red try: does not ask about a shared assumption" 'is ".reason | contains(\"assumption both shared\") | not"'
+stop; want "red: sent back, with the output" 'is -block -- "quote \" backslash \\ tab	 umlaut ü" "last line"'
+want "first red try: does not ask about a shared assumption" 'is -exclude "assumption both shared"'
 printf 'broken \377 byte\n' >out
-stop; want "output that is not UTF-8 is still valid JSON" 'is ".decision == \"block\""'
-want "second red try: only one fix has failed, does not ask either" 'is ".reason | contains(\"assumption both shared\") | not"'
+stop; want "output that is not UTF-8 is still valid JSON" 'is -block'
+want "second red try: only one fix has failed, does not ask either" 'is -exclude "assumption both shared"'
 stop
-want "third red try: asks about the shared assumption" 'is ".reason | contains(\"assumption both shared\")"'
-stop two; want "another session has tries of its own" 'is ".decision == \"block\""'
-stop; want "after three tries: may stop, and says that it is red" 'is ".decision == null and (.systemMessage | contains(\"still red\"))"'
-perl -e 'print "line $_ " . ("x" x 110) . "\n" for 1..99; print "very last line\n"' >out
-stop trunc; want "red: long output without failure marker is truncated and keeps the last line" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"omitted\") and contains(\"very last line\"))"'
-perl -e 'print "setup ok\nFAIL  first_assertion: expected 200 got 500\n  detail line\n"; print "teardown $_ " . ("t" x 110) . "\n" for 1..90; print "final diagnostic: 1 failed\n"' >out
-stop buried; want "red: buried failing assertion before long teardown keeps command, first failure, gap marker and final diagnostic" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"scripts/check.sh\") and contains(\"FAIL  first_assertion: expected 200 got 500\") and contains(\"omitted\") and contains(\"final diagnostic: 1 failed\"))"'
+want "third red try: asks about the shared assumption" 'is -- "assumption both shared"'
+stop two; want "another session has tries of its own" 'is -block'
+stop; want "after three tries: may stop, and says that it is red" 'is -allow -message -- "still red"'
+"$fixture" log tail >out || exit 1
+stop trunc; want "red: long output without failure marker is truncated and keeps the last line" 'is -block -max 8200 -- "omitted" "very last line"'
+"$fixture" log assertion >out || exit 1
+stop buried; want "red: buried failing assertion before long teardown keeps command, first failure, gap marker and final diagnostic" 'is -block -max 8200 -- "scripts/check.sh" "FAIL  first_assertion: expected 200 got 500" "omitted" "final diagnostic: 1 failed"'
 want "buried failure leaves no persistent log" '[ -z "$(find .git/agent-check -type f ! -name "tries-*" ! -name green)" ]'
 printf 'FAIL  short_assertion: expected 1 got 2\nfinal short diagnostic\n' >out
-stop short; want "red: short log is kept intact without a gap marker" 'is ".decision == \"block\" and (.reason | contains(\"FAIL  short_assertion: expected 1 got 2\") and contains(\"final short diagnostic\") and (contains(\"omitted\") | not))"'
-perl -e 'print "FAIL: single_line_assertion " . ("x" x 9500) . " single_line_end"' >out
-stop oneline; want "red: single long line keeps first failure, gap marker and end within limit" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"FAIL: single_line_assertion\") and contains(\"omitted\") and contains(\"single_line_end\"))"'
-perl -e 'print "FAIL  utf8_assertion: üñîçødé\n"; print(("€" x 40) . "\n") for 1..90; print "utf8 final: 日本語\n"' >out
-stop utf8; want "red: long UTF-8 log stays valid UTF-8 and keeps first failure and final diagnostic" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"FAIL  utf8_assertion: üñîçødé\") and contains(\"omitted\") and contains(\"utf8 final: 日本語\"))"'
-perl -e 'print "installing NoException helper\ncompiling HttpException.java\n"; print "setup $_ " . ("s" x 110) . "\n" for 1..65; print "FAIL  real_bug: expected 1 got 2\n"; print "teardown $_ " . ("t" x 110) . "\n" for 1..90; print "final_diag\n"' >out
-stop exc; want "red: setup lines naming Exception do not hide the first real failure" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"FAIL  real_bug: expected 1 got 2\") and contains(\"omitted\") and contains(\"final_diag\"))"'
-perl -e 'print "✖ node_test_failure (1.2ms)\n"; print "teardown $_ " . ("t" x 110) . "\n" for 1..90; print "node final diag\n"' >out
-stop nodex; want "red: node --test heavy cross marker keeps first failure and final diagnostic" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"✖ node_test_failure\") and contains(\"omitted\") and contains(\"node final diag\"))"'
-perl -e 'print "AssertionError: expected 0 errors got 1\n"; print "teardown $_ " . ("t" x 110) . "\n" for 1..90; print "assert final diag\n"' >out
-stop zeroerr; want "red: AssertionError mentioning 0 errors is not masked by pass-summary guard" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"AssertionError: expected 0 errors got 1\") and contains(\"omitted\") and contains(\"assert final diag\"))"'
-perl -e 'print "--- FAIL: test handles no errors (0.01s)\n"; print "teardown $_ " . ("t" x 110) . "\n" for 1..90; print "go final diag\n"' >out
-stop noerr; want "red: --- FAIL mentioning no errors is not masked by pass-summary guard" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"--- FAIL: test handles no errors (0.01s)\") and contains(\"omitted\") and contains(\"go final diag\"))"'
-perl -e 'print "{" . ("x" x 22000) . " REAL_BUG 1}\nred: lint\n"' >out
-stop json; want "red: a long line before a short last line stays" 'is ".reason | utf8bytelength <= 8200 and contains(\"REAL_BUG 1\") and contains(\"red: lint\")"'
-perl -e 'print "{" . ("x" x 22000) . " REAL_BUG 1}\nFAIL lint\n"' >out
-stop jsonfail; want "red: a long line before a short last line stays, even if that line is a failure marker" 'is ".reason | utf8bytelength <= 8200 and contains(\"REAL_BUG 1\") and contains(\"FAIL lint\")"'
-perl -e 'print "Cart.java:14: error: cannot find REAL_BUG\n"; print "w $_ " . ("w" x 110) . "\n" for 1..90; print "FAILURE: Build failed with an exception.\n"' >out
-stop build; want "red: a closing summary does not hide the error before it" 'is ".reason | utf8bytelength <= 8200 and contains(\"REAL_BUG\") and contains(\"FAILURE: Build failed\")"'
-perl -e 'print "s $_ " . ("s" x 236) . "\n" for 1..2; print "y" x 2300 . " AssertionError: REAL_BUG\n"; print "t $_ " . ("t" x 110) . "\n" for 1..90' >out
-stop middle; want "red: a failure late in its line stays" 'is ".reason | utf8bytelength <= 8200 and contains(\"REAL_BUG\")"'
-perl -e 'print "fatal: No names found, cannot describe anything.\n"; print "a $_ " . ("a" x 110) . "\n" for 1..90; print "src/a.ts: REAL_BUG 2\n"; print "b $_ " . ("b" x 110) . "\n" for 1..40' >out
-stop early; want "red: a harmless first match leaves more room for the end" 'is ".reason | utf8bytelength <= 8200 and contains(\"No names found\") and contains(\"REAL_BUG 2\")"'
-perl -e 'print "$_:5  error  Unexpected any, use a type that says more about it\n" for 1..200; print "\n✖ 200 problems (200 errors, 0 warnings)\n"' >out
-stop lint; want "red: a match at the very end keeps what came before it" 'is ".reason | utf8bytelength <= 8200 and utf8bytelength > 7000 and contains(\"\n199:5  error\") and contains(\"200 problems\")"'
-perl -e 'print "test_x ... ok (ValueError: bad)\nError: 0, Warning: 2\nhandles Exception: ok\n"; print "p $_ " . ("p" x 110) . "\n" for 1..60; print "FAIL  real_bug: expected 1 got 2\n"; print "t $_ " . ("t" x 110) . "\n" for 1..90' >out
-stop weak; want "red: errors that passing tests print do not hide the failure" 'is ".reason | utf8bytelength <= 8200 and contains(\"FAIL  real_bug\")"'
-perl -e 'print "a.b.c." x 20000 . "\n" . "assertion x " x 6000 . "\nend\n"' >out; began=$(date +%s)
-stop slow; want "red: long lines without a failure are searched quickly" 'is ".decision == \"block\"" && [ $(($(date +%s) - began)) -lt 5 ]'
-perl -e 'print "FAIL  before_hang: assertion failed\n"; print "teardown $_ " . ("t" x 110) . "\n" for 1..90; print "waiting before hang\n"' >out
+stop short; want "red: short log is kept intact without a gap marker" 'is -block -exclude "omitted" -- "FAIL  short_assertion: expected 1 got 2" "final short diagnostic"'
+"$fixture" log long-line >out || exit 1
+stop oneline; want "red: single long line keeps first failure, gap marker and end within limit" 'is -block -max 8200 -- "FAIL: single_line_assertion" "omitted" "single_line_end"'
+"$fixture" log unicode >out || exit 1
+stop utf8; want "red: long UTF-8 log stays valid UTF-8 and keeps first failure and final diagnostic" 'is -block -max 8200 -- "FAIL  utf8_assertion: üñîçødé" "omitted" "utf8 final: 日本語"'
+"$fixture" log exception >out || exit 1
+stop exc; want "red: setup lines naming Exception do not hide the first real failure" 'is -block -max 8200 -- "FAIL  real_bug: expected 1 got 2" "omitted" "final_diag"'
+"$fixture" log node >out || exit 1
+stop nodex; want "red: node --test heavy cross marker keeps first failure and final diagnostic" 'is -block -max 8200 -- "✖ node_test_failure" "omitted" "node final diag"'
+"$fixture" log assertion-error >out || exit 1
+stop zeroerr; want "red: AssertionError mentioning 0 errors is not masked by pass-summary guard" 'is -block -max 8200 -- "AssertionError: expected 0 errors got 1" "omitted" "assert final diag"'
+"$fixture" log go >out || exit 1
+stop noerr; want "red: --- FAIL mentioning no errors is not masked by pass-summary guard" 'is -block -max 8200 -- "--- FAIL: test handles no errors (0.01s)" "omitted" "go final diag"'
+"$fixture" log lint-red >out || exit 1
+stop json; want "red: a long line before a short last line stays" 'is -max 8200 -- "REAL_BUG 1" "red: lint"'
+"$fixture" log lint-fail >out || exit 1
+stop jsonfail; want "red: a long line before a short last line stays, even if that line is a failure marker" 'is -max 8200 -- "REAL_BUG 1" "FAIL lint"'
+"$fixture" log java >out || exit 1
+stop build; want "red: a closing summary does not hide the error before it" 'is -max 8200 -- "REAL_BUG" "FAILURE: Build failed"'
+"$fixture" log middle >out || exit 1
+stop middle; want "red: a failure late in its line stays" 'is -max 8200 -- "REAL_BUG"'
+"$fixture" log fatal >out || exit 1
+stop early; want "red: a harmless first match leaves more room for the end" 'is -max 8200 -- "No names found" "REAL_BUG 2"'
+"$fixture" log eslint >out || exit 1
+stop lint; want "red: a match at the very end keeps what came before it" 'is -max 8200 -min 7001 -- "$(printf "\n199:5  error")" "200 problems"'
+"$fixture" log summary >out || exit 1
+stop weak; want "red: errors that passing tests print do not hide the failure" 'is -max 8200 -- "FAIL  real_bug"'
+"$fixture" log speed >out || exit 1; began=$(date +%s)
+stop slow; want "red: long lines without a failure are searched quickly" 'is -block && [ $(($(date +%s) - began)) -lt 5 ]'
+"$fixture" log hang >out || exit 1
 rm red; touch hang; began=$(date +%s); export CHECK_LIMIT=1; stop three
-want "a check that hangs is ended, and the agent told why" 'is ".reason | contains(\"did not finish in 1 seconds\")" && [ $(($(date +%s) - began)) -lt 10 ]'
-want "a long hanging check keeps first failure, gap marker and final line within limit" 'is ".decision == \"block\" and (.reason | utf8bytelength <= 8200 and contains(\"scripts/check.sh\") and contains(\"FAIL  before_hang: assertion failed\") and contains(\"omitted\") and contains(\"waiting before hang\"))"'
+want "a check that hangs is ended, and the agent told why" 'is -- "did not finish in 1 seconds" && [ $(($(date +%s) - began)) -lt 10 ]'
+want "a long hanging check keeps first failure, gap marker and final line within limit" 'is -block -max 8200 -- "scripts/check.sh" "FAIL  before_hang: assertion failed" "omitted" "waiting before hang"'
 unset CHECK_LIMIT; rm hang out
 git update-ref refs/remotes/origin/main HEAD; rm file; before=$(runs)
 stop; want "nothing changed since main: no check" '[ -z "$a" ] && [ "$(runs)" = "$before" ]'
 echo '# easier' >>scripts/check.sh; stop
-want "a changed check is not blocked, but named" 'is ".decision == null and (.systemMessage | contains(\"scripts/check.sh\"))"'
+want "a changed check is not blocked, but named" 'is -allow -message -- "scripts/check.sh"'
 mkdir -p .agents; echo a rule >.agents/a.md; git add .agents; git commit -qm rule; git update-ref refs/remotes/origin/main HEAD; git mv .agents/a.md b.md; echo x >.agents/ü.md; stop
-want "one that was renamed, and one with an umlaut, are named too" 'is ".systemMessage | contains(\".agents/a.md .agents/ü.md\")"'
+want "one that was renamed, and one with an umlaut, are named too" 'is -message -- ".agents/a.md .agents/ü.md"'
 rm .agents/ü.md; git reset -q --hard
 echo x >AGENTS.md; echo x >CLAUDE.md; echo x >REVIEW.md; mkdir -p docs; echo x >docs/CODEOWNERS
 echo '{}' >scripts/policy.json; echo true >scripts/render-policy.sh; stop
-want "a change to the policy or its renderer is named" 'is ".systemMessage | contains(\"scripts/policy.json scripts/render-policy.sh\")"'
+want "a change to the policy or its renderer is named" 'is -message -- "scripts/policy.json scripts/render-policy.sh"'
 rm scripts/policy.json scripts/render-policy.sh
-want "changed rule and owner files are named too" 'is ".systemMessage | contains(\"AGENTS.md CLAUDE.md REVIEW.md docs/CODEOWNERS\")"'
+want "changed rule and owner files are named too" 'is -message -- "AGENTS.md CLAUDE.md REVIEW.md docs/CODEOWNERS"'
 rm -rf AGENTS.md CLAUDE.md REVIEW.md docs; git reset -q --hard
 printf 'echo "try failed"\n[ ! -f try_hang ] || { echo "waiting for port 5"; sleep 1000; }\n[ ! -f try_red ]\n' >scripts/try.sh
 touch try_red; stop try1
-want "red try.sh: sent back, with the output" 'is ".decision == \"block\" and (.reason | contains(\"scripts/try.sh\") and contains(\"try failed\"))"'
+want "red try.sh: sent back, with the output" 'is -block -- "scripts/try.sh" "try failed"'
 rm try_red; touch try_hang; began=$(date +%s); export CHECK_LIMIT=1; stop try2
-want "try.sh that hangs is ended, and the agent told why" 'is ".reason | contains(\"scripts/try.sh did not finish in 1 seconds\") and contains(\"waiting for port 5\")" && [ $(($(date +%s) - began)) -lt 10 ]'
+want "try.sh that hangs is ended, and the agent told why" 'is -- "scripts/try.sh did not finish in 1 seconds" "waiting for port 5" && [ $(($(date +%s) - began)) -lt 10 ]'
 unset CHECK_LIMIT; rm try_hang; stop try3
-want "green try.sh: may stop, and its output is shown" 'is ".decision == null and (.systemMessage | contains(\"try failed\"))"'
+want "green try.sh: may stop, and its output is shown" 'is -allow -message -- "try failed"'
 echo x >AGENTS.md; stop try4
-want "with a changed rule, both are said" 'is ".systemMessage | contains(\"try failed\") and contains(\"what decides that: AGENTS.md\")"'
+want "with a changed rule, both are said" 'is -message -- "try failed" "what decides that: AGENTS.md"'
 rm AGENTS.md; touch tool; chmod +x tool; stop mode; was=$(runs); chmod -x tool; stop mode
 want "a new file that is no longer executable: runs again" '[ "$(runs)" -gt "$was" ]'
 echo same >one; echo same >two; ln -s one link; stop mode; was=$(runs); ln -sf two link; stop mode
@@ -101,7 +103,7 @@ touch ../slow red
 (echo '{"session_id":"race","stop_hook_active":false}' | sh scripts/stop.sh >/dev/null) &
 pid=$!; sleep 0.2; rm red; wait $pid; rm ../slow
 touch red; stop race2
-want "a file changed mid-check does not stamp the broken state as green" 'is ".decision == \"block\""'
+want "a file changed mid-check does not stamp the broken state as green" 'is -block'
 rm red
 
 # A copied project can opt in without the kit on PATH. The pin lives outside the worktree.
@@ -129,7 +131,7 @@ pinned_hooks() (
   test "$(wc -l <"$tmp/calls")" = 1
   touch red
   echo '{}' | sh scripts/stop.sh >"$tmp/reply"
-  jq -e '.decision == "block"' "$tmp/reply" >/dev/null
+  "$fixture" reply -block <"$tmp/reply"
   printf '%s%s\n' ghp_ 0123456789abcdef >marker
   git add marker
   git commit -qm synthetic
@@ -142,7 +144,7 @@ pinned_hooks() (
   if .git/hooks/pre-push origin unused </dev/null 2>"$tmp/error"; then exit 1; fi
   grep -q 'agent-cli' "$tmp/error"
   if echo '{}' | sh scripts/stop.sh >"$tmp/reply" 2>"$tmp/error"; then exit 1; fi
-  jq -e '.decision == "block" and (.reason | contains("agent-cli"))' "$tmp/reply" >/dev/null
+  "$fixture" reply -block agent-cli <"$tmp/reply"
 )
 pinned_hooks >"$tmp/pinned" 2>&1
 rc=$?; a=$(cat "$tmp/pinned")
@@ -262,7 +264,7 @@ echo 'echo ok' >tests/land.test.sh; cp tests/land.test.sh tests/upkeep.test.sh; 
 # verify.sh compares a project with this file, so it cannot see a rule that is missing here. check.sh parity covers opencode.json
 for r in 'clean *' 'checkout -- .' 'restore .' 'stash drop *' 'stash clear*'; do
   for g in git 'git -C *'; do
-    want ".claude/settings.json denies: $g $r" 'jq -e --arg r "Bash($g $r)" ".permissions.deny | index(\$r)" "$here/.claude/settings.json" >/dev/null'
+    want ".claude/settings.json denies: $g $r" '"$fixture" denies "$here/.claude/settings.json" "Bash($g $r)"'
   done
 done
 exit $bad
