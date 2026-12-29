@@ -367,6 +367,11 @@ cap() {
   rm -f "$1.raw"
 }
 pack_comments() {
+  if [ -n "${UPKEEP_CLI:-}" ]; then
+    "$UPKEEP_CLI" ticket pack-comments --budget "$3" --issue "$4" --role "$5" <"$1" >"$2" 2>"$tmp/too-long"
+    case $? in 0) ;; 3) too_long ;; *) comments_failed issue "$4" ;; esac
+    return 0
+  fi
   perl -MJSON::PP=decode_json -e '
     my ($in, $out, $budget, $issue, $role) = @ARGV;
     open my $rfh, "<:raw", $in or exit 2;
@@ -415,6 +420,11 @@ pack_comments() {
   case $? in 0) ;; 3) too_long ;; *) comments_failed issue "$issue" ;; esac
 }
 fit_issue_body() {
+  if [ -n "${UPKEEP_CLI:-}" ]; then
+    "$UPKEEP_CLI" ticket fit-body --budget "$1" --issue "$4" <"$2" >"$3" 2>"$tmp/too-long"
+    case $? in 0) ;; 3) too_long ;; *) cat "$tmp/too-long" >&2; exit 2 ;; esac
+    return 0
+  fi
   perl -e '
     my ($budget, $in, $out, $num) = @ARGV;
     open my $fh, "<:raw", $in or die "$in: $!";
@@ -597,6 +607,10 @@ ticket_lock() {
   ' "$1" "$$" "$2" "$git_dir/upkeep-pid-guard"
 }
 match_protected_paths() {
+  if [ -n "${UPKEEP_CLI:-}" ]; then
+    "$UPKEEP_CLI" ticket match-paths --body "$tmp/issue-body"
+    return
+  fi
   perl -e '
     my $body = shift;
     open my $fh, "<", $body or die $!;
@@ -969,18 +983,23 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
     open=$(gh pr list --head "ticket/$i" --state open --json number --jq '.[].number') || exit 2
     [ -z "$open" ] || { skip "already has an open pull request"; continue; }
     gh issue view "$i" --json comments --jq ".comments[] | select(.author.login == \"$me\") | .body | @json" >"$tmp/issue-comments.json" 2>/dev/null || comments_failed issue "$i"
-    perl -MJSON::PP=decode_json -e '
-      open my $fh, "<:raw", $ARGV[0] or exit 2;
-      my $last;
-      while (my $line = <$fh>) {
-        chomp $line;
-        my $arr = eval { decode_json("[$line]") };
-        exit 2 if $@ || ref($arr) ne "ARRAY" || @$arr != 1;
-        $last = $arr->[0];
-      }
-      exit(defined $last && $last =~ /^Question:/ ? 3 : 0);
-    ' "$tmp/issue-comments.json"
-    rc=$?
+    if [ -n "${UPKEEP_CLI:-}" ]; then
+      "$UPKEEP_CLI" ticket pending-question <"$tmp/issue-comments.json"
+      rc=$?
+    else
+      perl -MJSON::PP=decode_json -e '
+        open my $fh, "<:raw", $ARGV[0] or exit 2;
+        my $last;
+        while (my $line = <$fh>) {
+          chomp $line;
+          my $arr = eval { decode_json("[$line]") };
+          exit 2 if $@ || ref($arr) ne "ARRAY" || @$arr != 1;
+          $last = $arr->[0];
+        }
+        exit(defined $last && $last =~ /^Question:/ ? 3 : 0);
+      ' "$tmp/issue-comments.json"
+      rc=$?
+    fi
     [ "$rc" != 3 ] || { skip "waiting for my answer"; continue; }
     [ "$rc" = 0 ] || comments_failed issue "$i"
     waits=$(gh api "repos/{owner}/{repo}/issues/$i" --jq '[.sub_issues_summary.total // 0, .issue_dependencies_summary.blocked_by // 0] | join(" ")') || exit 2
