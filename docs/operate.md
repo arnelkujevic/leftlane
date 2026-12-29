@@ -199,3 +199,25 @@ required check are always re-queried after every wakeup. On hosts where
 `gh event listen` is unsupported (older CLI), denied, or exits with code 8,
 waiting falls back to bounded polling. Listeners run in their own process group
 and are terminated on exit or cancellation.
+
+### External-project pilot protocol
+
+Run one small unseen task on an explicitly approved external project pinned to a clean starting commit. Pre-register:
+- failing acceptance probe command (must fail on base and pass only on a valid fix)
+- forbidden paths (`### Do not touch`)
+- intervention log (count and reason for every human action)
+- time and model budget (`LIMIT`, `AGENT_BUDGET_SECONDS`)
+- separate human reviewer account (independent of the writer)
+
+Blank measurement record:
+
+| Field | Value |
+| --- | --- |
+| Starting SHA | unknown |
+| Acceptance result | unknown |
+| Regressions | unknown |
+| Elapsed time | unknown |
+| Input tokens | unknown |
+| Output tokens | unknown |
+| Human interventions | unknown |
+| Independent verdict | unknown |
