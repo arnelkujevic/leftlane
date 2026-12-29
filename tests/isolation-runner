@@ -9,7 +9,9 @@ if [ "$2" = review ]; then
     delete-private) rm "$4"; exit 10 ;;
   esac
   case $3 in
-    diff) [ "$MODE" != broken ] || exit 2 ;;
+    diff)
+      [ "$MODE" != broken ] || exit 2
+      [ "$MODE" != hang ] || sleep 30 ;;
     *) [ "$MODE" = "$3" ] || exit 10 ;;
   esac
 elif [ "$MODE" = offline ] && [ "$3" = connect ]; then exit 2

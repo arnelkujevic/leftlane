@@ -23,5 +23,26 @@ expect marker fail 1
 expect delete fail 1
 expect broken unverified 2
 expect offline unverified 2
+MODE_TMP="$tmp/hang.t"
+if perl scripts/limit 15 env MODE=hang sh scripts/upkeep.sh review-preflight >"$MODE_TMP" 2>&1; then
+  echo "hang passed unexpectedly"; exit 1
+else
+  code=$?
+  result=$(cat "$MODE_TMP")
+  [ "$result" = unverified ] && [ "$code" = 2 ] || { echo "hang got $result ($code)"; exit 1; }
+  echo "ok isolation hang reports unverified"
+fi
+REVIEW_AGENT="relative-runner"
+expect relative unverified 2
 REVIEW_AGENT="$tmp/missing"
 expect unavailable unverified 2
+if [ -n "${LIVE_REVIEW_AGENT:-}" ]; then
+  case $LIVE_REVIEW_AGENT in /*) ;; *) echo "LIVE_REVIEW_AGENT must be an absolute path" >&2; exit 2 ;; esac
+  if REVIEW_AGENT="$LIVE_REVIEW_AGENT" sh scripts/upkeep.sh review-preflight; then
+    echo "ok live isolation evidence passed"
+  else
+    echo "live isolation evidence did not pass"; exit 1
+  fi
+else
+  echo "offline only: live reviewer isolation remains open (set LIVE_REVIEW_AGENT=/abs/path to run)"
+fi
