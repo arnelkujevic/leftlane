@@ -181,8 +181,13 @@ save() {
   ) || return 0
   echo "saved to $dir"
 }
+secret_names() {
+  grep -iE '(^|/)\.env(\..*)?$|\.env$|(^|/)(credentials|secrets)\.json$|\.(pem|key|p12|pfx)$|(^|/)id_(rsa|ed25519)(\.pub)?$' |
+    grep -ivE '\.example$|(^|[/._-])(example|sample|template)\.env$' |
+    paste -sd ' ' -
+}
 check_secrets() {
-  bad=$(git -c core.quotePath=false diff --cached --no-renames --diff-filter=d --name-only "$from" | grep -iE '(^|/)\.env(\..*)?$|\.env$|(^|/)(credentials|secrets)\.json$|\.(pem|key|p12|pfx)$|(^|/)id_(rsa|ed25519)(\.pub)?$' | grep -ivE '\.example$|(^|[/._-])(example|sample|template)\.env$' | paste -sd ' ' -)
+  bad=$(git -c core.quotePath=false diff --cached --no-renames --diff-filter=d --name-only "$from" | secret_names)
   [ -z "$bad" ] || { echo "refused secret-named file: $bad"; save; exit 1; }
 }
 run_checks() {
@@ -591,10 +596,8 @@ ticket_lock() {
     rename "$path.$self", $path or die $!;
   ' "$1" "$$" "$2" "$git_dir/upkeep-pid-guard"
 }
-check_paths() {
-  [ -n "$issue" ] && [ -s "$tmp/issue-body" ] || return 0
-  git diff --no-renames --name-only -z "$1" "$2" >"$tmp/changed-paths" || exit 1
-  touched=$(perl -e '
+match_protected_paths() {
+  perl -e '
     my $body = shift;
     open my $fh, "<", $body or die $!;
     my ($in, @paths);
@@ -611,14 +614,21 @@ check_paths() {
     @paths = grep { $_ ne "" } map { s/[.,;:)]+$//; s/^\.\///; s/\/+$//; $_ } @paths;
     exit 0 unless @paths;
     for (@paths) { $_ = quotemeta; s/\\\*/[^\/]*/g; s/\\\?/[^\/]/g }
+    my %seen;
     my @hit;
     $/ = "\0";
     while (my $f = <STDIN>) {
       chomp $f;
-      push @hit, $f if grep { $f =~ m{^$_(?:/|$)} } @paths;
+      next unless length $f;
+      push @hit, $f if !$seen{$f}++ && grep { $f =~ m{^$_(?:/|$)} } @paths;
     }
     print join(" ", @hit);
-  ' "$tmp/issue-body" <"$tmp/changed-paths") || exit 1
+  ' "$tmp/issue-body"
+}
+check_paths() {
+  [ -n "$issue" ] && [ -s "$tmp/issue-body" ] || return 0
+  git diff --no-renames --name-only -z "$1" "$2" >"$tmp/changed-paths" || exit 1
+  touched=$(match_protected_paths <"$tmp/changed-paths") || exit 1
   if [ "$STRICT_PATHS" = 1 ] && [ -n "$touched" ]; then
     printf 'Refused changes to Do not touch paths: %s\n' "$touched" >&2
     exit 1
@@ -626,6 +636,218 @@ check_paths() {
   [ -z "$touched" ] || said="$said
 
 The ticket says not to touch this, but it changed: $touched"
+}
+wip_list_paths() {
+  _mode=${2:-all}
+  git -c core.quotePath=false -C "$1" status --porcelain=v1 -z --untracked-files=all |
+    MODE="$_mode" perl -0ne '
+      next unless length $_ >= 4;
+      my $xy = substr($_, 0, 2);
+      my $p = substr($_, 3);
+      my $del = ($xy eq "D " || $xy eq " D" || $xy eq "DD");
+      print "$p\0" unless $ENV{MODE} eq "nondeleted" && $del;
+      if ($xy =~ /[RC]/) {
+        my $orig = <STDIN>;
+        if (defined $orig) {
+          chomp $orig;
+          print "$orig\0" unless $ENV{MODE} eq "nondeleted";
+        }
+      }
+    '
+}
+wip_count() {
+  git -c core.quotePath=false -C "$1" status --porcelain=v1 -z --untracked-files=all |
+    perl -0ne '
+      next unless length $_ >= 4;
+      $n++;
+      if (substr($_, 0, 2) =~ /[RC]/) { <STDIN> }
+      END { print $n + 0, "\n" }
+    '
+}
+wip_patch_paths() {
+  [ -s "$1" ] || return 0
+  MODE=${2:-all} perl -ne '
+    sub flush {
+      return unless defined $a;
+      print "$b\0" unless $ENV{MODE} eq "nondeleted" && $del;
+      print "$a\0" if $ENV{MODE} ne "nondeleted" && $a ne $b;
+      undef $a; undef $b; $del = 0;
+    }
+    if (/^diff --git a\/(.+) b\/(.+)\s*$/) { flush(); ($a, $b, $del) = ($1, $2, 0); }
+    elsif (/^deleted file mode /) { $del = 1; }
+    END { flush(); }
+  ' "$1"
+}
+wip_write() {
+  _stage=$1 _files=$2 _elapsed=$3 _spent_ms=$4
+  (umask 077 &&
+    printf 'ticket=%s\nstage=%s\nbase=%s\nfiles=%s\nelapsed=%s\nspent_ms=%s\n' \
+      "$issue" "$_stage" "$from" "$_files" "$_elapsed" "$_spent_ms" >"$wip.$$" &&
+    mv -f "$wip.$$" "$wip") || {
+    rm -f "$wip.$$"
+    echo "could not save recovery receipt $wip; keeping $wip_work intact" >&2
+    return 1
+  }
+}
+wip_stop() {
+  wip_keep_work=1 wip_keep_receipt=1
+  echo "$1" >&2
+  echo "inspect $wip, $wip_dir and $wip_work; move them aside only after confirming a fresh start is intended, then run sh scripts/upkeep.sh ticket $issue" >&2
+  exit 2
+}
+wip_clear() {
+  if [ -n "$wip_work" ] && [ -e "$wip_work" ]; then
+    git worktree remove --force "$wip_work" 2>/dev/null || true
+  fi
+  rm -rf "$wip" "$wip_dir"
+}
+wip_parse() {
+  [ -f "$wip" ] && [ ! -L "$wip" ] && [ -r "$wip" ] || return 1
+  wip_ticket='' wip_stage='' wip_base='' wip_files='' wip_elapsed='' wip_spent_ms=''
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    case $_line in
+      ticket=*) [ -z "$wip_ticket" ] || return 1; wip_ticket=${_line#ticket=} ;;
+      stage=*) [ -z "$wip_stage" ] || return 1; wip_stage=${_line#stage=} ;;
+      base=*) [ -z "$wip_base" ] || return 1; wip_base=${_line#base=} ;;
+      files=*) [ -z "$wip_files" ] || return 1; wip_files=${_line#files=} ;;
+      elapsed=*) [ -z "$wip_elapsed" ] || return 1; wip_elapsed=${_line#elapsed=} ;;
+      spent_ms=*) [ -z "$wip_spent_ms" ] || return 1; wip_spent_ms=${_line#spent_ms=} ;;
+      *) return 1 ;;
+    esac
+  done <"$wip"
+  [ "$wip_ticket" = "$issue" ] || return 1
+  printf '%s\n' "$wip_stage" | grep -Eq '^[a-z0-9-]+$' || return 1
+  printf '%s\n' "$wip_base" | grep -Eq '^[0-9a-f]{40}([0-9a-f]{24})?$' || return 1
+  printf '%s\n' "$wip_files" | grep -Eq '^[0-9]+$' || return 1
+  printf '%s\n' "$wip_elapsed" | grep -Eq '^[0-9]+$' || return 1
+  printf '%s\n' "$wip_spent_ms" | grep -Eq '^[0-9]+$' || return 1
+}
+wip_snapshot() {
+  _new=$wip_dir.$$ _old=$wip_dir.old.$$
+  rm -rf "$_new" "$_old"
+  (umask 077 &&
+    mkdir -m 700 "$_new" &&
+    git -c core.quotePath=false -C "$wip_work" diff --binary "$from" >"$_new/tracked.patch" &&
+    git -c core.quotePath=false -C "$wip_work" ls-files --others --exclude-standard -z >"$_new/untracked.list" &&
+    { [ ! -s "$_new/untracked.list" ] || tar -C "$wip_work" --null -T "$_new/untracked.list" -cf "$_new/untracked.tar"; }) || {
+    rm -rf "$_new"
+    echo "could not save recovery archive $wip_dir; keeping $wip_work intact" >&2
+    return 1
+  }
+  if [ -e "$wip_dir" ]; then
+    mv "$wip_dir" "$_old" || { rm -rf "$_new"; echo "could not replace recovery archive $wip_dir; keeping $wip_work intact" >&2; return 1; }
+  fi
+  if ! mv "$_new" "$wip_dir"; then
+    [ ! -e "$_old" ] || mv "$_old" "$wip_dir" 2>/dev/null || true
+    rm -rf "$_new"
+    echo "could not place recovery archive $wip_dir; keeping $wip_work intact" >&2
+    return 1
+  fi
+  rm -rf "$_old"
+}
+wip_persist() {
+  [ -n "$wip_work" ] && [ -d "$wip_work" ] || return 0
+  _files=$(wip_count "$wip_work" 2>/dev/null) || { wip_keep_work=1 wip_keep_receipt=1; echo "could not inspect $wip_work; keeping recovery state intact" >&2; return 1; }
+  _head=$(git -C "$wip_work" rev-parse HEAD 2>/dev/null) || _head=$from
+  _el=0
+  [ -z "$first" ] || _el=$(( $(now) - first ))
+  [ "$_el" -ge 0 ] || _el=0
+  if [ "$_files" -gt 0 ] || [ "$_head" != "$from" ]; then
+    wip_keep_work=1 wip_keep_receipt=1
+    if wip_snapshot && wip_write "$1" "$_files" "$_el" "$spent"; then
+      wip_keep_work=0
+      echo "recovery saved: ticket=$issue stage=$1 base=$from files=$_files elapsed=${_el}s receipt=$wip"
+    fi
+  else
+    wip_keep_work=0 wip_keep_receipt=0
+  fi
+}
+wip_check_recovery_worktree() {
+  _top=$(cd "$wip_work" && pwd -P) || wip_stop "ambiguous recovery state: unreadable worktree"
+  _wtop=$(git -C "$wip_work" rev-parse --show-toplevel 2>/dev/null) && _wtop=$(cd "$_wtop" && pwd -P) || wip_stop "ambiguous recovery state: invalid git worktree"
+  _wcommon=$(git -C "$wip_work" rev-parse --git-common-dir 2>/dev/null) || wip_stop "ambiguous recovery state: unknown repository"
+  case $_wcommon in /*) ;; *) _wcommon=$wip_work/$_wcommon ;; esac
+  _wcommon=$(cd "$_wcommon" && pwd -P) || wip_stop "ambiguous recovery state: unknown repository"
+  _rcommon=$(cd "$git_dir" && pwd -P) || exit 2
+  [ "$_top" = "$_wtop" ] && [ "$_wcommon" = "$_rcommon" ] || wip_stop "ambiguous recovery state: worktree does not belong to this repository"
+  git -C "$wip_work" merge-base --is-ancestor "$wip_base" HEAD 2>/dev/null || wip_stop "ambiguous recovery state: worktree diverged from base $wip_base"
+}
+wip_prepare() {
+  resuming=0 wip_keep_work=0 wip_keep_receipt=0 wip_own=0 in_writer=0 rec_files=0
+  wip=$git_dir/upkeep-wip-$issue
+  wip_dir=$git_dir/upkeep-wip-$issue.d
+  wip_work=$git_dir/upkeep-work-$issue
+  cur_base=$(git rev-parse "refs/remotes/$start") || exit 2
+  if [ -e "$wip" ] || [ -L "$wip" ] || [ -e "$wip_dir" ] || [ -L "$wip_dir" ] || [ -e "$wip_work" ] || [ -L "$wip_work" ]; then
+    wip_keep_work=1 wip_keep_receipt=1
+    [ ! -L "$wip" ] && [ ! -L "$wip_dir" ] && [ ! -L "$wip_work" ] || wip_stop "ambiguous recovery state: symlink found"
+    if [ -e "$wip_work" ]; then
+      [ -f "$wip" ] && [ -d "$wip_work" ] || wip_stop "ambiguous recovery state: missing receipt or worktree"
+      wip_parse || wip_stop "ambiguous recovery state: invalid receipt"
+      wip_check_recovery_worktree
+      [ "$wip_base" = "$cur_base" ] || wip_stop "recovery base changed from $wip_base to $cur_base"
+      rec_files=$(wip_count "$wip_work") || wip_stop "ambiguous recovery state: cannot count changed files"
+      _rec_head=$(git -C "$wip_work" rev-parse HEAD) || wip_stop "ambiguous recovery state: cannot read HEAD"
+      if [ "$rec_files" = 0 ] && [ "$_rec_head" = "$wip_base" ]; then
+        git worktree remove --force "$wip_work" 2>/dev/null || true
+        rm -rf "$wip" "$wip_dir"
+        wip_keep_work=0 wip_keep_receipt=0
+      else
+        bad=$(wip_list_paths "$wip_work" nondeleted | tr '\0' '\n' | secret_names)
+        [ -z "$bad" ] || { echo "refused secret-named file in recovery: $bad" >&2; exit 1; }
+        if [ "$STRICT_PATHS" = 1 ] && [ -s "$tmp/issue-body" ]; then
+          { wip_list_paths "$wip_work"; git -C "$wip_work" diff --no-renames --name-only -z "$wip_base" HEAD; } >"$tmp/changed-paths" || exit 1
+          touched=$(match_protected_paths <"$tmp/changed-paths") || exit 1
+          [ -z "$touched" ] || { printf 'Refused changes to Do not touch paths: %s\n' "$touched" >&2; exit 1; }
+        fi
+        if [ -n "$budget" ] && [ "$wip_spent_ms" -gt 0 ]; then
+          spent=$wip_spent_ms
+          _left=$((budget - spent / 1000))
+          [ "$((spent % 1000))" = 0 ] || _left=$((_left - 1))
+          [ "$_left" -gt 0 ] || { echo "$used_up"; exit 1; }
+        fi
+        resuming=1 from=$wip_base work=$wip_work wip_own=1
+        echo "resuming recovery: ticket=$issue stage=$wip_stage base=$wip_base files=$rec_files elapsed=${wip_elapsed}s"
+        return 0
+      fi
+    elif [ -e "$wip" ] || [ -e "$wip_dir" ]; then
+      [ -f "$wip" ] && [ -d "$wip_dir" ] || wip_stop "ambiguous recovery state: missing receipt or archive"
+      [ -f "$wip_dir/tracked.patch" ] && [ ! -L "$wip_dir/tracked.patch" ] || wip_stop "ambiguous recovery state: invalid archive"
+      [ -f "$wip_dir/untracked.list" ] && [ ! -L "$wip_dir/untracked.list" ] || wip_stop "ambiguous recovery state: invalid archive"
+      [ ! -e "$wip_dir/untracked.tar" ] || { [ -f "$wip_dir/untracked.tar" ] && [ ! -L "$wip_dir/untracked.tar" ]; } || wip_stop "ambiguous recovery state: invalid archive"
+      wip_parse || wip_stop "ambiguous recovery state: invalid receipt"
+      [ "$wip_base" = "$cur_base" ] || wip_stop "recovery base changed from $wip_base to $cur_base"
+      bad=$({ wip_patch_paths "$wip_dir/tracked.patch" nondeleted; cat "$wip_dir/untracked.list"; } | tr '\0' '\n' | secret_names)
+      [ -z "$bad" ] || { echo "refused secret-named file in recovery: $bad" >&2; exit 1; }
+      if [ "$STRICT_PATHS" = 1 ] && [ -s "$tmp/issue-body" ]; then
+        { wip_patch_paths "$wip_dir/tracked.patch"; cat "$wip_dir/untracked.list"; } >"$tmp/changed-paths" || exit 1
+        touched=$(match_protected_paths <"$tmp/changed-paths") || exit 1
+        [ -z "$touched" ] || { printf 'Refused changes to Do not touch paths: %s\n' "$touched" >&2; exit 1; }
+      fi
+      if [ -n "$budget" ] && [ "$wip_spent_ms" -gt 0 ]; then
+        spent=$wip_spent_ms
+        _left=$((budget - spent / 1000))
+        [ "$((spent % 1000))" = 0 ] || _left=$((_left - 1))
+        [ "$_left" -gt 0 ] || { echo "$used_up"; exit 1; }
+      fi
+      work=$wip_work wip_own=1
+      git worktree add -q --detach "$work" "$wip_base" || exit 2
+      if [ -s "$wip_dir/tracked.patch" ]; then
+        git -C "$work" apply --binary "$wip_dir/tracked.patch" || wip_stop "ambiguous recovery state: cannot apply tracked patch"
+      fi
+      if [ -s "$wip_dir/untracked.tar" ]; then
+        tar -C "$work" -xf "$wip_dir/untracked.tar" || wip_stop "ambiguous recovery state: cannot restore untracked files"
+      fi
+      rec_files=$(wip_count "$work") || wip_stop "ambiguous recovery state: cannot count changed files"
+      wip_keep_work=0
+      resuming=1 from=$wip_base
+      echo "resuming recovery: ticket=$issue stage=$wip_stage base=$wip_base files=$rec_files elapsed=${wip_elapsed}s"
+      return 0
+    fi
+  fi
+  work=$wip_work wip_own=1
+  git worktree add -q --detach "$work" "refs/remotes/$start" || exit 2
+  from=$(git -C "$work" rev-parse HEAD)
 }
 recovery_stop() {
   echo "inspect $pending and origin/$branch; move $pending aside only after confirming a fresh push is intended, then run sh scripts/upkeep.sh ticket $issue" >&2
@@ -649,8 +871,8 @@ open_draft() {
   [ -z "$lock" ] || rm -f "$pending"
   outcome=opened
 }
-lock=''
-trap 'record_run "$?"; cd "$here/.."; [ -z "$lock" ] || ticket_lock "$lock" release; for d in w base; do git worktree remove --force "$tmp/$d" 2>/dev/null; done; rm -rf "$tmp"' EXIT
+lock='' wip='' wip_dir='' wip_work='' wip_keep_work=0 wip_keep_receipt=0 wip_own=0 in_writer=0 resuming=0 rec_files=0 work=''
+trap 'rc=$?; [ "$in_writer" = 0 ] || wip_persist interrupted; record_run "$rc"; cd "$here/.."; [ -z "$lock" ] || ticket_lock "$lock" release; if [ -n "$wip_work" ] && [ "$wip_keep_work" = 0 ] && [ "$wip_own" = 1 ]; then git worktree remove --force "$wip_work" 2>/dev/null; fi; if [ -n "$wip" ] && [ "$wip_keep_receipt" = 0 ] && [ "$wip_own" = 1 ]; then rm -rf "$wip" "$wip_dir"; fi; for d in w base; do git worktree remove --force "$tmp/$d" 2>/dev/null; done; rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM
 
 git fetch -q origin || exit 2
@@ -837,15 +1059,44 @@ if [ -n "$lock" ]; then
     recovery_stop
   fi
 fi
-git worktree add -q --detach "$tmp/w" "refs/remotes/$start" || exit 2
-from=$(git -C "$tmp/w" rev-parse HEAD)
+if [ -n "$lock" ]; then
+  wip_prepare
+else
+  work=$tmp/w
+  git worktree add -q --detach "$work" "refs/remotes/$start" || exit 2
+  from=$(git -C "$work" rev-parse HEAD)
+fi
 first=$(now)
-cd "$tmp/w" || exit 2
+cd "$work" || exit 2
+if [ -n "$lock" ]; then
+  if [ "$resuming" = 1 ]; then
+    prompt="$prompt
+
+Resuming ticket #$issue from an interrupted local attempt ($rec_files uncommitted file(s) present on base $from). Inspect the existing changes before editing."
+    wip_write running "$rec_files" "$wip_elapsed" "$spent" || { wip_keep_work=1 wip_keep_receipt=1; exit 1; }
+  else
+    wip_write running 0 0 "$spent" || { wip_keep_work=0 wip_keep_receipt=0; exit 1; }
+  fi
+  in_writer=1
+fi
 run_agent "$prompt" >"$tmp/answer" 2>"$tmp/err"
 code=$?
 first_end=$(now)
 [ -z "$out_of_time" ] || echo "$used_up"
-[ $code = 0 ] || { echo "the agent failed ($code)"; tail -n 5 "$tmp/err"; save; exit 1; }
+if [ "$code" != 0 ]; then
+  if [ -n "$lock" ]; then
+    if [ -n "$out_of_time" ]; then stage=budget
+    elif [ "$code" = 124 ]; then stage=timeout
+    elif [ "$code" = 130 ]; then stage=interrupted
+    else stage="failed-$code"; fi
+    wip_persist "$stage"
+    in_writer=0
+  fi
+  echo "the agent failed ($code)"; tail -n 5 "$tmp/err"; save; exit 1
+fi
+in_writer=0
+wip_keep_work=0 wip_keep_receipt=0
+[ -z "$lock" ] || rm -rf "$wip" "$wip_dir"
 
 git add -A
 check_secrets
@@ -988,7 +1239,7 @@ git -c core.quotePath=false diff --name-only --diff-filter=AM "$from" HEAD | awk
 if [ -s "$tmp/tests" ] && [ -f scripts/check.sh ]; then
   git worktree add -q --detach "$tmp/base" "$from" || exit 2
   while IFS= read -r f; do
-    mkdir -p "$tmp/base/$(dirname "$f")" && cp -p "$tmp/w/$f" "$tmp/base/$f" || exit 2
+    mkdir -p "$tmp/base/$(dirname "$f")" && cp -p "$work/$f" "$tmp/base/$f" || exit 2
   done <"$tmp/tests"
   if (cd "$tmp/base" && seconds=${CHECK_LIMIT:-600} && unset AGENT REVIEW_AGENT REVIEW_ISOLATION DRY LIMIT AGENT_BUDGET_SECONDS && perl "$here/limit" "$seconds" sh scripts/check.sh) >/dev/null 2>&1 </dev/null; then
     said="$said
@@ -1027,4 +1278,5 @@ if [ -n "$lock" ]; then
 else
   git push -q --force-with-lease origin "HEAD:refs/heads/$branch" || exit 1
 fi
+[ -z "$lock" ] || { cd "$here/.." && wip_clear; }
 open_draft
