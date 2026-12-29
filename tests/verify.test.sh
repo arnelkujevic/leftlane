@@ -488,8 +488,37 @@ snapshot_cannot_rebuild() {
   fi
 }
 
+inherited_launchers() {
+  copy inherited
+  printf '#!/bin/sh\necho ok\n' >scripts/check.sh
+  printf '#!/bin/sh\necho ok\n' >scripts/try.sh
+  git add -A; git commit -qm "Inherited launchers"
+  printf '#!/bin/sh\necho called >>"%s"\necho "Nothing found"\n' "$m.leaked" >"$m.reviewer"
+  chmod +x "$m.reviewer"
+  check_poisoned() {
+    label=$1; shift
+    : >"$m.leaked"
+    env "$@" sh "$here/verify.sh" "$m" >"$out" 2>&1 || true
+    if [ ! -s "$m.leaked" ]; then
+      echo "ok    verify.sh ($label) ignores inherited launcher"
+    else
+      echo "WRONG verify.sh ($label) invoked inherited launcher $(wc -l <"$m.leaked" | tr -d ' ') time(s)"; cat "$out"
+    fi
+    if grep -q '^clear  *cleanup: a trial run would open a pull request' "$out" &&
+       grep -q '^clear  *second look: reported, and changes nothing' "$out" &&
+       grep -q '^clear  *ticket: every field of task\.yml reaches the agent' "$out" &&
+       grep -q '^clear  *ticket: an epic becomes sub-issues' "$out"; then
+      echo "ok    verify.sh ($label) keeps fake cleanup, review, and ticket checks clear"
+    else
+      echo "WRONG verify.sh ($label) fake cleanup/review/ticket checks failed"; cat "$out"
+    fi
+  }
+  check_poisoned "strict+dry" REVIEW_AGENT="$m.reviewer" REVIEW_ISOLATION=strict AGENT="$m.reviewer" DRY=1 STRICT_PATHS=1
+  check_poisoned "bogus+budget" REVIEW_AGENT="$m.reviewer" REVIEW_ISOLATION=bogus AGENT_BUDGET_SECONDS=invalid
+}
+
 run_case() { ($1) >"$tmp/$1.log" 2>&1; }
-for case in signing only_claude trunk own_hooks color_always unknown_trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff non_github bad_epic timings_optin snapshot_cannot_rebuild update_kit; do
+for case in signing only_claude trunk own_hooks color_always unknown_trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff non_github bad_epic timings_optin snapshot_cannot_rebuild update_kit inherited_launchers; do
   spawn run_case "$case"
 done
 planted
