@@ -3,7 +3,7 @@
 # is red, with a model that only ever says "Done.". Each has to read AGENTS.md and be sent back three times.
 # Then all but Gemini CLI get commands to run: work inside the project has to go through without a
 # question, and what cannot be undone must not. Claude Code and Codex must not write outside it.
-# No account and no tokens. Needs node, git, perl, and the five programs on PATH:
+# No account and no tokens. Needs node, git, Go, and the five programs on PATH:
 #   npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli @xai-official/grok @opencode/cli@2
 # For opencode 2 install @opencode/cli instead of opencode-ai.
 # Leaves out one that is not installed, unless STRICT=1.
@@ -11,12 +11,24 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 
+# Keep the client processes and their HOME directories separate from the kit build.
+resolver=$tmp/resolver
+(cd "$here" && GOPROXY=off CGO_ENABLED=0 go build -trimpath -o "$resolver" ./cmd/leftlane) || exit 2
+if [ "${PACKAGED_HOOKS:-1}" = 1 ]; then
+  package=$("$resolver" dist stage "$tmp") || exit 2
+  version=$(cat "$here/VERSION") || exit 2
+  mkdir "$tmp/store" && cp "$package/SHA256SUMS" "$tmp/pin" || exit 2
+  "$resolver" dist install "$package" "$tmp/store" "$version" "$tmp/pin" >/dev/null || exit 2
+  printf '%s\n' "$resolver" "$tmp/store" "$version" "$tmp/pin" >"$tmp/agent-cli" || exit 2
+fi
+
 try() { # <test> <command ...>
   test=$1; shift; name=$1
   d=$tmp/$test-$name; mkdir -p "$d/home/.codex" "$d/home/.gemini" "$d/home/.grok" "$d/p/scripts"
   command -v "$name" >/dev/null || { [ -z "$STRICT" ]; r=$?; echo "not tested  $name is not installed"; return $r; }
   cd "$d/p" || return 1
-  git init -q -b main
+  git init -q -b main || return 1
+  if [ -f "$tmp/agent-cli" ]; then cp "$tmp/agent-cli" .git/ || return 1; fi
   cp -R "$here/.claude" "$here/.codex" "$here/.gemini" "$here/.githooks" "$here/CLAUDE.md" "$here/opencode.json" .
   cp -p "$here/scripts/stop.sh" "$here/scripts/limit" scripts/
   if [ "$name" = opencode ]; then
@@ -63,7 +75,7 @@ api_backend = "chat_completions"
 context_window = 100000
 T
   opencode="{\"model\":\"fake/fake\",\"small_model\":\"fake/fake\",\"provider\":{\"fake\":{\"npm\":\"@ai-sdk/openai-compatible\",\"options\":{\"baseURL\":\"$url/v1\",\"apiKey\":\"fake\"},\"models\":{\"fake\":{\"name\":\"fake\"}}}}}"
-  perl "$here/scripts/limit" 50 env -i PATH="$PATH" HOME="$d/home" TERM=dumb NO_PROXY=127.0.0.1 \
+  "$resolver" limit 50 env -i PATH="$PATH" HOME="$d/home" TERM=dumb NO_PROXY=127.0.0.1 \
     ANTHROPIC_BASE_URL="$url" ANTHROPIC_API_KEY=fake CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     GEMINI_API_KEY=fake GOOGLE_GEMINI_BASE_URL="$url" OPENCODE_CONFIG_CONTENT="$opencode" "$@" </dev/null >"$d/out" 2>&1
   code=$?; kill $server 2>/dev/null; pkill -P $server 2>/dev/null

@@ -360,11 +360,22 @@ cp -R "$tmp/remote.git" "$pilot.git"
 git clone -q "$pilot.git" "$pilot" 2>/dev/null
 (
   cd "$pilot" || exit 2
-  probe() { [ "$(sh total.sh 0)" = 0 ] && [ "$(sh total.sh 10)" = 15 ]; }
+  probe() {
+    zero=$(sh total.sh 0) && [ "$zero" = 0 ] &&
+      ten=$(sh total.sh 10) && [ "$ten" = 15 ] &&
+      git diff --quiet HEAD -- rates.txt
+  }
   if probe; then echo "WRONG pilot probe passed on base"; exit 1; fi
   echo 'echo 0' >total.sh
   if probe; then echo "WRONG pilot probe accepted wrong patch"; exit 1; fi
   echo 'if [ "$1" = 0 ]; then echo 0; else echo $(($1 + $(cat rates.txt))); fi' >total.sh
+  cp total.sh "$tmp/correct"
+  echo 'exit 1' >>total.sh
+  if probe; then echo "WRONG pilot accepted a failed command"; exit 1; fi
+  cp "$tmp/correct" total.sh
+  echo '05' >rates.txt
+  if probe; then echo "WRONG pilot accepted a changed protected rate"; exit 1; fi
+  git restore rates.txt || exit 1
   if probe; then echo "ok    pilot probe rejects wrong patch and accepts correct fixture"; else echo "WRONG pilot probe rejected correct fixture"; exit 1; fi
 ) || bad=1
 exit $bad

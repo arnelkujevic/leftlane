@@ -160,6 +160,8 @@ The packaged hooks use sh, dirname, Git, the resolver, the installed CLI and
 whatever the project check runs. A broken pin blocks pushes. Test with
 `echo '{}' | sh scripts/stop.sh` from the project root and inspect the response.
 Unpinned projects retain the shell hooks. The package does not remove all
-interpreter requirements. The land and upkeep scripts still call Perl, as does
+interpreter requirements. The land script uses the verified CLI for timeouts and final PR validation when
+`LAND_CLI` is its absolute path. Set `REQUIRE_APPROVAL=1` to require approval
+at the final read. The default land path and upkeep still call Perl, as does
 verification of ticket forms when upkeep is installed. Kit tests still need
 Go, Perl and jq.

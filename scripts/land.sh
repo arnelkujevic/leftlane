@@ -24,7 +24,15 @@ EOF
 [ -z "$CLAUDECODE$CODEX_THREAD_ID$GEMINI_CLI$OPENCODE" ] || { echo "land.sh merges, so a person starts it, not an agent."; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 export GIT_TERMINAL_PROMPT=0 # a question nobody sees would hang
-for t in git gh perl; do command -v $t >/dev/null || { echo "$t is missing"; exit 2; }; done
+if [ -n "${LAND_CLI:-}" ]; then
+  case $LAND_CLI in /*) ;; *) echo "LAND_CLI needs an absolute path"; exit 2 ;; esac
+  [ -f "$LAND_CLI" ] && [ -x "$LAND_CLI" ] || { echo "LAND_CLI is missing or not executable"; exit 2; }
+  run_limit() { "$LAND_CLI" limit "$@"; }
+else
+  command -v perl >/dev/null || { echo "perl is missing"; exit 2; }
+  run_limit() { perl "$here/limit" "$@"; }
+fi
+for t in git gh; do command -v $t >/dev/null || { echo "$t is missing"; exit 2; }; done
 project=$(git rev-parse --show-toplevel) || exit 2
 cd "$project" || exit 2
 case ${METHOD:=merge} in merge|squash|rebase) ;; *) echo "METHOD is merge, squash or rebase"; exit 2 ;; esac
@@ -46,7 +54,7 @@ solve() {
   why=''
   [ "$AGENT" != none ] || return 1
   git -C "$w" add -A; before=$(git -C "$w" write-tree)
-  (cd "$w" && perl "$here/limit" "${SOLVE:-900}" sh "$here/agent" "Merging $main into $branch left conflict markers in: $solved. Resolve them so that both changes keep their meaning. Edit only these files. Do not commit. If the two changes contradict each other, leave the markers and say why.") >"$tmp/agent" 2>&1 </dev/null ||
+  (cd "$w" && run_limit "${SOLVE:-900}" sh "$here/agent" "Merging $main into $branch left conflict markers in: $solved. Resolve them so that both changes keep their meaning. Edit only these files. Do not commit. If the two changes contradict each other, leave the markers and say why.") >"$tmp/agent" 2>&1 </dev/null ||
     { why=", and the agent failed: $(tail -n 1 "$tmp/agent")"; return 1; }
   git -C "$w" add -A
   more=$(git -C "$w" -c core.quotePath=false diff --cached --name-only "$before" | grep -vxFf "$tmp/conflicts" | paste -sd ' ' -)
@@ -103,7 +111,7 @@ land() {
       mkdir -p "$w/$(dirname "$f")"; cp -p "$f" "$w/$f"
     done
   new=$(git -C "$w" rev-parse HEAD)
-  (cd "$w" && perl "$here/limit" "${LIMIT:-600}" sh scripts/check.sh) >"$tmp/out" 2>&1 </dev/null
+  (cd "$w" && run_limit "${LIMIT:-600}" sh scripts/check.sh) >"$tmp/out" 2>&1 </dev/null
   case $? in
   0) ;;
   124) left "scripts/check.sh did not finish in ${LIMIT:-600} seconds" "$tmp/out"; return 1 ;;
@@ -118,7 +126,7 @@ land() {
     [ $waited -lt "${WAIT:-60}" ] || { left "no check started on GitHub"; return 1; }
     sleep 5; waited=$((waited + 5))
   done
-  perl "$here/limit" "${CHECKS:-1800}" gh pr checks "$pr" --watch --fail-fast >"$tmp/out" 2>&1 </dev/null
+  run_limit "${CHECKS:-1800}" gh pr checks "$pr" --watch --fail-fast >"$tmp/out" 2>&1 </dev/null
   case $? in
   0) ;;
   124) left "the checks on GitHub did not finish in ${CHECKS:-1800} seconds"; return 1 ;;
