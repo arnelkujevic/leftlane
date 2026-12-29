@@ -201,6 +201,20 @@ echo '{"permissions":{}}' >.claude/settings.json
 a=$(sh scripts/check.sh 2>&1); code=$?
 want "a missing deny list cannot pass as an empty comparison" '[ $code != 0 ] && printf "%s" "$a" | grep -Fq "Fix: check .claude/settings.json"'
 
+printf '{"permissions":{"deny":["Bash(git clean *)"]}}\n' >.claude/settings.json
+mkdir -p "$tmp/tr"
+plain_out=$(sh scripts/check.sh 2>&1); plain_rc=$?
+timed_out=$(SECRET_PROBE=do-not-log-123 LEFTLANE_TIMINGS="$tmp/tr" sh scripts/check.sh 2>&1); timed_rc=$?
+want "LEFTLANE_TIMINGS leaves check.sh output and exit code identical" '[ "$plain_rc" = 0 ] && [ "$timed_rc" = 0 ] && [ "$plain_out" = "$timed_out" ]'
+want "LEFTLANE_TIMINGS writes steps.tsv and suites.tsv without secret env values" '[ -s "$tmp/tr/steps.tsv" ] && [ -s "$tmp/tr/suites.tsv" ] && grep -q "^verify	" "$tmp/tr/suites.tsv" && ! grep -rq "do-not-log-123" "$tmp/tr"'
+echo 'exit 1' >tests/land.test.sh
+echo 'echo nothing' >tests/upkeep.test.sh
+echo 'exit 124' >tests/policy.test.sh
+rm -rf "$tmp/tr2"; mkdir -p "$tmp/tr2"
+fail_out=$(LEFTLANE_TIMINGS="$tmp/tr2" sh scripts/check.sh 2>&1); fail_rc=$?
+want "LEFTLANE_TIMINGS still fails on red, empty, and 124-timeout children and records exit codes" '[ "$fail_rc" != 0 ] && printf "%s\n" "$fail_out" | grep -q "^land.test.sh is red" && printf "%s\n" "$fail_out" | grep -q "^upkeep.test.sh is red" && printf "%s\n" "$fail_out" | grep -q "^policy.test.sh is red" && awk -F"\t" "\$1==\"land\" && \$5==1 && \$6==0 && \$7==1{l=1} \$1==\"upkeep\" && \$5==0 && \$6==0 && \$7==1{u=1} \$1==\"policy\" && \$5==124 && \$6==0 && \$7==1{p=1} END{exit !(l && u && p)}" "$tmp/tr2/suites.tsv"'
+echo 'echo ok' >tests/land.test.sh; cp tests/land.test.sh tests/upkeep.test.sh; cp tests/land.test.sh tests/policy.test.sh
+
 # verify.sh compares a project with this file, so it cannot see a rule that is missing here. check.sh parity covers opencode.json
 for r in 'clean *' 'checkout -- .' 'restore .' 'stash drop *' 'stash clear*'; do
   for g in git 'git -C *'; do

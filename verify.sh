@@ -34,6 +34,17 @@ export GIT_TERMINAL_PROMPT=0
 tmp=$(mktemp -d) || exit 2
 trap '/bin/rm -rf "$tmp"' EXIT # PATH may be a reduced one
 trap 'exit 130' INT TERM
+tdir=${LEFTLANE_TIMINGS:-}
+if [ -n "$tdir" ] && [ -d "$tdir" ] && [ ! -L "$tdir" ]; then
+  tdir=$(cd "$tdir" && pwd)
+  tnow() { perl -MTime::HiRes=time -e 'printf "%.3f\n", time()'; }
+  trec() {
+    el=$(perl -e 'printf "%.3f", $ARGV[1] - $ARGV[0]' "$2" "$3")
+    printf '%s\t%s\t%s\t1\n' "$1" "$el" "$4" >>"$tdir/verify.tsv"
+  }
+else
+  tdir=''
+fi
 bad=0 open=0 n=0
 ok()   { echo "clear      $1"; }
 fail() { echo "blocked    $1"; bad=$((bad + 1)); [ -z "$2" ] || tail -n 5 "$2" | sed 's/^/           /'; }
@@ -51,6 +62,7 @@ known=$(git -C "$project" symbolic-ref -q --short refs/remotes/origin/HEAD); kno
 : "${default:=main}"
 
 fresh() {
+  [ -z "$tdir" ] || ft0=$(tnow)
   if [ ! -d "$tmp/base" ]; then
     git clone -q --no-local "$project" "$tmp/base" 2>/dev/null || { echo "cannot clone $project"; exit 2; }
     git -C "$tmp/base" config user.name verify; git -C "$tmp/base" config user.email verify@example.com
@@ -67,6 +79,7 @@ fresh() {
   fi
   n=$((n + 1)); c=$tmp/$n
   cp -Rp "$tmp/base" "$c" || { echo "cannot copy $project"; exit 2; }
+  [ -z "$tdir" ] || trec fresh "$ft0" "$(tnow)" 0
 }
 limited() { # <seconds> <command ...>: ends a run that hangs, with everything it started
   s=$1; shift
@@ -76,6 +89,7 @@ check() { limited "${1:-${LIMIT:-600}}" sh scripts/check.sh; }
 must_be_red() { check; r=$?
   if [ $r = 0 ]; then fail "$1: check stayed green" "$tmp/out"; elif [ $r = 124 ]; then fail "$1: check never ended" "$tmp/out"; else ok "$1: check is red"; [ -z "$2" ] || tail -n 3 "$tmp/out" | sed 's/^/           /'; fi; }
 
+[ -z "$tdir" ] || pt0=$(tnow)
 echo "== Files"
 fresh
 cd "$c" || exit 2
@@ -119,6 +133,7 @@ if [ -f $w ]; then
 fi
 [ -z "$all" ] || ok "every file is there, and .env files stay out of git"
 
+[ -z "$tdir" ] || { trec files "$pt0" "$(tnow)" "$bad"; pt0=$(tnow); }
 echo "== Agents"
 # <file> <event>: the command this agent runs when it wants to stop
 stop_of() { jq -r --arg e "$2" '[.hooks[$e][]?.hooks[]?.command | select(contains("stop.sh"))][0] // empty' "$1" 2>/dev/null; }
@@ -163,6 +178,7 @@ case $agents in *Codex*) you "Codex: approve the hooks once with /hooks, it skip
 case $agents in *Gemini*) you "Gemini: trust the folder, and start it with --sandbox" ;; esac
 start=$(jq -r '.hooks.SessionStart[]?.hooks[]?.command | select(contains(".githooks/"))' .claude/settings.json .codex/hooks.json .gemini/settings.json 2>/dev/null | head -n 1)
 
+[ -z "$tdir" ] || { trec agents "$pt0" "$(tnow)" "$bad"; pt0=$(tnow); }
 echo "== Push"
 git init -q --bare "$tmp/remote.git"
 git -C "$tmp/remote.git" config receive.shallowUpdate true # the project may be a shallow clone
@@ -191,10 +207,12 @@ if git push -q "$tmp/remote.git" HEAD:refs/heads/leak >"$tmp/out" 2>&1; then fai
 elif grep -qi key "$tmp/out"; then ok "push with a key in an older commit: refused"
 else fail "push with a key in an older commit: failed for another reason" "$tmp/out"; fi
 
+[ -z "$tdir" ] || { trec push "$pt0" "$(tnow)" "$bad"; pt0=$(tnow); }
 echo "== Check"
 fresh
-if check; then ok "good code: check is green"; else
+if check; then ok "good code: check is green"; [ -z "$tdir" ] || { trec check_good "$pt0" "$(tnow)" 0; pt0=$(tnow); }; else
   fail "good code: check is red, so the rest was not tried" "$tmp/out"
+  [ -z "$tdir" ] || trec check_good "$pt0" "$(tnow)" 1
   echo; echo "$bad blocked, $open for you"; exit 1
 fi
 
@@ -203,6 +221,7 @@ if ! limited "${LIMIT:-600}" sh scripts/try.sh; then fail "scripts/try.sh: using
 elif [ ! -s "$tmp/out" ]; then fail "scripts/try.sh: shows nothing"
 else ok "scripts/try.sh: the project was used, look if it really runs it, and tries something that has to be refused"; tail -n 3 "$tmp/out" | sed 's/^/           /'; fi
 
+[ -z "$tdir" ] || { trec check_try "$pt0" "$(tnow)" "$bad"; pt0=$(tnow); }
 fresh; printf 'ghp_%s\n' "$(printf '%036d' 0 | tr 0 a)" >"$c/verify-leak.txt"
 if check; then fail "token in a new file: check stayed green"
 elif grep -q verify-leak "$tmp/out"; then ok "token in a new file: check is red and names it"
@@ -235,6 +254,7 @@ if [ -n "$first" ]; then
   if [ $r = 2 ]; then ok "a change after green: checked again"; else fail "a change after green: not checked again"; fi
 fi
 
+[ -z "$tdir" ] || { trec check_token_stop "$pt0" "$(tnow)" "$bad"; pt0=$(tnow); }
 # The test tool is gone: every program on PATH except that one
 if [ -n "$tool" ]; then
   mkdir "$tmp/bin"
@@ -268,6 +288,7 @@ if [ -n "$tool" ]; then
   mkdir "$tmp/home"
   PATH=$masked; HOME=$tmp/home; must_be_red "without $tool" show; PATH=$keep; HOME=$home
 
+  [ -z "$tdir" ] || { trec check_without_tool "$pt0" "$(tnow)" "$bad"; pt0=$(tnow); }
   # The same tool hangs, and has started something else that hangs
   if [ -n "$first" ]; then
     mkdir "$tmp/hang-bin"
@@ -283,6 +304,7 @@ if [ -n "$tool" ]; then
     else ok "$tool hangs: stopped with all it started, and sent back"; fi
   fi
 else fail "nobody knows if the check notices a missing test tool: name it with --tool"; fi
+[ -z "$tdir" ] || { trec check_hang "$pt0" "$(tnow)" "$bad"; pt0=$(tnow); }
 
 [ $# -ge 2 ] || fail "nobody knows if the check notices a mistake: give a patch that switches off every test, and one with a wrong result"
 for patch; do
@@ -292,6 +314,7 @@ for patch; do
   else fail "$(basename "$patch"): does not apply" "$tmp/out"; fi
 done
 
+[ -z "$tdir" ] || { trec check_patches "$pt0" "$(tnow)" "$bad"; pt0=$(tnow); }
 echo "== AGENTS.md"
 fresh
 [ ! -f "$c/AGENTS.md" ] || [ "$(awk 'END { print NR }' "$c/AGENTS.md")" -le 30 ] || fail "AGENTS.md is over 30 lines"
@@ -308,6 +331,7 @@ while IFS= read -r l <&3; do
   if limited "${LIMIT:-600}" "$with" -c "$l"; then ok "works: $l"; else fail "does not work: $l" "$tmp/out"; fi
 done 3<"$tmp/commands"
 
+[ -z "$tdir" ] || { trec agents_md "$pt0" "$(tnow)" "$bad"; pt0=$(tnow); }
 echo "== Jobs without you"
 fresh
 git -C "$c" commit -q --no-verify --allow-empty -m "Revert verify-broken"
@@ -365,6 +389,7 @@ P
            37 7 * * 1 cd $project && PATH=$(dirname "$(command -v gh || echo /usr/local/bin/gh)"):\$PATH sh scripts/upkeep.sh cleanup >>.git/upkeep.log 2>&1"; fi
 fi
 
+[ -z "$tdir" ] || { trec jobs_upkeep "$pt0" "$(tnow)" "$bad"; pt0=$(tnow); }
 echo "== GitHub"
 repo=$(git -C "$project" config remote.origin.url | perl -0777 -ne '
   print $1 if m{\A(?:https://github\.com/|ssh://git\@github\.com/|git\@github\.com:)([\w-]+/[\w.-]+?)(?:\.git)?/?$}')
@@ -390,5 +415,6 @@ else
   else you "Dependabot: cannot read if it is on: $(tail -n 1 "$tmp/out")"; fi
 fi
 
+[ -z "$tdir" ] || trec github "$pt0" "$(tnow)" "$bad"
 echo; echo "$bad blocked, $open for you"
 [ $bad = 0 ]

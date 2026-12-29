@@ -4,19 +4,48 @@ cd "$(dirname "$0")/.." || exit 1
 git config core.hooksPath >/dev/null || { hooks=$(git rev-parse --git-path hooks) && mkdir -p "$hooks" && cp -p .githooks/* "$hooks/"; }
 out=$(mktemp -d) || exit 1
 trap 'rm -rf "$out"' EXIT
+tdir=${LEFTLANE_TIMINGS:-}
+if [ -n "$tdir" ]; then
+  [ -d "$tdir" ] && [ ! -L "$tdir" ] || { echo "LEFTLANE_TIMINGS must be an existing directory" >&2; exit 2; }
+  tdir=$(cd "$tdir" && pwd) || exit 2
+  printf 'step\tstart_s\tend_s\telapsed_s\texit_code\tcalls\n' >"$tdir/steps.tsv" || exit 2
+  printf 'suite\tstart_s\tend_s\telapsed_s\texit_code\tok_count\tcalls\n' >"$tdir/suites.tsv" || exit 2
+fi
+now_s() { perl -MTime::HiRes=time -e 'printf "%.3f\n", time()'; }
+elapsed_s() { perl -e 'printf "%.3f", $ARGV[1] - $ARGV[0]' "$1" "$2"; }
 red=''
-step() { echo "== $1"; shift; "$@"; }
+step() {
+  echo "== $1"
+  tlabel=$1; shift
+  if [ -z "$tdir" ]; then "$@"; return; fi
+  ts=$(now_s); "$@"; trc=$?; te=$(now_s)
+  printf '%s\t%s\t%s\t%s\t%s\t1\n' "$tlabel" "$ts" "$te" "$(elapsed_s "$ts" "$te")" "$trc" >>"$tdir/steps.tsv"
+  return "$trc"
+}
 tests() { # each prints "ok" for every test that passed. None is as bad as a failed one
   # These five have to exist, the others run when they are there. tests/agents.test.sh needs the five programs
   all=$( (printf '%s\n' verify land stop upkeep policy; ls tests/*.test.sh 2>/dev/null | sed 's|^tests/||; s/\.test\.sh$//') | sort -u | grep -vx agents)
   for t in $all; do
-    (perl scripts/limit 240 sh "tests/$t.test.sh"; echo $? >"$out/$t.code") >"$out/$t" 2>&1 &
+    (
+      if [ "$t" = verify ] && [ -n "$tdir" ]; then export LEFTLANE_TIMINGS="$tdir"; else unset LEFTLANE_TIMINGS; fi
+      [ -z "$tdir" ] || now_s >"$out/$t.start"
+      perl scripts/limit 240 sh "tests/$t.test.sh"
+      rc=$?
+      echo "$rc" >"$out/$t.code"
+      [ -z "$tdir" ] || now_s >"$out/$t.end"
+    ) >"$out/$t" 2>&1 &
   done
   wait
   bad=0
   for t in $all; do
     cat "$out/$t"
-    [ "$(cat "$out/$t.code")" = 0 ] && grep -q '^ok' "$out/$t" || { echo "$t.test.sh is red"; bad=1; }
+    rc=$(cat "$out/$t.code")
+    if [ -n "$tdir" ]; then
+      okc=$(grep -c '^ok' "$out/$t" || true)
+      ts=$(cat "$out/$t.start"); te=$(cat "$out/$t.end")
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t1\n' "$t" "$ts" "$te" "$(elapsed_s "$ts" "$te")" "$rc" "$okc" >>"$tdir/suites.tsv"
+    fi
+    [ "$rc" = 0 ] && grep -q '^ok' "$out/$t" || { echo "$t.test.sh is red"; bad=1; }
   done
   return $bad
 }
