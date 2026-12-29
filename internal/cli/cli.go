@@ -7,13 +7,14 @@ import (
 	"os"
 
 	"github.com/arnelkujevic/leftlane/internal/limit"
+	"github.com/arnelkujevic/leftlane/internal/policy"
 	"github.com/arnelkujevic/leftlane/internal/snapshot"
 )
 
 // Version matches the repository VERSION file.
 var Version = "0.3.0"
 
-const usage = "usage: leftlane <version|help|goals [dir]|snapshot --kit DIR [--print] PROJECT|limit <seconds> <command> [argument ...]>\n"
+const usage = "usage: leftlane <version|help|policy --check|--write|goals [dir]|snapshot --kit DIR [--print] PROJECT|limit <seconds> <command> [argument ...]>\n"
 
 // Run executes the Leftlane CLI with args, writing output to stdout/stderr.
 // It returns 0 on success, 1 on runtime/missing-proof failure, and 2 on invalid usage, with no side effects on usage errors.
@@ -32,6 +33,16 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
+		return 0
+	case "policy":
+		if len(args) != 2 || (args[1] != "--check" && args[1] != "--write") {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		if err := policy.Render(args[1] == "--write", stdout); err != nil {
+			fmt.Fprintf(stderr, "policy: %v\n", err)
+			return 1
+		}
 		return 0
 	case "goals":
 		if len(args) > 2 {
