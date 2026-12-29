@@ -213,3 +213,22 @@ func TestPublicationBadArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestUpkeepBadArgs(t *testing.T) {
+	cases := [][]string{
+		{"upkeep"},
+		{"upkeep", "unknown"},
+		{"upkeep", "prioritize-prs"},
+		{"upkeep", "prioritize-prs", "--bad"},
+		{"upkeep", "split-parse", "--bad"},
+	}
+	for _, args := range cases {
+		var out, errBuf bytes.Buffer
+		if code := Run(args, &out, &errBuf); code != 2 {
+			t.Fatalf("%v: exit %d, want 2", args, code)
+		}
+		if out.Len() != 0 || errBuf.Len() == 0 {
+			t.Fatalf("%v: stdout=%q stderr=%q", args, out.String(), errBuf.String())
+		}
+	}
+}
