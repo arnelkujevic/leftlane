@@ -2,6 +2,7 @@
 set -eu
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
+unset AGENT REVIEW_ISOLATION AGENT_BUDGET_SECONDS STRICT_PATHS DRY LIMIT CHECK_LIMIT TESTS
 export REVIEW_AGENT="$tmp/runner"
 cp tests/isolation-runner "$REVIEW_AGENT"
 chmod +x "$REVIEW_AGENT"
