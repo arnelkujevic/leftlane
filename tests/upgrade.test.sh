@@ -56,6 +56,24 @@ done
 cp -Rp "$kit/." "$project/"
 snapshot ok
 want "one hash batch for a full installation" '[ "$code" = 0 ] && [ "$(wc -l <"$calls")" -eq 1 ] && [ "$(wc -l <"$list")" -gt 2 ]'
+if command -v go >/dev/null && [ -f "$here/go.mod" ]; then
+  go_bin="$tmp/leftlane-snap"
+  (cd "$here" && GOPROXY=off CGO_ENABLED=0 go build -trimpath -o "$go_bin" ./cmd/leftlane) >"$tmp/out" 2>&1
+  code=$?
+  want "Go CLI builds for snapshot parity check" '[ "$code" = 0 ] && [ -x "$go_bin" ]'
+  if [ "$code" = 0 ]; then
+    sh "$kit/snapshot.sh" --print "$project" >"$tmp/snap.sh" 2>"$tmp/out"
+    (cd "$tmp" && "$go_bin" snapshot --kit "$kit" --print "$project") >"$tmp/snap.go" 2>"$tmp/out"
+    code=$?
+    want "Go snapshot --print matches snapshot.sh byte-for-byte from unrelated dir" '[ "$code" = 0 ] && cmp -s "$tmp/snap.sh" "$tmp/snap.go"'
+    for fault in fail short invalid extra; do
+      cp "$tmp/snap.sh" "$list"
+      (cd "$tmp" && PATH="$tmp/hash-bin:$PATH" FAULT="$fault" fault="$fault" "$go_bin" snapshot --kit "$kit" "$project") >"$tmp/out" 2>&1
+      code=$?
+      want "Go snapshot hash fault $fault preserves installed list" '[ "$code" != 0 ] && cmp -s "$list" "$tmp/snap.sh" && [ -z "$(find "$project/.agents" -name "installed.*")" ]'
+    done
+  fi
+fi
 
 # The commands of UPGRADE.md, as they stand there, in a shell of their own
 page() { awk -v s="## $1" '/^## / {on = $0 == s} on && /^```/ {f = !f; next} on && f' "$here/docs/upgrade.md" | K=$kit perl -pe 's/<kit>/$ENV{K}/g'; }
