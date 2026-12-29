@@ -1,6 +1,7 @@
 #!/bin/sh
 # Tests scripts/upkeep.sh against a local remote, with a gh and an agent that only pretend.
 unset REVIEW_AGENT REVIEW_ISOLATION
+if [ -n "$1" ]; then export UPKEEP_CLI=$1; fi
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
@@ -68,12 +69,25 @@ spawn_group() {
 
 # Group 1: basic cleanup, runs log, headings, dry run, secrets, failure archive, hang (L97-105, L219-265)
 g1_cleanup() {
+if [ -n "${UPKEEP_CLI:-}" ]; then
+  mkdir "$tmp/blocked"
+  for tool in go perl jq; do
+    printf '#!/bin/sh\necho %s >>"$HUB/hits"\nexit 99\n' "$tool" >"$tmp/blocked/$tool"
+    chmod +x "$tmp/blocked/$tool"
+  done
+  saved_path=$PATH
+  PATH="$tmp/blocked:$PATH"
+fi
 run 'exit 1' runs
 want "runs without a file needs no agent" '[ "$code" = 0 ] && has "^0 runs" && [ ! -e "$HUB/prompt" ]'
 run 'echo x >new; echo "Took out dead code"' cleanup
 want "a change becomes a draft" "[ \$code = 0 ] && grep -q -- --draft '$HUB/created' && on upkeep/cleanup && grep -q 'dead code' '$HUB/body'"
 want "one header and one row for the draft" '[ "$(wc -l <"$runs")" -eq 2 ] && recorded "cleanup  opened no none"'
 want "runs counts the draft" 'sh scripts/upkeep.sh runs | grep -q "^1 runs, 1 opened, 0 Important found, 0 repairs kept, median [0-9]* seconds$"'
+if [ -n "${UPKEEP_CLI:-}" ]; then
+  PATH=$saved_path
+  want "packaged cleanup and receipts avoid Perl, jq and Go" '[ ! -e "$HUB/hits" ]'
+fi
 want "the commit subject comes from the agent's answer" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -q 'Took out dead code'"
 want "the agent gets .agents/cleanup.md" 'grep -Fxq "$cleanup_marker" "$HUB/prompt"'
 want "the own checkout is untouched" "[ -z \"\$(git status --porcelain)\" ] && [ \$(git worktree list | wc -l) -eq 1 ]"
@@ -950,8 +964,18 @@ export LIMIT=60; budget 600 'echo x >fee'; unset LIMIT; want "the limit of one a
 budget 30 'echo x >fee'; want "a budget under one minute is told in seconds" '[ $code = 0 ] && grep -q "You have 30 seconds" "$HUB/prompt"'
 budget 1 'sleep 30; echo x >fee'; want "the writer is ended when the time is used up" '[ $code = 1 ] && has "AGENT_BUDGET_SECONDS=1) was used up" && agents writer && [ ! -f "$HUB/created" ]'
 # From here the clock for the budget is a file, so that no test depends on how fast this machine is
-real=$(command -v perl); echo 0 >"$HUB/clock"
-printf '#!/bin/sh\ncase $1 in -MTime::HiRes=time) cat "$HUB/clock" ;; *) exec "%s" "$@" ;; esac\n' "$real" >"$tmp/bin/perl"; chmod +x "$tmp/bin/perl"
+echo 0 >"$HUB/clock"
+if [ -n "${UPKEEP_CLI:-}" ]; then
+  export REAL_CLI=$UPKEEP_CLI UPKEEP_CLI=$tmp/bin/clock-cli
+  cat >"$UPKEEP_CLI" <<'CLOCK'
+#!/bin/sh
+if [ "$*" = "upkeep time ms" ]; then cat "$HUB/clock"; else exec "$REAL_CLI" "$@"; fi
+CLOCK
+  chmod +x "$UPKEEP_CLI"
+else
+  real=$(command -v perl)
+  printf '#!/bin/sh\ncase $1 in -MTime::HiRes=time) cat "$HUB/clock" ;; *) exec "%s" "$@" ;; esac\n' "$real" >"$tmp/bin/perl"; chmod +x "$tmp/bin/perl"
+fi
 printf '#!/bin/sh\necho $(($(cat "$HUB/clock") + $1)) >"$HUB/clock"\n' >"$tmp/bin/takes"; chmod +x "$tmp/bin/takes"
 budget 100 'echo x >fee; takes 99100'; want "no time left for the second look: no further agent starts, and the draft says so" '[ $code = 0 ] && agents writer && grep -q "was used up, nobody has looked at this" "$HUB/body" && grep -q "Review: incomplete" "$HUB/body" && on upkeep/cleanup'
 export LOOK_DO='sleep 30'
@@ -962,7 +986,8 @@ export LOOK_DO='takes 20000'
 budget 100 'echo green >fee; takes 80000'; want "no time left for the repair: it does not start" '[ $code = 0 ] && agents "writer reviewer" && grep -q "so this is not repaired" "$HUB/body" && [ "$(git -C "$tmp/remote.git" show upkeep/cleanup:fee)" = green ]'
 export LOOK_DO='' FIX_DO='echo better >fee; takes 50000'
 budget 100 'echo green >fee; takes 50000'; want "after a repair without time for the next look, the repair stays and is not called reviewed" '[ $code = 0 ] && agents "writer reviewer fix" && grep -q "Repairs kept: 1" "$HUB/body" && grep -q "Review: incomplete" "$HUB/body" && [ "$(git -C "$tmp/remote.git" show upkeep/cleanup:fee)" = better ]'
-rm "$tmp/bin/perl" "$tmp/bin/takes"
+if [ -n "${REAL_CLI:-}" ]; then UPKEEP_CLI=$REAL_CLI; unset REAL_CLI; else rm "$tmp/bin/perl"; fi
+rm "$tmp/bin/takes"
 unset LOOK_DO LOOK_OUT FIX_DO; rm -f "$HUB/roles"
 
 ab=$tmp/agent-bin; mkdir -p "$ab"

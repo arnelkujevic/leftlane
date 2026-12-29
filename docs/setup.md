@@ -165,3 +165,14 @@ interpreter requirements. The land script uses the verified CLI for timeouts and
 at the final read. The default land path and upkeep still call Perl, as does
 verification of ticket forms when upkeep is installed. Kit tests still need
 Go, Perl and jq.
+
+Use the absolute, verified executable returned by `dist resolve` for jobs:
+
+```sh
+UPKEEP_CLI="$selected" sh scripts/upkeep.sh runs
+```
+
+Pass the same variable to each upkeep invocation. This selects Go for deadlines,
+budget accounting, receipts, recovery paths, ticket context and review findings.
+The shell still coordinates the job. Without the variable it uses the original
+helpers. The GitHub CLI still needs its own authentication for live jobs.
