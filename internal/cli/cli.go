@@ -1,17 +1,20 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
+
+	"github.com/arnelkujevic/leftlane/internal/snapshot"
 )
 
 // Version matches the repository VERSION file.
 var Version = "0.3.0"
 
-const usage = "usage: leftlane <version|help>\n"
+const usage = "usage: leftlane <version|help|snapshot --kit DIR [--print] PROJECT>\n"
 
 // Run executes the Leftlane CLI with args, writing output to stdout/stderr.
-// It returns 0 on success and 2 on invalid usage, with no side effects.
+// It returns 0 on success, 1 on runtime failure, and 2 on invalid usage, with no side effects on usage errors.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
@@ -28,8 +31,65 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
+	case "snapshot":
+		return runSnapshot(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown command: %s\n%s", args[0], usage)
 		return 2
 	}
+}
+
+func runSnapshot(args []string, stdout, stderr io.Writer) int {
+	var kit, proj string
+	printOnly := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--print":
+			printOnly = true
+		case a == "--kit":
+			if i+1 >= len(args) {
+				fmt.Fprintf(stderr, "snapshot: --kit requires a directory\n%s", usage)
+				return 2
+			}
+			i++
+			kit = args[i]
+		case len(a) > 6 && a[:6] == "--kit=":
+			kit = a[6:]
+		case len(a) > 0 && a[0] == '-':
+			fmt.Fprintf(stderr, "snapshot: unknown flag %s\n%s", a, usage)
+			return 2
+		case proj == "":
+			proj = a
+		default:
+			fmt.Fprintf(stderr, "snapshot: unexpected argument %s\n%s", a, usage)
+			return 2
+		}
+	}
+	if kit == "" || proj == "" {
+		fmt.Fprintf(stderr, "snapshot: --kit DIR and PROJECT are required\n%s", usage)
+		return 2
+	}
+	if printOnly {
+		b, err := snapshot.Build(kit, proj)
+		if err != nil {
+			fmt.Fprintf(stderr, "snapshot: %v\n", err)
+			var uerr *snapshot.UsageError
+			if errors.As(err, &uerr) {
+				return 2
+			}
+			return 1
+		}
+		_, _ = stdout.Write(b)
+		return 0
+	}
+	if err := snapshot.Write(kit, proj); err != nil {
+		fmt.Fprintf(stderr, "snapshot: %v\n", err)
+		var uerr *snapshot.UsageError
+		if errors.As(err, &uerr) {
+			return 2
+		}
+		return 1
+	}
+	return 0
 }
