@@ -14,7 +14,7 @@ import (
 // Version matches the repository VERSION file.
 var Version = "0.3.0"
 
-const usage = "usage: leftlane <version|help|policy --check|--write|goals [dir]|snapshot --kit DIR [--print] PROJECT|limit <seconds> <command> [argument ...]>\n"
+const usage = "usage: leftlane <version|help|dist|policy --check|--write|goals [dir]|snapshot --kit DIR [--print] PROJECT|limit <seconds> <command> [argument ...]>\n"
 
 // Run executes the Leftlane CLI with args, writing output to stdout/stderr.
 // It returns 0 on success, 1 on runtime/missing-proof failure, and 2 on invalid usage, with no side effects on usage errors.
@@ -34,6 +34,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
+	case "dist":
+		return runDist(args[1:], stdout, stderr)
 	case "policy":
 		if len(args) != 2 || (args[1] != "--check" && args[1] != "--write") {
 			fmt.Fprint(stderr, usage)

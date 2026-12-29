@@ -93,3 +93,32 @@ flowchart LR
 ```
 
 Epics stay open until closed manually. Remove `blocked_by` links to allow sub-tasks to run in parallel.
+
+## Optional offline CLI package
+
+This rehearsal leaves the installed hooks and setup defaults unchanged. Build on a trusted host for the same OS and architecture as the destination. The commands below use Linux/amd64. Only the build host needs Go.
+
+```sh
+work=$(mktemp -d) || exit 1
+GOPROXY=off CGO_ENABLED=0 go build -trimpath -o "$work/leftlane" ./cmd/leftlane || exit 1
+version=$(cat VERSION)
+test "$("$work/leftlane" version)" = "$version" || exit 1
+package=$("$work/leftlane" dist stage "$work") || exit 1
+printf '%s\n' "$package"
+```
+
+Transfer the package directory offline. Deliver its single-line `SHA256SUMS` separately through a trusted channel and retain it with the version. An attacker who can replace both the executable and the trusted checksum can substitute a build. Keep the package, pins and store private and outside the checkout. Use a filesystem that supports hard links.
+
+On the destination, set `package`, `pin` and `store` to absolute paths for the package, trusted checksum file and an empty private directory. Set `version` to the approved version. Verify before the first execution.
+
+```sh
+name="leftlane-$version-linux-amd64"
+installer="$package/$name"
+test -s "$pin" && test -f "$installer" && test ! -L "$installer" || exit 1
+(cd "$package" && sha256sum "$name" | cmp - "$pin") || exit 1
+installed=$("$installer" dist install "$package" "$store" "$version" "$pin") || exit 1
+selected=$("$installer" dist resolve "$store" "$version" "$pin") || exit 1
+test "$selected" = "$installed" && "$selected" version
+```
+
+The resolver returns an absolute path and never searches PATH. Keep a verified installer or another trusted CLI for future lookups. Keep the store protected from concurrent modification between verification and execution. See [rollback](upgrade.md#offline-cli-rollback) before switching versions.

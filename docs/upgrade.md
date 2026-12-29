@@ -31,3 +31,16 @@ For rollbacks in another clone or after subsequent updates, inspect the update c
 | GitHub | Branch rulesets, required checks/approvals, environments/secrets, Dependabot, auto-merge |
 
 Verified end-to-end from `v0.1.0` to HEAD by `tests/upgrade.test.sh` (excluding `git revert` and the manual state table above).
+
+## Offline CLI rollback
+
+For the optional [offline package](setup.md#optional-offline-cli-package), keep the previous version and its independent checksum file. Install the next version beside it. Check the returned executable before changing the version and pin used by the caller. There is no global active version.
+
+To roll back from any directory, use an independently verified CLI at `resolver` and absolute paths. The original build directory is unnecessary.
+
+```sh
+previous=$("$resolver" dist resolve "$store" "$old_version" "$old_pin") || exit 1
+test "$("$previous" version)" = "$old_version" || exit 1
+```
+
+Select that previous version and pin again. A failed or interrupted copy cannot replace the old executable. Unpublished `.install-*` files are ignored. If a binary is missing or modified, keep the edited file and reinstall the original verified package in a fresh private directory. For a version or platform mismatch, obtain the matching native build and its trusted checksum before retrying.

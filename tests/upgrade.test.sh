@@ -62,6 +62,47 @@ if command -v go >/dev/null && [ -f "$here/go.mod" ]; then
   code=$?
   want "Go CLI builds for snapshot parity check" '[ "$code" = 0 ] && [ -x "$go_bin" ]'
   if [ "$code" = 0 ]; then
+    # Build and stage on the kit side. The two versions share no mutable executable.
+    offline() (
+      set -eu
+      cd "$here"
+      version=$(cat VERSION)
+      GOPROXY=off CGO_ENABLED=0 go build -trimpath \
+        -ldflags '-X github.com/arnelkujevic/leftlane/internal/cli.Version=0.0.1' -o "$tmp/previous" ./cmd/leftlane
+      first=$("$tmp/previous" dist stage "$tmp")
+      next=$("$go_bin" dist stage "$tmp")
+      cp "$first/SHA256SUMS" "$tmp/old.pin"
+      cp "$next/SHA256SUMS" "$tmp/new.pin"
+      store="$tmp/private store"
+      mkdir "$store" "$tmp/offline"
+      printf '#!/bin/sh\necho called >"$TRAP_FILE"\nexit 1\n' >"$tmp/offline/leftlane"
+      chmod +x "$tmp/offline/leftlane"
+      export TRAP_FILE="$tmp/untrusted"
+      cd "$tmp"
+      set -- "$first"/leftlane-*
+      installer=$1
+      set -- "$next"/leftlane-*
+      update=$1
+      export PATH="$tmp/offline"
+      old_bin=$("$installer" dist install "$first" "$store" 0.0.1 "$tmp/old.pin")
+      [ "$("$old_bin" version)" = 0.0.1 ]
+      new_bin=$("$update" dist install "$next" "$store" "$version" "$tmp/new.pin")
+      cd "$tmp/offline"
+      selected=$("$old_bin" dist resolve "$store" "$version" "$tmp/new.pin")
+      [ "$selected" = "$new_bin" ] && [ "$("$selected" version)" = "$version" ] || exit 1
+      if "$update" dist install "$first" "$store" 0.0.1 "$tmp/old.pin"; then exit 1; fi
+      printf 'local edit\n' >"$new_bin"
+      if "$old_bin" dist resolve "$store" "$version" "$tmp/new.pin"; then exit 1; fi
+      if "$update" dist install "$next" "$store" "$version" "$tmp/new.pin"; then exit 1; fi
+      read -r edit <"$new_bin"
+      [ "$edit" = "local edit" ]
+      restored=$("$old_bin" dist resolve "$store" 0.0.1 "$tmp/old.pin")
+      [ "$restored" = "$old_bin" ] && [ "$("$restored" version)" = 0.0.1 ] && [ ! -e "$TRAP_FILE" ]
+    )
+    offline >"$tmp/out" 2>&1
+    code=$?
+    want "offline install and rollback preserve edits without Go or PATH lookup" '[ "$code" = 0 ] && grep -q "version mismatch" "$tmp/out" && grep -q "previous pin" "$tmp/out"'
+
     sh "$kit/snapshot.sh" --print "$project" >"$tmp/snap.sh" 2>"$tmp/out"
     (cd "$tmp" && "$go_bin" snapshot --kit "$kit" --print "$project") >"$tmp/snap.go" 2>"$tmp/out"
     code=$?
