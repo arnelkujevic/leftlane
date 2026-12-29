@@ -119,12 +119,19 @@ func defaultRemoteBranch(dir string) string {
 // untracked file contents, modes, and symlink targets.
 func TreeFingerprint(dir string) (string, error) {
 	h := sha1.New()
-	head, err := gitBytes(dir, "rev-parse", "HEAD")
+	head, err := gitBytes(dir, "rev-parse", "--verify", "HEAD")
 	if err != nil {
-		return "", err
+		// Before the first commit, compare staged and working files to the empty tree.
+		if !gitOK(dir, "symbolic-ref", "-q", "HEAD") {
+			return "", err
+		}
+		head, err = gitBytes(dir, "hash-object", "-t", "tree", "--stdin")
+		if err != nil {
+			return "", err
+		}
 	}
 	h.Write(head)
-	diff, err := gitBytes(dir, "diff", "--binary", "--no-ext-diff", "HEAD")
+	diff, err := gitBytes(dir, "diff", "--binary", "--no-ext-diff", strings.TrimSpace(string(head)))
 	if err != nil {
 		return "", err
 	}

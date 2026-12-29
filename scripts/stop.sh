@@ -3,6 +3,22 @@
 # this file and all understand its answer: nothing means go, "block" sends the agent back.
 limit=${CHECK_LIMIT:-300} # seconds. The hook's own timeout in the agent's config has to be longer
 cd "$(dirname "$0")/.." || exit 1
+# Optional clone-local pin, one line each: trusted resolver, store, version, trusted manifest.
+pin=$(git rev-parse --git-path agent-cli) || exit 1
+if [ -e "$pin" ] || [ -L "$pin" ]; then
+  unavailable() {
+    echo '{"decision":"block","reason":"Restore the pinned CLI and trusted manifest for agent-cli."}'
+    exit 1
+  }
+  [ -f "$pin" ] && [ ! -L "$pin" ] || unavailable
+  { IFS= read -r resolver && IFS= read -r store && IFS= read -r version && IFS= read -r manifest; } <"$pin" || unavailable
+  for path in "$resolver" "$store" "$manifest"; do
+    case $path in /*) ;; *) unavailable ;; esac
+  done
+  cli=$("$resolver" dist resolve "$store" "$version" "$manifest") || unavailable
+  case $cli in /*) [ -x "$cli" ] || unavailable ;; *) unavailable ;; esac
+  exec "$cli" stop
+fi
 session=$([ -t 0 ] || sed -n 's/.*"session_id" *: *"\([A-Za-z0-9_-]*\)".*/\1/p' | head -n 1)
 state=$(git rev-parse --git-path agent-check) && mkdir -p "$state" || exit 1
 tries=$state/tries-${session:-none}

@@ -104,6 +104,50 @@ touch red; stop race2
 want "a file changed mid-check does not stamp the broken state as green" 'is ".decision == \"block\""'
 rm red
 
+# A copied project can opt in without the kit on PATH. The pin lives outside the worktree.
+pinned_hooks() (
+  set -eu
+  cd "$here"
+  GOPROXY=off CGO_ENABLED=0 go build -trimpath -o "$tmp/resolver" ./cmd/leftlane
+  package=$("$tmp/resolver" dist stage "$tmp")
+  version=$(cat VERSION)
+  store="$tmp/private store"
+  mkdir "$store" "$tmp/copied project"
+  cp "$package/SHA256SUMS" "$tmp/trusted"
+  installed=$("$tmp/resolver" dist install "$package" "$store" "$version" "$tmp/trusted")
+  cd "$tmp/copied project"
+  git init -q -b main
+  mkdir scripts
+  cp -p "$here/scripts/stop.sh" scripts/
+  cp -p "$here/.githooks/pre-push" .git/hooks/
+  printf 'echo run >>../calls\n[ ! -f red ]\n' >scripts/check.sh
+  git add scripts
+  git commit -qm base
+  old=$(git rev-parse HEAD)
+  printf '%s\n' "$tmp/resolver" "$store" "$version" "$tmp/trusted" >.git/agent-cli
+  for n in 1 2; do echo '{}' | sh scripts/stop.sh >"$tmp/reply"; test ! -s "$tmp/reply"; done
+  test "$(wc -l <"$tmp/calls")" = 1
+  touch red
+  echo '{}' | sh scripts/stop.sh >"$tmp/reply"
+  jq -e '.decision == "block"' "$tmp/reply" >/dev/null
+  printf '%s%s\n' ghp_ 0123456789abcdef >marker
+  git add marker
+  git commit -qm synthetic
+  git rm -q marker
+  git commit -qm removed
+  ref="refs/heads/topic $(git rev-parse HEAD) refs/heads/topic $old"
+  if echo "$ref" | .git/hooks/pre-push origin unused 2>"$tmp/error"; then exit 1; fi
+  grep -q 'key in commit' "$tmp/error"
+  mv "$installed" "$tmp/away"
+  if .git/hooks/pre-push origin unused </dev/null 2>"$tmp/error"; then exit 1; fi
+  grep -q 'agent-cli' "$tmp/error"
+  if echo '{}' | sh scripts/stop.sh >"$tmp/reply" 2>"$tmp/error"; then exit 1; fi
+  jq -e '.decision == "block" and (.reason | contains("agent-cli"))' "$tmp/reply" >/dev/null
+)
+pinned_hooks >"$tmp/pinned" 2>&1
+rc=$?; a=$(cat "$tmp/pinned")
+want "copied pinned hooks cache green, reject intermediate keys and fail closed without the CLI" '[ "$rc" = 0 ]'
+
 limit() { a=$(perl scripts/limit "$@" 2>&1); code=$?; }
 limit 5 sh -c 'exit 7'; want "limit passes the exit code on" '[ $code = 7 ]'
 limit 5 no-such-program; want "limit: a missing program is 127" '[ $code = 127 ]'
