@@ -460,9 +460,25 @@ bad_epic() {
   finds "bad epic.yml is reported" '^blocked  *ticket: \.github/ISSUE_TEMPLATE/epic\.yml is not a valid form'
   if ! grep -q 'ticket: an epic becomes sub-issues' "$out"; then echo "ok    bad epic.yml does not trigger secondary sub-issues failure"; else echo "WRONG bad epic.yml triggered secondary sub-issues failure"; cat "$out"; fi
 }
+timings_optin() {
+  small_copy timings_optin
+  look_small
+  cp "$out" "$m.plain"
+  mkdir -p "$m.tr"
+  SECRET_PROBE=do-not-log-456 LEFTLANE_TIMINGS="$m.tr" sh "$here/verify.sh" "$m" >"$m.timed" 2>&1
+  if cmp -s "$m.plain" "$m.timed"; then echo "ok    verify.sh LEFTLANE_TIMINGS keeps output identical"; else echo "WRONG verify.sh output changed with LEFTLANE_TIMINGS"; diff "$m.plain" "$m.timed"; fi
+  if [ -s "$m.tr/verify.tsv" ] &&
+     awk -F'\t' 'NF!=4{bad=1} $1=="fresh"{f=1} $1=="files"{fi=1} $1=="push"{p=1} $1=="check_good"{g=1} END{exit !(f && fi && p && g && !bad)}' "$m.tr/verify.tsv" &&
+     ! grep -qF "$m" "$m.tr/verify.tsv" &&
+     ! grep -q "do-not-log-456" "$m.tr/verify.tsv"; then
+    echo "ok    verify.tsv records phase timings without paths or env"
+  else
+    echo "WRONG verify.tsv missing phases or leaked data"; cat "$m.tr/verify.tsv"
+  fi
+}
 
 run_case() { ($1) >"$tmp/$1.log" 2>&1; }
-for case in signing only_claude trunk own_hooks color_always unknown_trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff non_github bad_epic update_kit; do
+for case in signing only_claude trunk own_hooks color_always unknown_trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff non_github bad_epic timings_optin update_kit; do
   spawn run_case "$case"
 done
 planted
