@@ -12,16 +12,30 @@ Only files that are copied. What is written for the project, such as scripts/che
 EOF
   exit 2
 }
+# A configured kit must never silently fall back to another executable.
+if [ -n "${LEFTLANE_RESOLVER+x}${LEFTLANE_STORE+x}${LEFTLANE_PIN+x}" ]; then
+  for path in "$LEFTLANE_RESOLVER" "$LEFTLANE_STORE" "$LEFTLANE_PIN"; do
+    case $path in /*) ;; *) echo "set absolute LEFTLANE_RESOLVER, LEFTLANE_STORE and LEFTLANE_PIN paths" >&2; exit 2 ;; esac
+  done
+  kit=$(CDPATH= cd -P "$(dirname "$0")" && pwd) || exit 2
+  version=$(cat "$kit/VERSION") || exit 2
+  cli=$("$LEFTLANE_RESOLVER" dist resolve "$LEFTLANE_STORE" "$version" "$LEFTLANE_PIN") || exit 1
+  exec "$cli" snapshot "$@" --kit "$kit"
+fi
 print=''
 if [ "$1" = --print ]; then print=1; shift; fi
 [ -n "$1" ] || usage
 project=$(cd "$1" && pwd) && cd "$(dirname "$0")" || exit 2
-[ -d "$project/.agents" ] || { echo "no .agents in $project, copy the files first"; exit 2; }
+[ ! -L "$project/.agents" ] && [ -d "$project/.agents" ] || { echo "no .agents in $project, copy the files first"; exit 2; }
 set --
-for f in scripts/limit scripts/stop.sh scripts/agent scripts/land.sh scripts/upkeep.sh .githooks/* .agents/*.md \
-  .github/PULL_REQUEST_TEMPLATE.md \
-  .github/ISSUE_TEMPLATE/task.yml .github/ISSUE_TEMPLATE/bug.yml .github/ISSUE_TEMPLATE/epic.yml \
-  .claude/settings.json .codex/config.toml .codex/hooks.json .codex/rules/* .gemini/settings.json opencode.json; do
+# Shared with internal/snapshot. Keep this a literal list of kit-relative patterns.
+inventory='
+scripts/limit scripts/stop.sh scripts/agent scripts/land.sh scripts/upkeep.sh .githooks/* .agents/*.md
+  .github/PULL_REQUEST_TEMPLATE.md
+  .github/ISSUE_TEMPLATE/task.yml .github/ISSUE_TEMPLATE/bug.yml .github/ISSUE_TEMPLATE/epic.yml
+  .claude/settings.json .codex/config.toml .codex/hooks.json .codex/rules/* .gemini/settings.json opencode.json
+'
+for f in $inventory; do
   [ ! -f "$project/$f" ] || set -- "$@" "$f"
 done
 
