@@ -239,13 +239,6 @@ deny_pair() {
 }
 
 # These do not get in each other's way, so they share a copy
-mistake "snapshot: cannot rebuild" '
-  echo "# local edit" >>scripts/agent
-  mkdir "$tmp/failed-kit"
-  cp -R "$here/verify.sh" "$here/VERSION" "$here/scripts" "$here/.codex" "$here/opencode.json" "$tmp/failed-kit/"
-  here=$tmp/failed-kit
-  printf "echo partial\nexit 1\n" >"$here/snapshot.sh"'
-mistake "snapshot: does not match what was installed" 'echo "bogus scripts/unknown" >>.agents/installed'
 mistake "scripts and hooks keep LF, also on Windows|snapshot: does not match what was installed: scripts/stop.sh .gemini/settings.json|Claude: deny rules missing: Bash(git commit -na*)|opencode: work that cannot|Codex: work that cannot|no-tests.patch: check stayed green|a change after green|node hangs: the agent is not sent back|CLAUDE.md loads|AGENTS.md has a directory tree|does not work: npm run nothing|ticket: an epic becomes|Codex says done on red" '
   change /limit/d .gitattributes
   deny_pair "git commit -na*"
@@ -264,7 +257,8 @@ mistake "AGENTS.md has no commands|AGENTS.md has a directory tree|AGENTS.md is o
   printf "hello\nsrc/\n├─ main.js\n" >AGENTS.md; i=3; while [ "$i" -lt 30 ]; do i=$((i + 1)); echo "line $i" >>AGENTS.md; done; printf "last" >>AGENTS.md
   '"$no_tool"'
   change "s/setpgrp(0, 0);//; s/=> -.pid/=> \$pid/" scripts/limit'
-mistake "ticket: .github/ISSUE_TEMPLATE/bug.yml is not a valid form|ticket: the fields of task.yml do not|ticket: an epic becomes|does not work: npm run nothing|Claude: deny rules missing: Bash(gh api *mergePullRequest*)|opencode: work that cannot|fault.patch: check stayed green" '
+mistake "snapshot: does not match what was installed|ticket: .github/ISSUE_TEMPLATE/bug.yml is not a valid form|ticket: the fields of task.yml do not|ticket: an epic becomes|does not work: npm run nothing|Claude: deny rules missing: Bash(gh api *mergePullRequest*)|opencode: work that cannot|fault.patch: check stayed green" '
+  echo "bogus scripts/unknown" >>.agents/installed
   deny_pair "gh api *mergePullRequest*"
   change "s/^sh scripts.*/&\nnpm run nothing/" AGENTS.md
   change "s/label: How/lable: How/" .github/ISSUE_TEMPLATE/bug.yml
@@ -476,9 +470,26 @@ timings_optin() {
     echo "WRONG verify.tsv missing phases or leaked data"; cat "$m.tr/verify.tsv"
   fi
 }
+snapshot_cannot_rebuild() {
+  copy snap_fail
+  git rm -q scripts/upkeep.sh
+  printf '#!/bin/sh\necho ok\n' >scripts/check.sh
+  printf '#!/bin/sh\necho ok\n' >scripts/try.sh
+  echo "# local edit" >>scripts/agent
+  git add -A; git commit -qm "Snapshot rebuild fail"
+  mkdir -p "$m.failed-kit"
+  cp -R "$here/verify.sh" "$here/VERSION" "$here/scripts" "$here/.codex" "$here/opencode.json" "$m.failed-kit/"
+  printf 'echo partial\nexit 1\n' >"$m.failed-kit/snapshot.sh"
+  sh "$m.failed-kit/verify.sh" "$m" >"$out" 2>&1; rc=$?
+  if [ "$rc" = 1 ] && grep -Fq "blocked    snapshot: cannot rebuild" "$out"; then
+    echo "ok    found: snapshot: cannot rebuild"
+  else
+    echo "WRONG missed: snapshot: cannot rebuild (exit $rc)"; cat "$out"
+  fi
+}
 
 run_case() { ($1) >"$tmp/$1.log" 2>&1; }
-for case in signing only_claude trunk own_hooks color_always unknown_trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff non_github bad_epic timings_optin update_kit; do
+for case in signing only_claude trunk own_hooks color_always unknown_trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff non_github bad_epic timings_optin snapshot_cannot_rebuild update_kit; do
   spawn run_case "$case"
 done
 planted
