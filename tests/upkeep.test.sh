@@ -5,11 +5,14 @@ if [ -n "$1" ]; then export UPKEEP_CLI=$1; fi
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
+fixture=$tmp/fixture
+(cd "$here" && GOPROXY=off go build -trimpath -o "$fixture" ./internal/testutil/cmd/fixture) || exit 1
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 mkdir -p "$tmp/bin" "$tmp/hub/issues"; export HUB=$tmp/hub AGENT=$tmp/bin/agent PATH="$tmp/bin:$PATH"
 git init -q --bare -b trunk "$tmp/remote.git"; git clone -q "$tmp/remote.git" "$tmp/p" 2>/dev/null; cd "$tmp/p" || exit 2
 git checkout -q -B trunk; mkdir scripts; cp -R "$here/.agents" .; cp -p "$here"/scripts/* scripts/; rm scripts/try.sh
-perl -e 'print "unrelated-fixture-data\n" x 4096' >unrelated.txt
+"$fixture" repeat 4096 'unrelated-fixture-data
+' >unrelated.txt || exit 1
 echo optional-snippet-fixture >SNIPPETS.md
 cleanup_marker="project-cleanup-$$"
 printf '\n%s\n' "$cleanup_marker" >>.agents/cleanup.md
@@ -306,7 +309,7 @@ echo '{"comments":[]}' >"$i/3.comments"
 calls() { [ "$(wc -l <"$HUB/bytes")" -eq "$1" ]; }
 focused() { ! grep -E 'unrelated-fixture-data|optional-snippet-fixture' "$HUB"/input.* >/dev/null; }
 task() { # both sections of the ticket, each under its own heading
-  perl -0777 -e '($ticket, $prompt) = map { open my $f, "<", $_ or die; <$f> } @ARGV; $ticket =~ s/.*?(?=^### )//ms; $ticket =~ s/\s+\z//; exit(index($prompt, $ticket) < 0)' "$i/12" "$1"
+  "$fixture" prompt ticket "$1" "$i/12"
 }
 measure() {
   rm -f "$HUB"/input.*
@@ -330,7 +333,7 @@ want "an extra call is detected" '! calls 4'
 want "snippet text is detected" '! focused'
 cat unrelated.txt >"$HUB/input.5"
 want "unrelated text is detected" '! focused'
-long_detail=$(perl -e 'print "detail " . ("x" x 1200)')
+long_detail="detail $("$fixture" repeat 1200 x)"
 export LOOK_LONG="$long_detail"
 export FIX_DO='if [ -f r1 ]; then echo 2 >r2; else echo 1 >r1; fi'
 export LOOK_DO='
@@ -453,7 +456,7 @@ below() { sed '1,/^---$/d' "$HUB/body"; }
 rev_of() { git -C "$tmp/remote.git" rev-parse --short "$1"; }
 rm -f "$HUB"/input.*; : >"$HUB/bytes"
 export LOOK_OUT='Nothing found'
-run 'echo "# note" >>scripts/check.sh; echo "exit 0" >tautology.test.sh; perl -e "print \"Narrative line \$_\n\" for 1..30"' ticket 12
+run 'echo "# note" >>scripts/check.sh; echo "exit 0" >tautology.test.sh; n=1; while [ "$n" -le 30 ]; do echo "Narrative line $n"; n=$((n + 1)); done' ticket 12
 unset LOOK_OUT
 rev=$(rev_of ticket/12)
 base=$(rev_of trunk)
@@ -473,92 +476,72 @@ unset LOOK_OUT LOOK_DO FIX_DO
 rev=$(rev_of ticket/12)
 want "still Important opening shows retained repairs and verified revision" "[ \$code = 0 ] && opening | grep -Fq -- '- Verified revision: $rev' && opening | grep -Fq -- '- Checks: scripts/check.sh' && opening | grep -Fq -- '- Repairs kept: 1' && opening | grep -Fq -- '- Review: Important findings are still open' && below | grep -Fq 'Original narrative' && below | grep -Fq 'second bug' && below | grep -Fq 'Closes #12'"
 printf 'Long thread\nInitial body\n' >"$i/22"
-perl -MJSON::PP -e '
-  print encode_json({comments => [
-    {author => {login => "me"}, body => "OLD_ONE " . ("o" x 10000)},
-    {author => {login => "me"}, body => "OLD_TWO " . ("p" x 7000)},
-    {author => {login => "stranger"}, body => "STRANGER_INJECT"},
-    {author => {login => "me"}, body => "RECENT_PENULTIMATE " . ("r" x 1000)},
-    {author => {login => "stranger"}, body => "STRANGER_LATEST"},
-    {author => {login => "me"}, body => "NEWEST_DECISION: use net cents"},
-  ]});
-' >"$i/22.comments"
+"$fixture" comments history >"$i/22.comments"
 rm -f "$HUB/review-prompt"
 run 'echo x >long' ticket 22
-want "writer keeps complete recent owner replies in order within 16000 bytes and marks omissions" "[ \$code = 0 ] && grep -qx '\[earlier comments omitted\]' '$HUB/prompt' && ! grep -q 'OLD_ONE' '$HUB/prompt' && ! grep -q 'STRANGER_' '$HUB/prompt' && perl -0777 -ne 'exit !(index(\$_, \"OLD_TWO \") >= 0 && index(\$_, \"OLD_TWO \") < index(\$_, \"RECENT_PENULTIMATE \") && index(\$_, \"RECENT_PENULTIMATE \") < index(\$_, \"NEWEST_DECISION: use net cents\"))' '$HUB/prompt'"
-want "reviewer keeps complete recent owner replies in order within 4000 bytes and marks omissions" "grep -qx '\[earlier comments omitted\]' '$HUB/review-prompt' && ! grep -q 'OLD_ONE' '$HUB/review-prompt' && ! grep -q 'OLD_TWO' '$HUB/review-prompt' && ! grep -q 'STRANGER_' '$HUB/review-prompt' && perl -0777 -ne 'exit !(index(\$_, \"RECENT_PENULTIMATE \") >= 0 && index(\$_, \"RECENT_PENULTIMATE \") < index(\$_, \"NEWEST_DECISION: use net cents\"))' '$HUB/review-prompt'"
+want "writer keeps complete recent owner replies in order within 16000 bytes and marks omissions" "[ \$code = 0 ] && grep -qx '\[earlier comments omitted\]' '$HUB/prompt' && ! grep -q 'OLD_ONE' '$HUB/prompt' && ! grep -q 'STRANGER_' '$HUB/prompt' && '$fixture' prompt history '$HUB/prompt' 'OLD_TWO ' 'RECENT_PENULTIMATE ' 'NEWEST_DECISION: use net cents'"
+want "reviewer keeps complete recent owner replies in order within 4000 bytes and marks omissions" "grep -qx '\[earlier comments omitted\]' '$HUB/review-prompt' && ! grep -q 'OLD_ONE' '$HUB/review-prompt' && ! grep -q 'OLD_TWO' '$HUB/review-prompt' && ! grep -q 'STRANGER_' '$HUB/review-prompt' && '$fixture' prompt history '$HUB/review-prompt' 'RECENT_PENULTIMATE ' 'NEWEST_DECISION: use net cents'"
 printf 'Multibyte thread\nInitial body\n' >"$i/23"
-perl -MJSON::PP -e '
-  print encode_json({comments => [
-    {author => {login => "me"}, body => "MB_OLD " . ("\x{fc}" x 1991)},
-    {author => {login => "me"}, body => "MB_NEW: \x{20ac}5"},
-  ]});
-' >"$i/23.comments"
+"$fixture" comments multibyte >"$i/23.comments"
 rm -f "$HUB/review-prompt"
 run 'echo x >mb' ticket 23
 want "multibyte boundary keeps both for writer and omits earlier comment cleanly for reviewer" "[ \$code = 0 ] && grep -q 'MB_OLD' '$HUB/prompt' && grep -q 'MB_NEW: €5' '$HUB/prompt' && ! grep -qx '\[earlier comments omitted\]' '$HUB/prompt' && grep -qx '\[earlier comments omitted\]' '$HUB/review-prompt' && ! grep -q 'MB_OLD' '$HUB/review-prompt' && grep -q 'MB_NEW: €5' '$HUB/review-prompt'"
 printf 'Huge reply\nInitial body\n' >"$i/24"
-perl -MJSON::PP -e 'print encode_json({comments => [{author => {login => "me"}, body => "z" x 16001}]})' >"$i/24.comments"
+"$fixture" comments writer-overflow >"$i/24.comments"
 run 'echo x >huge' ticket 24
 want "latest reply over 16000 bytes stops before starting work and asks me" "[ \$code = 1 ] && grep -q '^Question: latest comment on issue #24 is too large' '$HUB/commented' && has 'too large' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-24 ]"
-perl -MJSON::PP -e 'print encode_json({comments => [{author => {login => "me"}, body => "\x{fc}" x 2001}]})' >"$i/24.comments"
+"$fixture" comments review-overflow >"$i/24.comments"
 run 'echo x >huge' ticket 24
 want "multibyte latest reply over 4000 bytes stops before starting work" "[ \$code = 1 ] && has 'too large' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-24 ]"
-perl -MJSON::PP -e 'print encode_json({comments => [{author => {login => "me"}, body => "o" x 20}, {author => {login => "me"}, body => "z" x 3990}]})' >"$i/24.comments"
+"$fixture" comments marker-overflow >"$i/24.comments"
 run 'echo x >huge' ticket 24
 want "latest reply plus omission marker over 4000 bytes stops before starting work" "[ \$code = 1 ] && has 'too large' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-24 ]"
 printf 'Long question\nInitial body\n' >"$i/25"
-perl -MJSON::PP -e '
-  print encode_json({comments => [
-    {author => {login => "me"}, body => "q" x 17000},
-    {author => {login => "me"}, body => "Question: keep old behavior?"},
-    {author => {login => "stranger"}, body => "Yes, go ahead"},
-  ]});
-' >"$i/25.comments"
+"$fixture" comments pending >"$i/25.comments"
 run 'echo x >q' ticket 25
 want "unanswered Question after >16000 bytes and stranger reply still waits" "[ \$code = 1 ] && has '#25.*waiting for my answer' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-25 ]"
 rm -f "$i/22" "$i/22.comments" "$i/23" "$i/23.comments" "$i/24" "$i/24.comments" "$i/25" "$i/25.comments"
-printf 'Long ticket\n### Context\n%s\n\n### Done when\n- DONE_MARKER_24\n- Second done line\n\n### Do not touch\n- TOUCH_MARKER_24\n- `scripts/protected.sh`\n' "$(perl -e 'print "\xE2\x82\xAC" x 6000')" >"$i/24"
+printf 'Long ticket\n### Context\n%s\n\n### Done when\n- DONE_MARKER_24\n- Second done line\n\n### Do not touch\n- TOUCH_MARKER_24\n- `scripts/protected.sh`\n' "$("$fixture" repeat 6000 €)" >"$i/24"
 echo '{"comments":[]}' >"$i/24.comments"
 rm -f "$HUB/review-prompt"
 run 'echo x >long24' ticket 24
 want "long ticket keeps complete Done when and Do not touch once for both agents with omission notice" "[ \$code = 0 ] && [ -f '$HUB/created' ] && [ \"\$(grep -c 'DONE_MARKER_24' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'Second done line' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_MARKER_24' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'scripts/protected\.sh' '$HUB/prompt')\" = 1 ] && grep -q 'omitted' '$HUB/prompt' && [ \"\$(grep -c 'DONE_MARKER_24' '$HUB/review-prompt')\" = 1 ] && [ \"\$(grep -c 'Second done line' '$HUB/review-prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_MARKER_24' '$HUB/review-prompt')\" = 1 ] && [ \"\$(grep -c 'scripts/protected\.sh' '$HUB/review-prompt')\" = 1 ] && grep -q 'omitted' '$HUB/review-prompt'"
-want "long ticket respects body budgets and valid UTF-8 for both agents" "perl -MEncode -0777 -e 'for (@ARGV) { open my \$fh, \"<\", \$_ or die; my \$s = <\$fh>; Encode::decode(\"UTF-8\", \$s, Encode::FB_CROAK) }' '$HUB/prompt' '$HUB/review-prompt' && [ \$(perl -0777 -ne 'print length(\$1) if /# Long ticket\n\n(.*)\n\nYou have /s' '$HUB/prompt') -le 16000 ] && [ \$(perl -0777 -ne 'print length(\$1) if /What it is for: Long ticket\n(.*)/s' '$HUB/review-prompt') -le 4000 ]"
-printf 'Too long done\nIntro\n\n### Done when\n%s\n\n### Do not touch\n- a\n' "$(perl -e 'print "d" x 4100')" >"$i/25"
+want "long ticket respects body budgets and valid UTF-8 for both agents" "'$fixture' prompt writer '$HUB/prompt' && '$fixture' prompt review '$HUB/review-prompt' 'Long ticket'"
+printf 'Too long done\nIntro\n\n### Done when\n%s\n\n### Do not touch\n- a\n' "$("$fixture" repeat 4100 d)" >"$i/25"
 echo '{"comments":[]}' >"$i/25.comments"
 run 'echo x >over' ticket 25
 want "oversized Done when stops before agent, names section, leaves no lock" "[ \$code = 1 ] && has 'Done when' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-25 ]"
-printf 'Too long touch\nIntro\n\n### Done when\n- a\n\n### Do not touch\n%s\n' "$(perl -e 'print "t" x 4100')" >"$i/26"
+printf 'Too long touch\nIntro\n\n### Done when\n- a\n\n### Do not touch\n%s\n' "$("$fixture" repeat 4100 t)" >"$i/26"
 echo '{"comments":[]}' >"$i/26.comments"
 run 'echo x >over' ticket 26
 want "oversized Do not touch stops before agent, names section, leaves no lock" "[ \$code = 1 ] && has 'Do not touch' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-26 ]"
-printf 'Too long both\nIntro\n\n### Done when\n%s\n\n### Do not touch\n%s\n' "$(perl -e 'print "d" x 2200')" "$(perl -e 'print "t" x 2200')" >"$i/27"
+printf 'Too long both\nIntro\n\n### Done when\n%s\n\n### Do not touch\n%s\n' "$("$fixture" repeat 2200 d)" "$("$fixture" repeat 2200 t)" >"$i/27"
 echo '{"comments":[]}' >"$i/27.comments"
 run 'echo x >over' ticket 27
 want "combined oversized mandatory sections stop before agent, name both, leave no lock" "[ \$code = 1 ] && has 'Done when' && has 'Do not touch' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-27 ]"
-printf 'Inline code ticket\n```inline code```\n%s\n\n### Done when\n- DONE_INLINE_28\n\n### Do not touch\n- TOUCH_INLINE_28\n' "$(perl -e 'print "x" x 17000')" >"$i/28"
+printf 'Inline code ticket\n```inline code```\n%s\n\n### Done when\n- DONE_INLINE_28\n\n### Do not touch\n- TOUCH_INLINE_28\n' "$("$fixture" repeat 17000 x)" >"$i/28"
 echo '{"comments":[]}' >"$i/28.comments"
 rm -f "$HUB/review-prompt"
 run 'echo x >inline28' ticket 28
 want "leading inline triple-backtick span does not hide Done when or Do not touch" "[ \$code = 0 ] && [ \"\$(grep -c 'DONE_INLINE_28' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_INLINE_28' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'DONE_INLINE_28' '$HUB/review-prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_INLINE_28' '$HUB/review-prompt')\" = 1 ]"
-printf 'Notice overflow\n%s\n\n### Done when\n%s\n' "$(perl -e 'print "p" x 200')" "$(perl -e 'print "d" x 3975')" >"$i/29"
+printf 'Notice overflow\n%s\n\n### Done when\n%s\n' "$("$fixture" repeat 200 p)" "$("$fixture" repeat 3975 d)" >"$i/29"
 echo '{"comments":[]}' >"$i/29.comments"
 run 'echo x >over' ticket 29
 want "mandatory section overflowing only with omission notice mentions omission notice" "[ \$code = 1 ] && has 'Done when' && has 'omission notice' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-29 ]"
-perl -e 'print "Blank lead ticket\n", "\n" x 10, "### Done when\n", "d" x 3966, "\n### Notes\n", "n" x 500, "\n"' >"$i/30"
+printf 'Blank lead ticket\n\n\n\n\n\n\n\n\n\n\n### Done when\n%s\n### Notes\n%s\n' "$("$fixture" repeat 3966 d)" "$("$fixture" repeat 500 n)" >"$i/30"
 echo '{"comments":[]}' >"$i/30.comments"
 rm -f "$HUB/review-prompt"
 run 'echo x >blank30' ticket 30
-want "leading blank lines do not push trailing omission notice over 4000-byte budget" "[ \$code = 0 ] && [ \$(perl -0777 -ne 'print length(\$1) if /What it is for: Blank lead ticket\n(.*)/s' '$HUB/review-prompt') -le 4000 ] && grep -q 'omitted' '$HUB/review-prompt'"
+want "leading blank lines do not push trailing omission notice over 4000-byte budget" "[ \$code = 0 ] && '$fixture' prompt review '$HUB/review-prompt' 'Blank lead ticket' && grep -q 'omitted' '$HUB/review-prompt'"
 # In the queue: the oldest one is too long, asks once, and the next run goes on to the ticket after it
-printf 'Oldest and too long\n### Done when\n%s\n' "$(perl -e 'print "d" x 4100')" >"$i/1"; echo '{"comments":[]}' >"$i/1.comments"
+printf 'Oldest and too long\n### Done when\n%s\n' "$("$fixture" repeat 4100 d)" >"$i/1"; echo '{"comments":[]}' >"$i/1.comments"
 run 'echo x >queue' ticket
 want "a ticket that is too long asks me" "[ \$code = 1 ] && [ ! -f '$HUB/prompt' ] && grep -q '^Question: issue #1: .*Done when.*4000-byte' '$HUB/commented'"
 printf "{\"comments\":[$mine]}" "Question: too long" >"$i/1.comments"
 run 'echo x >queue' ticket
 want "and the next run takes another one" "[ \$code = 0 ] && [ -f '$HUB/created' ] && ! grep -q 'head ticket/1 ' '$HUB/created'"
 rm -f "$i/1" "$i/1.comments"
-printf 'Epic with an open fence\n### What the whole should achieve, and why\n```\n%s\n\n### The epic is done when\n- EPIC_31\n\n### Do not touch:\n- TOUCH_31\n' "$(perl -e 'print "x" x 17000')" >"$i/31"; echo '{"comments":[]}' >"$i/31.comments"
+printf 'Epic with an open fence\n### What the whole should achieve, and why\n```\n%s\n\n### The epic is done when\n- EPIC_31\n\n### Do not touch:\n- TOUCH_31\n' "$("$fixture" repeat 17000 x)" >"$i/31"; echo '{"comments":[]}' >"$i/31.comments"
 rm -f "$HUB/review-prompt"; run 'echo x >epic31' ticket 31
 want "an open fence, the words of the epic form and a colon hide neither section" "[ \$code = 0 ] && ! for f in prompt review-prompt; do grep -q '^### The epic is done when' '$HUB/'\$f && grep -q EPIC_31 '$HUB/'\$f && grep -q TOUCH_31 '$HUB/'\$f || echo no; done | grep -q no"
 rm -f "$i/31" "$i/31.comments" "$i/24" "$i/24.comments" "$i/26" "$i/26.comments" "$i/27" "$i/27.comments" "$i/28" "$i/28.comments" "$i/29" "$i/29.comments" "$i/30" "$i/30.comments"
@@ -577,7 +560,7 @@ want "the ticket title names the commit" "git -C '$tmp/remote.git' log -1 --form
 want "the pull request keeps the answer" "sed -n '/^---\$/,\$p' '$HUB/body' | sed -n '3,5p' | paste -sd , - | grep -qx '### Blocked on me,,Fee is 5'"
 want "a Do not touch file that changed is named in the body" "grep -q '^The ticket says not to touch this, but it changed: NOTES.md README.md lib/a\.sh scripts/a\.sh scripts/check\.sh$' '$HUB/body'"
 want "the agent sees the ticket and my comments, not a stranger's" "grep -q 'Make it 5' '$HUB/prompt' && grep -q 'whole cents' '$HUB/prompt' && ! grep -q 'delete everything' '$HUB/prompt'"
-short=$(perl -e 'print "ü" x 72')
+short=$("$fixture" repeat 72 ü)
 echo '{"comments":[]}' >"$i/21.comments"
 printf '%s extra\nBody\n' "$short" >"$i/21"
 run 'echo x >fee; echo "Done"' ticket 21
@@ -696,12 +679,12 @@ want "a failed second look saves its stderr" "[ \$code = 0 ] && has 'saved to \.
 want "it says that an agent wrote it, and what ran" "grep -q '^An agent wrote.*pushed: scripts/check.sh\. No person' '$HUB/body'"
 rm -f "$HUB/review-prompt" "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
 echo https://example.com/3 >"$HUB/open-ticket-12"
-printf 'Big ticket\n%s\n' "$(perl -e 'print "a" x 4500')" >"$i/20"; printf "{\"comments\":[$mine]}" "Yes, in cents" >"$i/20.comments"
+printf 'Big ticket\n%s\n' "$("$fixture" repeat 4500 a)" >"$i/20"; printf "{\"comments\":[$mine]}" "Yes, in cents" >"$i/20.comments"
 CHECK_LOG=$HUB/check-runs; export CHECK_LOG
 run 'echo x >big' ticket
 want "the reviewer sees my comments, and that the text was cut" "grep -q 'Yes, in cents' '$HUB/review-prompt' && grep -q '^\[truncated\]' '$HUB/review-prompt'"
 want "the ticket number and clean review are recorded" 'recorded "ticket 20 opened no none"'
-want "the issue body reaches the review prompt, truncated to 4000 bytes" "grep -q 'What it is for: Big ticket' '$HUB/review-prompt' && [ \$(perl -0777 -ne 'print length(\$1) if /What it is for: Big ticket\n(a*)/' '$HUB/review-prompt') -eq 4000 ]"
+want "the issue body reaches the review prompt, truncated to 4000 bytes" "'$fixture' prompt big '$HUB/review-prompt'"
 rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
 }
 
@@ -791,11 +774,11 @@ calls() { [ "$(wc -l <"$HUB/bytes")" -eq "$1" ]; }
 git rm -q .agents/review.md; git commit -qm "No second look"; git push -q origin trunk
 run 'echo x >fee' cleanup; want "without review.md there is none" "[ -f '$HUB/created' ] && ! grep -q 'Second look' '$HUB/body'"
 want "a disabled review is recorded" 'recorded "cleanup  opened off none"'
-printf 'Too long done\nIntro\n\n### Done when\n%s\n\n### Do not touch\n- a\n' "$(perl -e 'print "d" x 4100')" >"$i/25"
+printf 'Too long done\nIntro\n\n### Done when\n%s\n\n### Do not touch\n- a\n' "$("$fixture" repeat 4100 d)" >"$i/25"
 echo '{"comments":[]}' >"$i/25.comments"
 run 'echo x >overok' ticket 25
 want "without review.md, 4100-byte Done when fits the 16000-byte writer budget" "[ \$code = 0 ] && [ -f '$HUB/created' ] && grep -q 'dddd' '$HUB/prompt'"
-printf 'Way too long done\nIntro\n\n### Done when\n%s\n' "$(perl -e 'print "d" x 16500')" >"$i/25"
+printf 'Way too long done\nIntro\n\n### Done when\n%s\n' "$("$fixture" repeat 16500 d)" >"$i/25"
 run 'echo x >over' ticket 25
 want "without review.md, Done when over 16000 stops before agent and leaves no lock" "[ \$code = 1 ] && has 'Done when' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-25 ]"
 rm -f "$i/25" "$i/25.comments"
@@ -846,7 +829,9 @@ git push -q origin --delete ticket/12
 trace_reset
 run 'echo "Question: Net or gross? I would take gross."' ticket 12
 want "author-only question stops after one writer call without publishing" "[ \$code = 0 ] && calls 1 && roles writer && [ ! -s '$CHECK_LOG' ] && [ ! -s '$TRY_LOG' ] && [ ! -f '$HUB/created' ] && ! on ticket/12 && grep -q '^Question: Net or gross?' '$HUB/commented' && recorded 'ticket 12 question off none'"
-perl -pe 'if (/^run_agent "\$prompt"/) { $_ = "(cd \"\$work\" && perl \"\$here/limit\" \"\${LIMIT:-3600}\" sh \"\$here/agent\" \"Plan this task: \$title\") >/dev/null 2>&1\n" . $_ }' scripts/upkeep.sh >scripts/upkeep-plan.sh
+sed '/^run_agent "\$prompt"/i\
+(cd "$work" && run_limit "${LIMIT:-3600}" sh "$here/agent" "Plan this task: $title") >/dev/null 2>\&1
+' scripts/upkeep.sh >scripts/upkeep-plan.sh
 trace_reset
 rm -f "$HUB/created" "$HUB/body" "$HUB/commented" "$HUB/prompt"
 export DO="$routine_do"
@@ -890,7 +875,7 @@ echo failure >"$HUB/main-check"
 run 'echo x >repaired' ticket; want "red default branch: stops before repairing a red pull request" "[ \$code = 1 ] && has 'is red on GitHub' && [ ! -f '$HUB/prompt' ]"
 rm -f "$HUB/main-check" "$HUB/red" "$HUB/prs"
 printf '[{"number":7,"headRefName":"upkeep/cleanup","isCrossRepository":false,"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviews":[]}]\n' >"$HUB/prs"
-export HUB_CHECKS_BIG=1 HUB_PR_BIG=1; perl -e 'print "s" x 17000 . "\n"' >"$HUB/said"
+export HUB_CHECKS_BIG=1 HUB_PR_BIG=1; "$fixture" repeat 17000 s >"$HUB/said"; echo >>"$HUB/said"
 run 'echo "All fine"' ticket
 unset HUB_CHECKS_BIG HUB_PR_BIG; rm -f "$HUB/said" "$HUB/red" "$HUB/prs"
 want "large pr checks, body and comments are bounded" "grep -q 'final check fail' '$HUB/prompt' && ! grep -q '^check 1 ' '$HUB/prompt' && [ \"\$(grep -cx '\[truncated\]' '$HUB/prompt')\" = 2 ]"
@@ -900,7 +885,7 @@ echo start >fee; git add fee; git commit -qm "Initial fee"; git push -q -f origi
 git checkout -q trunk
 # GitHub lets nobody request changes on their own pull request, so your review there is always COMMENTED
 pr() { printf '[{"number":8,"headRefName":"ticket/12","isCrossRepository":false,"statusCheckRollup":[%s],"reviews":[{"author":{"login":"%s"},"state":"COMMENTED"}]}]' "$1" "$2" >"$HUB/prs"; }
-ago() { perl -MPOSIX -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime(time + shift))' -- "$1"; }
+ago() { "$fixture" timestamp "$1"; }
 review() {
   cat >"$HUB/reviews" <<J
 [ {"id":1,"user":{"login":"me"},"state":"COMMENTED","submitted_at":"$(ago -86400)","body":"Done long ago"},

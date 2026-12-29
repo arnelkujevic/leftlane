@@ -184,7 +184,11 @@ if command -v go >/dev/null && [ -f "$here/go.mod" ]; then
 fi
 
 # The commands of UPGRADE.md, as they stand there, in a shell of their own
-page() { awk -v s="## $1" '/^## / {on = $0 == s} on && /^```/ {f = !f; next} on && f' "$here/docs/upgrade.md" | K=$kit perl -pe 's/<kit>/$ENV{K}/g'; }
+page() { K=$kit awk -v s="## $1" '/^## / {on = $0 == s} on && /^```/ {f = !f; next} on && f {
+  line = $0
+  while ((i = index(line, "<kit>"))) { printf "%s%s", substr(line, 1, i-1), ENVIRON["K"]; line = substr(line, i+5) }
+  print line
+}' "$here/docs/upgrade.md"; }
 page "Update" >"$tmp/update"; page "Rollback" >"$tmp/undo"
 for f in update undo; do [ -s "$tmp/$f" ] || { echo "WRONG UPGRADE.md does not say how: $f"; bad=1; }; done
 go() {
