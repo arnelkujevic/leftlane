@@ -592,6 +592,10 @@ red_here() {
 }
 # Serialize PID comparison and replacement, including when two workers find a dead owner.
 ticket_lock() {
+  if [ -n "${UPKEEP_CLI:-}" ]; then
+    "$UPKEEP_CLI" publication lock --path "$1" --guard "$git_dir/upkeep-pid-guard" --pid "$$" --action "$2"
+    return $?
+  fi
   perl -MFcntl=:flock -MErrno=ESRCH -e '
     my ($path, $self, $action, $guard_path) = @ARGV;
     open my $guard, ">>", $guard_path or die $!;
@@ -882,6 +886,10 @@ recovery_stop() {
 # The host can accept a draft before we lose the reply. It may already be closed.
 published_draft() {
   gh api "repos/{owner}/{repo}/pulls?state=all&head={owner}:$branch&per_page=100" --paginate >"$tmp/history" || return 1
+  if [ -n "${UPKEEP_CLI:-}" ]; then
+    "$UPKEEP_CLI" publication reconcile --branch "$branch" --revision "$revision" <"$tmp/history"
+    return $?
+  fi
   jq -ser --arg branch "$branch" --arg revision "$revision" '
     select(length > 0 and all(.[]; type == "array")) | add
     | select(all(.[];

@@ -193,3 +193,23 @@ func TestRunnerBadArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicationBadArgs(t *testing.T) {
+	cases := [][]string{
+		{"publication"},
+		{"publication", "unknown"},
+		{"publication", "lock"},
+		{"publication", "lock", "--path", "p", "--guard", "g", "--pid", "-1", "--action", "acquire"},
+		{"publication", "reconcile"},
+		{"publication", "reconcile", "--branch", "ticket/1"},
+	}
+	for _, args := range cases {
+		var out, errBuf bytes.Buffer
+		if code := Run(args, &out, &errBuf); code != 2 {
+			t.Fatalf("%v: exit %d, want 2", args, code)
+		}
+		if out.Len() != 0 || errBuf.Len() == 0 {
+			t.Fatalf("%v: stdout=%q stderr=%q", args, out.String(), errBuf.String())
+		}
+	}
+}

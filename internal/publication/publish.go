@@ -1,0 +1,157 @@
+//go:build unix
+
+package publication
+
+import (
+	"fmt"
+	"os"
+)
+
+// RemoteClient abstracts remote git and GitHub calls for publication and recovery.
+type RemoteClient interface {
+	RemoteTip(branch string) (string, error)
+	ListDraftHistory(branch string) ([]byte, error)
+	IsAncestor(base, revision string) bool
+	CheckProtectedPaths(base, revision string) ([]string, error)
+	PushBranch(branch, leasePrevious, revision string) error
+	CreateDraft(branch, title, body string) (int, error)
+}
+
+// PublishOptions configures one idempotent single-publication attempt.
+type PublishOptions struct {
+	LockPath    string
+	GuardPath   string
+	PendingPath string
+	SelfPID     int
+	Branch      string
+	Title       string
+	Body        string
+	Previous    string // "-" when branch does not yet exist
+	Base        string
+	Revision    string
+	StrictPaths bool
+	Client      RemoteClient
+}
+
+// PublishStatus reports the final state of a Publish call.
+type PublishStatus string
+
+const (
+	StatusCreated          PublishStatus = "created"
+	StatusAlreadyPublished PublishStatus = "already_published"
+)
+
+// PublishResult summarizes a successful publication or reconciliation.
+type PublishResult struct {
+	Status   PublishStatus
+	PRNumber int
+}
+
+// Publish enforces single publication across crashes, restarts, and concurrent
+// workers. Any ambiguous remote outcome, scope violation, deleted branch, or
+// API failure retains the pending receipt and fails closed.
+func Publish(opts PublishOptions) (PublishResult, error) {
+	if opts.Client == nil {
+		return PublishResult{}, fmt.Errorf("remote client is required")
+	}
+	if err := AcquireLock(opts.LockPath, opts.GuardPath, opts.SelfPID); err != nil {
+		return PublishResult{}, err
+	}
+	defer func() { _ = ReleaseLock(opts.LockPath, opts.GuardPath, opts.SelfPID) }()
+
+	// If a pending receipt exists, always reconcile before pushing or creating.
+	if raw, err := os.ReadFile(opts.PendingPath); err == nil {
+		rec, err := ParsePending(raw)
+		if err != nil {
+			return PublishResult{}, fmt.Errorf("invalid pending receipt %s: %w", opts.PendingPath, err)
+		}
+		tip, err := opts.Client.RemoteTip(opts.Branch)
+		if err != nil {
+			return PublishResult{}, fmt.Errorf("cannot read remote tip for %s: %w", opts.Branch, err)
+		}
+		if rec.Revision == "" || tip != rec.Revision {
+			if tip == "" {
+				tip = "missing branch"
+			}
+			return PublishResult{}, fmt.Errorf("found %s on origin/%s (previous %s, expected %s)", tip, opts.Branch, rec.Previous, rec.Revision)
+		}
+		pages, err := opts.Client.ListDraftHistory(opts.Branch)
+		if err != nil {
+			return PublishResult{}, fmt.Errorf("cannot reconcile pull requests for %s: %w", opts.Branch, err)
+		}
+		res, err := ReconcileDraftHistory(pages, opts.Branch, rec.Revision)
+		if err != nil || res.Outcome == ReconcileAmbiguous {
+			return PublishResult{}, fmt.Errorf("cannot reconcile pull requests for %s: %w", opts.Branch, err)
+		}
+		if res.Outcome == ReconcilePublished {
+			if err := os.Remove(opts.PendingPath); err != nil && !os.IsNotExist(err) {
+				return PublishResult{}, err
+			}
+			return PublishResult{Status: StatusAlreadyPublished, PRNumber: res.PRNumber}, nil
+		}
+		// Revalidate scope when strict paths are active now or were active when saved.
+		if opts.StrictPaths || rec.SavedStrict {
+			if !IsValidSHA(rec.Base) || !opts.Client.IsAncestor(rec.Base, rec.Revision) {
+				return PublishResult{}, fmt.Errorf("cannot validate ancestor base %s for %s", rec.Base, rec.Revision)
+			}
+			touched, err := opts.Client.CheckProtectedPaths(rec.Base, rec.Revision)
+			if err != nil {
+				return PublishResult{}, err
+			}
+			if len(touched) > 0 {
+				return PublishResult{}, fmt.Errorf("Refused changes to Do not touch paths: %v", touched)
+			}
+		}
+		prNum, err := opts.Client.CreateDraft(opts.Branch, opts.Title, rec.Body)
+		if err != nil {
+			return PublishResult{}, err
+		}
+		if err := os.Remove(opts.PendingPath); err != nil && !os.IsNotExist(err) {
+			return PublishResult{}, err
+		}
+		return PublishResult{Status: StatusCreated, PRNumber: prNum}, nil
+	} else if !os.IsNotExist(err) {
+		return PublishResult{}, err
+	}
+
+	// Fresh publication: persist pending receipt BEFORE pushing.
+	if opts.StrictPaths {
+		if !IsValidSHA(opts.Base) || !opts.Client.IsAncestor(opts.Base, opts.Revision) {
+			return PublishResult{}, fmt.Errorf("cannot validate ancestor base %s for %s", opts.Base, opts.Revision)
+		}
+		touched, err := opts.Client.CheckProtectedPaths(opts.Base, opts.Revision)
+		if err != nil {
+			return PublishResult{}, err
+		}
+		if len(touched) > 0 {
+			return PublishResult{}, fmt.Errorf("Refused changes to Do not touch paths: %v", touched)
+		}
+	}
+	rec := PendingReceipt{
+		Previous:    opts.Previous,
+		Revision:    opts.Revision,
+		Base:        opts.Base,
+		SavedStrict: opts.StrictPaths,
+		Body:        opts.Body,
+	}
+	if err := WritePending(opts.PendingPath, opts.SelfPID, rec); err != nil {
+		return PublishResult{}, err
+	}
+	lease := opts.Previous
+	if lease == "-" {
+		lease = ""
+	}
+	if err := opts.Client.PushBranch(opts.Branch, lease, opts.Revision); err != nil {
+		// Retain pending receipt because the push may have reached origin before failing.
+		return PublishResult{}, err
+	}
+	prNum, err := opts.Client.CreateDraft(opts.Branch, opts.Title, opts.Body)
+	if err != nil {
+		// Retain pending receipt because creation may have succeeded before response loss.
+		return PublishResult{}, err
+	}
+	if err := os.Remove(opts.PendingPath); err != nil && !os.IsNotExist(err) {
+		return PublishResult{}, err
+	}
+	return PublishResult{Status: StatusCreated, PRNumber: prNum}, nil
+}
