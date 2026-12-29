@@ -143,4 +143,19 @@ want "it prints that section and no other" '[ "$(cd "$g" && sh "$tmp/section" | 
 echo "Reading section 7 gives $(cd "$g" && sh "$tmp/section" | wc -c | tr -d ' ') of $(wc -c <"$g/GUIDE.md" | tr -d ' ') bytes"
 sed 's/## Section 7/## Section 777/' "$tmp/section" >"$tmp/none"
 want "a heading that does not exist is an error" '! (cd "$g" && sh "$tmp/none")'
+
+# Opt-in skill recipes: zero default prompt growth, verified commit citations, unknown markers
+check_citations() {
+  shas=$(grep -RhoE 'commit: [0-9a-f]{7,40}' "$1" 2>/dev/null | awk '{print $2}' | sort -u)
+  [ -n "$shas" ] || return 1
+  for sha in $shas; do
+    git -C "$here" cat-file -e "$sha^{commit}" 2>/dev/null || { echo "bad commit: $sha"; return 1; }
+  done
+}
+want "opt-in skills exist" '[ -s "$here/skills/design-principles/SKILL.md" ] && [ -s "$here/skills/project-goals/SKILL.md" ] && [ -s "$here/skills/empirical-research/SKILL.md" ]'
+want "opt-in skills cite only real repository commits" 'check_citations "$here/skills"'
+cp -R "$here/skills" "$tmp/bad-skills"
+echo 'commit: deadbeefdeadbeef' >>"$tmp/bad-skills/empirical-research/SKILL.md"
+want "planted invented commit citation is rejected" '! check_citations "$tmp/bad-skills" >/dev/null 2>&1'
+want "opt-in skills cover all three worked domains and unknown marker" 'grep -rqi "snapshot corruption" "$here/skills" && grep -rqi "stale policy" "$here/skills" && grep -rqi "unsupported speed claim" "$here/skills" && grep -rq "unknown" "$here/skills"'
 exit $bad
