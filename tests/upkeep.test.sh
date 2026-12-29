@@ -857,7 +857,7 @@ git rm -qf .agents/review.md
 git commit -qm 'setup without review'; git push -q origin trunk
 git push -q origin trunk:refs/heads/upkeep/cleanup
 git push -q origin trunk:refs/heads/ticket/12
-echo "7 upkeep/cleanup" >"$HUB/red"; was=$(git -C "$tmp/remote.git" rev-parse upkeep/cleanup)
+printf '[{"number":7,"headRefName":"upkeep/cleanup","isCrossRepository":false,"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviews":[]}]\n' >"$HUB/prs"; was=$(git -C "$tmp/remote.git" rev-parse upkeep/cleanup)
 export FAIL_COMMENTS=pr
 run : ticket 12
 unset FAIL_COMMENTS
@@ -867,18 +867,18 @@ want "a repair keeps its prefix even with a ticket number" "git -C '$tmp/remote.
 for i in 2 3; do run "echo $i >repaired; echo \"Fixed check $i\"" ticket; done
 want "its own red pull request comes first" "grep -q 'The red one' '$HUB/prompt' && grep -q 'check fail' '$HUB/prompt' && [ -f '$HUB/commented' ] && [ ! -f '$HUB/created' ] && [ \$(git -C '$tmp/remote.git' rev-list --count $was..upkeep/cleanup) = 3 ] && git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -q '^Repair the red check: Fixed check 3$'"
 run 'echo 4 >repaired' cleanup; want "after three repairs it is yours" "has 'still red after three' && [ ! -f '$HUB/commented' ]"
-echo "8 ticket/12" >"$HUB/red"
+printf '[{"number":8,"headRefName":"ticket/12","isCrossRepository":false,"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviews":[]}]\n' >"$HUB/prs"
 run 'echo "No idea"' ticket; want "nothing to repair becomes a question" "grep -q '^Question: this is red' '$HUB/commented'"
 echo "Question: what now?" >"$HUB/said"
 run 'echo x >new' ticket; want "and waits for the answer" "! grep -q 'The red one' '$HUB/prompt'"
 rm -f "$HUB/said"
 echo failure >"$HUB/main-check"
 run 'echo x >repaired' ticket; want "red default branch: stops before repairing a red pull request" "[ \$code = 1 ] && has 'is red on GitHub' && [ ! -f '$HUB/prompt' ]"
-rm -f "$HUB/main-check" "$HUB/red"
-echo "7 upkeep/cleanup" >"$HUB/red"
+rm -f "$HUB/main-check" "$HUB/red" "$HUB/prs"
+printf '[{"number":7,"headRefName":"upkeep/cleanup","isCrossRepository":false,"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviews":[]}]\n' >"$HUB/prs"
 export HUB_CHECKS_BIG=1 HUB_PR_BIG=1; perl -e 'print "s" x 17000 . "\n"' >"$HUB/said"
 run 'echo "All fine"' ticket
-unset HUB_CHECKS_BIG HUB_PR_BIG; rm -f "$HUB/said" "$HUB/red"
+unset HUB_CHECKS_BIG HUB_PR_BIG; rm -f "$HUB/said" "$HUB/red" "$HUB/prs"
 want "large pr checks, body and comments are bounded" "grep -q 'final check fail' '$HUB/prompt' && ! grep -q '^check 1 ' '$HUB/prompt' && [ \"\$(grep -cx '\[truncated\]' '$HUB/prompt')\" = 2 ]"
 
 git checkout -q -B ticket/12 origin/trunk

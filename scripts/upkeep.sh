@@ -921,13 +921,22 @@ $(git log --since='30 days ago' -i -E --grep='^(revert|fix|bug)' --format='%h %s
 if [ -z "$DRY" ]; then
   me=$(gh api user --jq .login) && [ -n "$me" ] || exit 2
   # GitHub lets nobody request changes on their own pull request, so any review by you counts
-  gh pr list --author "$me" --state open --limit 100 --json number,headRefName,isCrossRepository,statusCheckRollup,reviews --jq '
-    [.[]
-      | select((.isCrossRepository | not) and (.headRefName | test("^(ticket|upkeep)/")))
-      | if any(.statusCheckRollup[]?; [.conclusion, .state] | any(. == "FAILURE" or . == "TIMED_OUT" or . == "ERROR")) then {p: 0, l: "\(.number) \(.headRefName) red"}
-        elif any(.reviews[]?; .author.login == "'"$me"'") and (any(.statusCheckRollup[]?; [.status, .state] | any(. == "IN_PROGRESS" or . == "QUEUED" or . == "PENDING")) | not) then {p: 1, l: "\(.number) \(.headRefName) review"}
-        else empty end]
-    | sort_by(.p) | .[].l' >"$tmp/red" || exit 2
+  if [ -n "${UPKEEP_CLI:-}" ]; then
+    gh pr list --author "$me" --state open --limit 100 --json number,headRefName,isCrossRepository,statusCheckRollup,reviews --jq . >"$tmp/prs-json" || exit 2
+    if [ -s "$tmp/prs-json" ]; then
+      "$UPKEEP_CLI" upkeep prioritize-prs --owner "$me" <"$tmp/prs-json" >"$tmp/red" || exit 2
+    else
+      : >"$tmp/red"
+    fi
+  else
+    gh pr list --author "$me" --state open --limit 100 --json number,headRefName,isCrossRepository,statusCheckRollup,reviews --jq '
+      [.[]
+        | select((.isCrossRepository | not) and (.headRefName | test("^(ticket|upkeep)/")))
+        | if any(.statusCheckRollup[]?; [.conclusion, .state] | any(. == "FAILURE" or . == "TIMED_OUT" or . == "ERROR")) then {p: 0, l: "\(.number) \(.headRefName) red"}
+          elif any(.reviews[]?; .author.login == "'"$me"'") and (any(.statusCheckRollup[]?; [.status, .state] | any(. == "IN_PROGRESS" or . == "QUEUED" or . == "PENDING")) | not) then {p: 1, l: "\(.number) \(.headRefName) review"}
+          else empty end]
+      | sort_by(.p) | .[].l' >"$tmp/red" || exit 2
+  fi
   while read -r pr head kind <&3; do
     if [ "$kind" = review ]; then
       label=$address
