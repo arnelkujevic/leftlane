@@ -180,6 +180,37 @@ R=$right W=${wrong:-wanted} perl -pe 's/\Q$ENV{R}\E/$ENV{W}/' "$src" >"$tmp/r"; 
 sed "$off" "$tests" >"$tmp/r"; cat "$tmp/r" >"$tests"; git diff >"$tmp/no-tests.patch"; git checkout -q "$tests"
 verify() { p=$1; shift; sh "$here/verify.sh" --tool $tool "$p" "$tmp/no-tests.patch" "$tmp/fault.patch" "$@"; }
 
+packaged_verify() (
+  set -eu
+  cd "$here"
+  root="$tmp/packaged"
+  mkdir -p "$root/store" "$root/bin"
+  GOPROXY=off CGO_ENABLED=0 go build -trimpath -o "$root/cli" ./cmd/leftlane
+  pkg=$("$root/cli" dist stage "$root")
+  cp "$pkg/SHA256SUMS" "$root/pin"
+  "$root/cli" dist install "$pkg" "$root/store" "$(cat VERSION)" "$root/pin" >/dev/null
+  for t in perl jq go; do
+    printf '#!/bin/sh\necho %s >>"%s/hits"\nexit 99\n' "$t" "$root" >"$root/bin/$t"
+    chmod +x "$root/bin/$t"
+  done
+  export LEFTLANE_RESOLVER="$root/cli" LEFTLANE_PIN="$root/pin" LEFTLANE_STORE="$root/store"
+  cp -Rp "$good" "$root/project"
+  export UPKEEP_CLI=$root/cli
+  printf '%s\n' "$root/cli" "$root/store" "$(cat VERSION)" "$root/pin" >"$root/project/.git/agent-cli"
+  PATH=$root/bin:$PATH
+  verify "$root/project" >"$root/report" 2>&1 || { grep '^blocked' "$root/report" |cut -c1-95|head; sort -u "$root/hits"; exit 1; }
+  [ ! -s "$root/hits" ] || { sort -u "$root/hits"; exit 1; }
+  grep -q '^clear  *ticket: an epic becomes sub-issues' "$root/report"
+  echo wrong >"$root/project/.git/agent-cli"
+  if verify "$root/project" >"$root/report" 2>&1; then exit 1; fi
+  grep -q 'cannot verify local hook pin' "$root/report"
+)
+if [ "$lang" = other ]; then
+  packaged_verify; result=$?
+  [ "$result" = 0 ] || { echo "WRONG packaged verification or mismatched hook pin"; exit 1; }
+  echo "ok    packaged verification avoids Go, Perl and jq and rejects mismatched pins"
+fi
+
 failed=0
 # Dynamic 4-worker pool (no wave barrier stalls): each worker reads one token, runs, returns token
 mkfifo "$tmp/pool"
@@ -262,7 +293,7 @@ mistake "snapshot: does not match what was installed|ticket: .github/ISSUE_TEMPL
   deny_pair "gh api *mergePullRequest*"
   change "s/^sh scripts.*/&\nnpm run nothing/" AGENTS.md
   change "s/label: How/lable: How/" .github/ISSUE_TEMPLATE/bug.yml
-  change "s/--json body --jq .body/--json title --jq .title/; s/^    for t in .*Done when.*/    exit 0/" scripts/upkeep.sh
+  change "s/--json body --jq .body/--json title --jq .title/; s/^    split_epic || .*/    exit 0/" scripts/upkeep.sh
   change "s/900), 500/200), 200/" test/refund.test.js'
 mistake "scripts/try.sh: using|MCP: AGENTS.md does not say what these are for: codexserver shop|cleanup: the agent does not hear|second look: no report|Claude: deny rules missing: Bash(bash scripts/land.sh*)|opencode: work that cannot" '
   deny_pair "bash scripts/land.sh*"

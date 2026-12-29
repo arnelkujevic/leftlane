@@ -141,6 +141,10 @@ func (s *session) fresh() bool {
 			fmt.Fprintf(s.stdout, "cannot clone %s\n", s.project)
 			return false
 		}
+		if err := s.copyHookPin(base); err != nil {
+			s.fail("cannot verify local hook pin: "+err.Error(), "")
+			return false
+		}
 		s.baseDir = base
 		_, _ = s.runOut("", "git", "-C", base, "config", "user.name", "verify")
 		_, _ = s.runOut("", "git", "-C", base, "config", "user.email", "verify@example.com")
@@ -1305,6 +1309,13 @@ $n or die "no field\n";
 		if err != nil {
 			errBuf.WriteString(err.Error())
 			rc = 1
+		} else if answers, supported, parseErr := formAnswers(yData); supported {
+			if parseErr != nil {
+				errBuf.WriteString(parseErr.Error())
+				rc = 1
+			} else {
+				outBuf.WriteString(answers)
+			}
 		} else {
 			rc = limit.Run(30, []string{"perl", formPLPath}, limit.Options{
 				Stdin:  bytes.NewReader(yData),
