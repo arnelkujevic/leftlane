@@ -125,6 +125,12 @@ land() {
   *) left "a check on GitHub is red" "$tmp/out"; return 1 ;;
   esac
   [ "$(tip)" = "$onto" ] || { left "$main moved in the meantime, run again"; return 1; }
+  if [ -n "${LAND_CLI:-}" ]; then
+    gh pr view "$pr" --json number,url,state,isDraft,isCrossRepository,reviewDecision,baseRefName,headRefName,headRefOid,statusCheckRollup >"$tmp/pr-final" 2>"$tmp/out" ||
+      { left "cannot re-read PR before merge" "$tmp/out"; return 1; }
+    "$LAND_CLI" land validate --base "$main" --head "$new" --required-check "${REQUIRED_CHECK:-check}" ${REQUIRE_APPROVAL:+--require-approval} <"$tmp/pr-final" >"$tmp/out" 2>&1 ||
+      { left "final check refused merge" "$tmp/out"; return 1; }
+  fi
   gh pr merge "$pr" "--$METHOD" --match-head-commit "$new" >"$tmp/out" 2>&1 || { left "GitHub refused the merge" "$tmp/out"; return 1; }
   echo "merged      #$pr${solved:+, the agent solved a conflict, have a look: $solved}${changed:+, changed existing tests, have a look: $changed}"
 }

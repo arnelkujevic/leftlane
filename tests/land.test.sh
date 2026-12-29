@@ -19,6 +19,14 @@ case "$1 $2" in
 "pr view")
   branch=$(cat "$d/branch"); sha=$(git -C "$REMOTE" rev-parse "$branch")
   case "$*" in
+  *--json\ number,url,state,*)
+    st=$(cat "$d/state" 2>/dev/null || echo OPEN)
+    dr=$(cat "$d/draft" 2>/dev/null || echo false)
+    fk=$(cat "$d/fork" 2>/dev/null || echo false)
+    rv=$(cat "$d/review" 2>/dev/null || echo "")
+    bs=$(cat "$d/base" 2>/dev/null || echo main)
+    cc=SUCCESS; [ ! -f "$d/red" ] || cc=FAILURE
+    printf '{"number":%s,"url":"https://github.com/o/r/pull/%s","state":"%s","isDraft":%s,"isCrossRepository":%s,"reviewDecision":"%s","baseRefName":"%s","headRefName":"%s","headRefOid":"%s","statusCheckRollup":[{"name":"check","status":"COMPLETED","conclusion":"%s"}]}\n' "$3" "$3" "$st" "$dr" "$fk" "$rv" "$bs" "$branch" "$sha" "$cc" ;;
   *statusCheckRollup*) [ -f "$d/nochecks" ] && echo 0 || echo 1 ;;
   *) printf '%s\n' "$(cat "$d/state" 2>/dev/null || echo OPEN)" "$(cat "$d/draft" 2>/dev/null || echo false)" "$(cat "$d/fork" 2>/dev/null || echo false)" "$(cat "$d/review" 2>/dev/null || echo NONE)" "$(cat "$d/base" 2>/dev/null || echo main)" "$branch" "$sha" ;;
   esac ;;
