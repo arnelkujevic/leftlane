@@ -19,6 +19,7 @@ cp -p "$here/tests/mock-gh" "$tmp/bin/gh"
 cat >"$tmp/bin/agent" <<'A'
 #!/bin/sh
 case $1 in *"git diff "*) eval "${LOOK:-echo Nothing found}"; exit ;; esac
+echo writer >>"$HUB/writers"
 echo x >>work.txt; eval "$DO"; echo "Did the ticket"
 A
 chmod +x "$tmp"/bin/*
@@ -45,8 +46,11 @@ done_with() { echo url >"$HUB/open-ticket-$1"; } # its draft is open, so upkeep.
 
 step "Before: a ticket becomes a draft, after a second look"
 use : ''
-upkeep; want "a normal run" '[ $code = 0 ] && grep -q "head ticket/1 " "$HUB/created" && grep -q "no Important findings remain" "$HUB/body"'
+base=$(git rev-parse origin/main)
+AGENT_BUDGET_SECONDS=30 upkeep; want "a normal run" '[ $code = 0 ] && grep -q "head ticket/1 " "$HUB/created" && grep -q "no Important findings remain" "$HUB/body"'
 done_with 1
+AGENT_BUDGET_SECONDS=30 sh scripts/upkeep.sh ticket 1 >"$tmp/out" 2>&1
+want "retry leaves one writer, one draft and the original main" '[ "$(wc -l <"$HUB/writers")" = 1 ] && [ "$(grep -c "^pr create " "$HUB/log")" = 1 ] && [ "$(git --git-dir="$tmp/remote.git" rev-parse main)" = "$base" ]'
 
 step "1. The check fails"
 use 'touch broken' ''
@@ -132,10 +136,15 @@ printf 'Ticket 7\nDo it\n' >"$HUB/issues/7"; echo '{"comments":[]}' >"$HUB/issue
 use 'echo budget-check >>work.txt; sleep 3' ''
 AGENT_BUDGET_SECONDS=1 LIMIT=5 sh scripts/upkeep.sh ticket 7 >"$tmp/out" 2>&1; code=$?
 want "exhausted budget stops safely without publishing a draft" '[ $code = 1 ] && grep -q "used up" "$tmp/out" && ! grep -q "head ticket/7 " "$HUB/created" 2>/dev/null'
-rm -rf .git/upkeep-wip-7 .git/upkeep-wip-7.d .git/upkeep-work-7
+want "exhaustion preserves the work and receipt" 'grep -qx stage=budget .git/upkeep-wip-7 && [ -d .git/upkeep-wip-7.d ]'
+writers=$(wc -l <"$HUB/writers")
+AGENT_BUDGET_SECONDS=1 LIMIT=5 sh scripts/upkeep.sh ticket 7 >"$tmp/out" 2>&1; code=$?
+want "retry with exhausted budget makes no new writer or draft" '[ "$code" != 0 ] && [ "$(wc -l <"$HUB/writers")" = "$writers" ] && ! grep -q "^pr create .*ticket/7 " "$HUB/log"'
+
 sh scripts/upkeep.sh runs >"$tmp/runs.out" 2>&1; rcode=$?
 want "upkeep.sh runs reports local receipt rows and median before cleanup" '[ $rcode = 0 ] && grep -q "^utc	job	number	outcome" "$tmp/runs.out" && grep -q "runs, .* opened, .* Important found, .* repairs kept, median" "$tmp/runs.out"'
-echo "receipt rows: $(wc -l <"$tmp/runs.out" | tr -d ' ')"
+awk -F '\t' '$2=="ticket" && $3==1 && $4=="opened" {print "ticket 1: writers=1 drafts=1 seconds=" $5; n++} END {exit n!=1}' "$tmp/runs.out" || bad=1
+tail -1 "$tmp/runs.out"
 
 echo
 # Each line in a text block of OPERATE.md has to stand in the output above
