@@ -340,7 +340,7 @@ git -C "$c" remote set-url origin "$tmp/remote.git"
 if [ -f "$c/scripts/upkeep.sh" ]; then
   # Asked for the second look, it changes something too, which must not stay
   printf '#!/bin/sh\ncase "$1" in *"git diff "*) echo x >verify-look.txt; echo verify-found ;; *) echo "$1" >"%s"; echo x >verify-upkeep.txt ;; esac\n' "$tmp/asked" >"$tmp/agent"; chmod +x "$tmp/agent"
-  (cd "$c" && DRY=1 AGENT="$tmp/agent" perl "$here/scripts/limit" "${LIMIT:-600}" sh scripts/upkeep.sh cleanup) >"$tmp/out" 2>&1
+  (cd "$c" && unset REVIEW_AGENT REVIEW_ISOLATION AGENT_BUDGET_SECONDS STRICT_PATHS CHECK_LIMIT TESTS && DRY=1 AGENT="$tmp/agent" perl "$here/scripts/limit" "${LIMIT:-600}" sh scripts/upkeep.sh cleanup) >"$tmp/out" 2>&1
   if grep -q 'verify-upkeep.txt' "$tmp/out" && [ -z "$(git -C "$c" status --porcelain)" ]; then ok "cleanup: a trial run would open a pull request"
   else fail "cleanup: a trial run does not get to a pull request" "$tmp/out"; fi
   if grep -q 'Revert verify-broken' "$tmp/asked" 2>/dev/null; then ok "cleanup: the agent hears what was reverted or fixed"; else fail "cleanup: the agent does not hear what was reverted or fixed"; fi
@@ -379,7 +379,7 @@ P
     export FORM="$tmp/form-$f"; y=.github/ISSUE_TEMPLATE/$f.yml
     if ! perl "$tmp/form.pl" <"$c/$y" >"$FORM" 2>"$tmp/out"; then fail "ticket: $y is not a valid form" "$tmp/out"; continue; fi
     [ "$f" != epic ] || epic_ok=1
-    (cd "$c" && PATH="$tmp/gh:$PATH" AGENT="$tmp/agent" perl "$here/scripts/limit" 60 sh scripts/upkeep.sh ticket) >"$tmp/out" 2>&1
+    (cd "$c" && unset REVIEW_AGENT REVIEW_ISOLATION AGENT_BUDGET_SECONDS STRICT_PATHS DRY LIMIT CHECK_LIMIT TESTS && PATH="$tmp/gh:$PATH" AGENT="$tmp/agent" perl "$here/scripts/limit" 60 sh scripts/upkeep.sh ticket) >"$tmp/out" 2>&1
     if [ -s "$FORM.prompt" ] && ! grep . "$FORM" | grep -vxFf "$FORM.prompt" | grep -q .; then ok "ticket: every field of $f.yml reaches the agent"
     else fail "ticket: the fields of $f.yml do not reach the agent" "$tmp/out"; fi
   done
