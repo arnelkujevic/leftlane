@@ -293,7 +293,7 @@ mistake "snapshot: does not match what was installed|ticket: .github/ISSUE_TEMPL
   deny_pair "gh api *mergePullRequest*"
   change "s/^sh scripts.*/&\nnpm run nothing/" AGENTS.md
   change "s/label: How/lable: How/" .github/ISSUE_TEMPLATE/bug.yml
-  change "s/--json body --jq .body/--json title --jq .title/; s/^    split_epic || .*/    exit 0/" scripts/upkeep.sh
+  change "s/--json body --jq .body/--json title --jq .title/; s/^  elif .*Task: .*; then$/& exit 0/" scripts/upkeep.sh
   change "s/900), 500/200), 200/" test/refund.test.js'
 mistake "scripts/try.sh: using|MCP: AGENTS.md does not say what these are for: codexserver shop|cleanup: the agent does not hear|second look: no report|Claude: deny rules missing: Bash(bash scripts/land.sh*)|opencode: work that cannot" '
   deny_pair "bash scripts/land.sh*"
