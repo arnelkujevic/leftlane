@@ -9,7 +9,7 @@ trap 'rm -rf "$tmp"' EXIT
 old=2c2b3b02c366e27e69f1351d035f547bd295abf7
 git -C "$here" cat-file -e "$old^{commit}" 2>/dev/null || git -C "$here" fetch -q --depth 1 origin "$old" || { echo "WRONG version 0.1.0 is not here, and origin does not give it"; exit 1; }
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
-bad=0
+bad=0 package= legacy=
 want() { if eval "$2"; then echo "ok    $1"; else echo "WRONG $1"; cat "$tmp/out"; bad=1; fi; }
 
 mkdir "$tmp/old"; git -C "$here" archive "$old" | tar -xf - -C "$tmp/old"
@@ -113,6 +113,44 @@ if command -v go >/dev/null && [ -f "$here/go.mod" ]; then
       code=$?
       want "Go snapshot hash fault $fault preserves installed list" '[ "$code" != 0 ] && cmp -s "$list" "$tmp/snap.sh" && [ -z "$(find "$project/.agents" -name "installed.*")" ]'
     done
+    # Keep the packaged kit separate from the caller and the project.
+    package=$("$go_bin" dist stage "$tmp") || exit 1
+    mkdir "$tmp/store" || exit 1
+    cp "$package/SHA256SUMS" "$tmp/pin"
+    "$go_bin" dist install "$package" "$tmp/store" "$(cat "$kit/VERSION")" "$tmp/pin" >/dev/null || exit 1
+    packaged() (
+      export LEFTLANE_RESOLVER="$go_bin" LEFTLANE_STORE="$tmp/store" LEFTLANE_PIN="$tmp/pin"
+      "$@"
+    )
+    fresh="$tmp/fresh project"
+    mkdir -p "$fresh/scripts"
+    echo mine >"$fresh/scripts/check.sh"
+    : >"$calls"
+    (cd "$tmp" && PATH="$tmp/hash-bin:$PATH" fault=ok "$go_bin" setup --kit "$kit" "$fresh") >"$tmp/out" 2>&1
+    code=$?
+    want "setup copies defaults in one batch and keeps project checks" '[ "$code" = 0 ] && [ "$(wc -l <"$calls")" = 1 ] && grep -qx mine "$fresh/scripts/check.sh" && cmp -s "$fresh/scripts/agent" "$kit/scripts/agent" && [ ! -e "$fresh/.claude" ]'
+    (cd "$tmp" && packaged sh "$kit/snapshot.sh" --print "$fresh") >"$tmp/out" 2>&1
+    want "packaged snapshot finds the matching kit from another directory" 'cmp -s "$fresh/.agents/installed" "$tmp/out"'
+    git -C "$fresh" init -q
+    : >"$calls"
+    (cd "$tmp" && PATH="$tmp/hash-bin:$PATH" fault=ok packaged sh "$kit/update.sh" "$fresh") >"$tmp/out" 2>&1
+    code=$?
+    want "packaged update uses one hash batch" '[ "$code" = 0 ] && [ "$(wc -l <"$calls")" = 1 ]'
+    for script in snapshot update; do
+      (export LEFTLANE_RESOLVER="$go_bin" LEFTLANE_STORE="$tmp/store" LEFTLANE_PIN="$tmp/missing"
+       sh "$kit/$script.sh" "$fresh") >"$tmp/out" 2>&1
+      code=$?
+      want "$script refuses a missing pin without fallback" '[ "$code" != 0 ] && grep -q "previous pin" "$tmp/out"'
+    done
+    mv "$fresh/scripts/limit" "$tmp/outside"
+    ln -s ../../outside "$fresh/scripts/limit"
+    echo '# update' >>"$kit/scripts/limit"
+    for runner in sh 'packaged sh'; do
+      $runner "$kit/update.sh" "$fresh" >"$tmp/out" 2>&1
+      code=$?
+      want "$runner refuses to update through an external link" '[ "$code" != 0 ] && cmp -s "$tmp/outside" "$here/scripts/limit"'
+    done
+    cp -p "$here/scripts/limit" "$kit/scripts/limit"
   fi
 fi
 
@@ -120,7 +158,10 @@ fi
 page() { awk -v s="## $1" '/^## / {on = $0 == s} on && /^```/ {f = !f; next} on && f' "$here/docs/upgrade.md" | K=$kit perl -pe 's/<kit>/$ENV{K}/g'; }
 page "Update" >"$tmp/update"; page "Rollback" >"$tmp/undo"
 for f in update undo; do [ -s "$tmp/$f" ] || { echo "WRONG UPGRADE.md does not say how: $f"; bad=1; }; done
-go() { sh "$tmp/$1" >"$tmp/out" 2>&1; code=$?; }
+go() {
+  if [ -n "$package" ] && [ -z "$legacy" ]; then packaged sh "$tmp/$1"; else sh "$tmp/$1"; fi >"$tmp/out" 2>&1
+  code=$?
+}
 
 # Section 2 of SETUP.md, with 0.1.0
 git init -q --bare -b main "$tmp/remote.git"
@@ -204,7 +245,7 @@ case \$2 in $kit/*) echo x >>"$tmp/copies"; [ "\$(grep -c x "$tmp/copies")" -lt 
 PATH=\${PATH#*:} exec cp "\$@"
 C
 chmod +x "$tmp/bin/cp"
-all_files >"$tmp/before"; PATH=$tmp/bin:$PATH; go update; PATH=${PATH#*:}
+all_files >"$tmp/before"; PATH=$tmp/bin:$PATH; legacy=1 go update; PATH=${PATH#*:}
 want "an update that breaks off says so, and is half done" '[ $code != 0 ] && [ "$(grep -c ^updated "$tmp/out")" = 2 ] && grep -q "take it back: .*--undo" "$tmp/out" && head -n 1 .agents/installed | grep -q "0\.1\.0" && ! back'
 all_files >"$tmp/half"; go update
 want "another update is refused until then" '[ $code != 0 ] && grep -q "take it back first" "$tmp/out" && all_files | cmp -s - "$tmp/half"'

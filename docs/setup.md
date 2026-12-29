@@ -122,3 +122,14 @@ test "$selected" = "$installed" && "$selected" version
 ```
 
 The resolver returns an absolute path and never searches PATH. Keep a verified installer or another trusted CLI for future lookups. Keep the store protected from concurrent modification between verification and execution. See [rollback](upgrade.md#offline-cli-rollback) before switching versions.
+
+### Use the package for a new project
+
+After the owner approves the baseline in section 2, use the verified CLI to copy missing defaults into an existing project directory. Keep the matching kit available. The project needs Git and the installed tools from section 1. No Go compiler is needed on its PATH.
+
+```sh
+export LEFTLANE_RESOLVER="$installer" LEFTLANE_STORE="$store" LEFTLANE_PIN="$pin"
+"$selected" setup --kit "$kit" "$project"
+```
+
+Use absolute paths to the independently verified resolver, private store, trusted manifest and kit. Setup leaves existing files alone, records the kit hashes in `.agents/installed` and refuses to replace an existing installation. Merge client settings, create project checks and configure hooks as described above. Run `sh "$kit/snapshot.sh" "$project"` after those choices. For existing installations use [update and rollback](upgrade.md).

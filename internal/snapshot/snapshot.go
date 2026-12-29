@@ -4,34 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 )
-
-// inventoryEntry lists either a literal relative path or a single-level glob
-// evaluated inside the kit directory, in the exact order used by snapshot.sh.
-var inventoryEntries = []string{
-	"scripts/limit",
-	"scripts/stop.sh",
-	"scripts/agent",
-	"scripts/land.sh",
-	"scripts/upkeep.sh",
-	".githooks/*",
-	".agents/*.md",
-	".github/PULL_REQUEST_TEMPLATE.md",
-	".github/ISSUE_TEMPLATE/task.yml",
-	".github/ISSUE_TEMPLATE/bug.yml",
-	".github/ISSUE_TEMPLATE/epic.yml",
-	".claude/settings.json",
-	".codex/config.toml",
-	".codex/hooks.json",
-	".codex/rules/*",
-	".gemini/settings.json",
-	"opencode.json",
-}
 
 // Options configures a snapshot invocation.
 type Options struct {
@@ -61,7 +39,7 @@ func Build(kitDir, projectDir string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	agentsInfo, err := os.Stat(filepath.Join(projAbs, ".agents"))
+	agentsInfo, err := os.Lstat(filepath.Join(projAbs, ".agents"))
 	if err != nil || !agentsInfo.IsDir() {
 		return nil, &UsageError{Msg: fmt.Sprintf("no .agents in %s, copy the files first", projAbs)}
 	}
@@ -75,9 +53,15 @@ func Build(kitDir, projectDir string) ([]byte, error) {
 		return nil, errors.New("VERSION is empty")
 	}
 
-	files, err := collectFiles(kitAbs, projAbs)
+	inventory, err := Inventory(kitAbs)
 	if err != nil {
 		return nil, err
+	}
+	var files []string
+	for _, rel := range inventory {
+		if isRegularFollowingLinks(filepath.Join(projAbs, rel)) {
+			files = append(files, rel)
+		}
 	}
 
 	var buf bytes.Buffer
@@ -140,32 +124,44 @@ func Write(kitDir, projectDir string) error {
 	return nil
 }
 
-func collectFiles(kitAbs, projAbs string) ([]string, error) {
+// Inventory expands the copied defaults in manifest order, including optional clients.
+func Inventory(kitAbs string) ([]string, error) {
+	// The legacy launcher travels with even a source-free kit. Read its literal
+	// list as data so both entry points expand the same defaults without a shell.
+	script, err := os.ReadFile(filepath.Join(kitAbs, "snapshot.sh"))
+	if err != nil {
+		return nil, err
+	}
+	_, tail, found := strings.Cut(string(script), "\ninventory='\n")
+	body, _, end := strings.Cut(tail, "\n'\n")
+	if !found || !end || body == "" {
+		return nil, errors.New("missing kit inventory in snapshot.sh")
+	}
 	var files []string
-	for _, entry := range inventoryEntries {
-		if strings.ContainsRune(entry, '*') {
-			matches, err := filepath.Glob(filepath.Join(kitAbs, filepath.FromSlash(entry)))
-			if err != nil {
-				return nil, err
-			}
-			rels := make([]string, 0, len(matches))
-			for _, m := range matches {
-				rel, err := filepath.Rel(kitAbs, m)
-				if err != nil {
-					return nil, err
-				}
-				rels = append(rels, filepath.ToSlash(rel))
-			}
-			sort.Strings(rels)
-			for _, rel := range rels {
-				if isRegularFollowingLinks(filepath.Join(projAbs, filepath.FromSlash(rel))) {
-					files = append(files, rel)
-				}
-			}
+	for _, entry := range strings.Fields(body) {
+		if !fs.ValidPath(entry) || entry == "." || strings.Contains(filepath.Dir(entry), "*") {
+			return nil, fmt.Errorf("unsafe kit inventory entry %q", entry)
+		}
+		if !strings.Contains(entry, "*") {
+			files = append(files, entry)
 			continue
 		}
-		if isRegularFollowingLinks(filepath.Join(projAbs, filepath.FromSlash(entry))) {
-			files = append(files, entry)
+		matches, err := fs.Glob(os.DirFS(kitAbs), entry)
+		if err != nil {
+			return nil, err
+		}
+		for _, rel := range matches {
+			if strings.ContainsAny(rel, "\n\r") {
+				return nil, fmt.Errorf("invalid kit filename %q", rel)
+			}
+			if !strings.HasPrefix(filepath.Base(rel), ".") {
+				files = append(files, rel)
+			}
+		}
+	}
+	for _, rel := range files {
+		if strings.HasPrefix(rel, ".git/") || rel == "scripts/check.sh" || rel == "scripts/try.sh" || rel == ".agents/installed" {
+			return nil, fmt.Errorf("unsafe kit inventory entry %q", rel)
 		}
 	}
 	return files, nil

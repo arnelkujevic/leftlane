@@ -2,6 +2,12 @@
 
 Run from the root of a configured project on a branch. `<kit>` is a local clone of the target Leftlane version.
 
+## Packaged commands
+
+With the three absolute paths from [packaged setup](setup.md#use-the-package-for-a-new-project) exported, the commands below resolve the native CLI for the kit's VERSION on each call. The kit is located relative to the shell script. A missing or mismatched pin stops the command. With all three variables unset, source-only kits keep their shell implementation.
+
+The packaged updater prepares each replacement and its backup before changing the project. If interrupted, use the same kit to run rollback before retrying. Undo checks the entire list first. Copy any subsequent edits aside before restoring the expected files and retrying. A second undo reports there is no update left and exits nonzero.
+
 ## Update
 
 ```sh
