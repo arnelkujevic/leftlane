@@ -1,0 +1,94 @@
+package cli
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestVersionMatchesRepoFile(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "VERSION"))
+	if err != nil {
+		t.Fatalf("read VERSION: %v", err)
+	}
+	want := strings.TrimSpace(string(b))
+	if Version != want {
+		t.Fatalf("Version = %q, want %q from VERSION", Version, want)
+	}
+}
+
+func TestVersionCommand(t *testing.T) {
+	for _, arg := range []string{"version", "-v", "--version"} {
+		var out, errBuf bytes.Buffer
+		if code := Run([]string{arg}, &out, &errBuf); code != 0 {
+			t.Fatalf("%s: exit %d, want 0 (stderr=%q)", arg, code, errBuf.String())
+		}
+		if got, want := out.String(), Version+"\n"; got != want {
+			t.Fatalf("%s: stdout %q, want %q", arg, got, want)
+		}
+		if errBuf.Len() != 0 {
+			t.Fatalf("%s: unexpected stderr %q", arg, errBuf.String())
+		}
+	}
+	var out, errBuf bytes.Buffer
+	if code := Run([]string{"version", "extra"}, &out, &errBuf); code != 2 {
+		t.Fatalf("version extra: exit %d, want 2", code)
+	}
+	if out.Len() != 0 || !strings.Contains(errBuf.String(), "usage:") {
+		t.Fatalf("version extra: stdout=%q stderr=%q", out.String(), errBuf.String())
+	}
+}
+
+func TestHelpCommand(t *testing.T) {
+	for _, arg := range []string{"help", "-h", "--help"} {
+		var out, errBuf bytes.Buffer
+		if code := Run([]string{arg}, &out, &errBuf); code != 0 {
+			t.Fatalf("%s: exit %d, want 0", arg, code)
+		}
+		if !strings.Contains(out.String(), "usage:") || errBuf.Len() != 0 {
+			t.Fatalf("%s: stdout=%q stderr=%q", arg, out.String(), errBuf.String())
+		}
+	}
+}
+
+func TestNoArgsUsage(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	if code := Run(nil, &out, &errBuf); code != 2 {
+		t.Fatalf("no args: exit %d, want 2", code)
+	}
+	if out.Len() != 0 || !strings.Contains(errBuf.String(), "usage:") {
+		t.Fatalf("no args: stdout=%q stderr=%q", out.String(), errBuf.String())
+	}
+}
+
+func TestUnknownSubcommandNoSideEffects(t *testing.T) {
+	dir := t.TempDir()
+	orig, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(orig) })
+
+	var out, errBuf bytes.Buffer
+	if code := Run([]string{"bogus"}, &out, &errBuf); code != 2 {
+		t.Fatalf("bogus: exit %d, want 2", code)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("bogus: unexpected stdout %q", out.String())
+	}
+	if !strings.Contains(errBuf.String(), "unknown command: bogus") || !strings.Contains(errBuf.String(), "usage:") {
+		t.Fatalf("bogus: stderr %q missing error/usage", errBuf.String())
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("readdir: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("bogus created files in cwd: %v", entries)
+	}
+}
