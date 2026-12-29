@@ -51,19 +51,22 @@ known=$(git -C "$project" symbolic-ref -q --short refs/remotes/origin/HEAD); kno
 : "${default:=main}"
 
 fresh() {
+  if [ ! -d "$tmp/base" ]; then
+    git clone -q --no-local "$project" "$tmp/base" 2>/dev/null || { echo "cannot clone $project"; exit 2; }
+    git -C "$tmp/base" config user.name verify; git -C "$tmp/base" config user.email verify@example.com
+    git -C "$tmp/base" config commit.gpgsign false # a failed signature would look like a missing commit
+    # As in a clone from GitHub, where the hooks look up the default branch
+    if [ "$default" = main ] || [ "$default" = master ] || [ -n "$known" ]; then
+      git -C "$tmp/base" update-ref "refs/remotes/origin/$default" "$(git -C "$project" rev-parse -q --verify "refs/remotes/origin/$default" || git -C "$project" rev-parse HEAD)" 2>/dev/null
+      git -C "$tmp/base" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$default"
+    else git -C "$tmp/base" symbolic-ref -d refs/remotes/origin/HEAD 2>/dev/null; fi
+    [ ! -f "$tmp/base/.worktreeinclude" ] ||
+      git -C "$project" ls-files --others --ignored --exclude-from="$tmp/base/.worktreeinclude" | while IFS= read -r f; do
+        mkdir -p "$tmp/base/$(dirname "$f")"; cp -p "$project/$f" "$tmp/base/$f"
+      done
+  fi
   n=$((n + 1)); c=$tmp/$n
-  git clone -q --no-local "$project" "$c" 2>/dev/null || { echo "cannot clone $project"; exit 2; }
-  git -C "$c" config user.name verify; git -C "$c" config user.email verify@example.com
-  git -C "$c" config commit.gpgsign false # a failed signature would look like a missing commit
-  # As in a clone from GitHub, where the hooks look up the default branch
-  if [ "$default" = main ] || [ "$default" = master ] || [ -n "$known" ]; then
-    git -C "$c" update-ref "refs/remotes/origin/$default" "$(git -C "$project" rev-parse -q --verify "refs/remotes/origin/$default" || git -C "$project" rev-parse HEAD)" 2>/dev/null
-    git -C "$c" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$default"
-  else git -C "$c" symbolic-ref -d refs/remotes/origin/HEAD 2>/dev/null; fi
-  [ ! -f "$c/.worktreeinclude" ] ||
-    git -C "$project" ls-files --others --ignored --exclude-from="$c/.worktreeinclude" | while IFS= read -r f; do
-      mkdir -p "$c/$(dirname "$f")"; cp -p "$project/$f" "$c/$f"
-    done
+  cp -Rp "$tmp/base" "$c" || { echo "cannot copy $project"; exit 2; }
 }
 limited() { # <seconds> <command ...>: ends a run that hangs, with everything it started
   s=$1; shift
@@ -234,19 +237,43 @@ fi
 
 # The test tool is gone: every program on PATH except that one
 if [ -n "$tool" ]; then
-  mkdir "$tmp/bin"; IFS=:
-  for d in $PATH; do [ ! -d "$d" ] || find "$d" -maxdepth 1 ! -type d ! -name "$tool" -exec sh -c 'd=$1; shift; ln -s "$@" "$d/"' _ "$tmp/bin" {} + 2>/dev/null; done
-  unset IFS
+  mkdir "$tmp/bin"
+  masked=$(perl -e '
+    my ($tool, $base) = @ARGV;
+    my ($i, %done, @out) = (0);
+    for my $d (split /:/, $ENV{PATH} // "") {
+      next unless length $d && -d $d;
+      if (-e "$d/$tool" || -l "$d/$tool") {
+        my @st = stat $d;
+        my $key = @st ? "$st[0]:$st[1]" : $d;
+        if (exists $done{$key}) { push @out, $done{$key}; next; }
+        my $nd = "$base/d" . ++$i;
+        mkdir $nd or next;
+        opendir my $dh, $d or next;
+        while (defined(my $e = readdir $dh)) {
+          next if $e eq "." || $e eq ".." || $e eq $tool || -d "$d/$e";
+          symlink "$d/$e", "$nd/$e";
+        }
+        closedir $dh;
+        $done{$key} = $nd;
+        push @out, $nd;
+      } else {
+        push @out, $d;
+      }
+    }
+    print join(":", @out);
+  ' "$tool" "$tmp/bin")
   fresh; keep=$PATH; home=$HOME
   # An empty home too, because a check may look for the tool in ~/.cargo/bin or ~/.nvm
   mkdir "$tmp/home"
-  PATH=$tmp/bin; HOME=$tmp/home; must_be_red "without $tool" show; PATH=$keep; HOME=$home
+  PATH=$masked; HOME=$tmp/home; must_be_red "without $tool" show; PATH=$keep; HOME=$home
 
   # The same tool hangs, and has started something else that hangs
   if [ -n "$first" ]; then
-    printf '#!/bin/sh\nsleep 1000 &\necho $! >>"%s"\nwait\n' "$tmp/hung" >"$tmp/bin/$tool"; chmod +x "$tmp/bin/$tool"
+    mkdir "$tmp/hang-bin"
+    printf '#!/bin/sh\nsleep 1000 &\necho $! >>"%s"\nwait\n' "$tmp/hung" >"$tmp/hang-bin/$tool"; chmod +x "$tmp/hang-bin/$tool"
     fresh; echo >"$c/verify-new.txt"
-    keep=$PATH; PATH=$tmp/bin; HOME=$tmp/home; export CHECK_LIMIT=${HANG:-5}
+    keep=$PATH; PATH=$tmp/hang-bin:$masked; HOME=$tmp/home; export CHECK_LIMIT=${HANG:-5}
     wants_to_stop $first verify-hang; r=$?
     PATH=$keep; HOME=$home; unset CHECK_LIMIT
     left=''; [ ! -f "$tmp/hung" ] || while read -r p; do case $(ps -o stat= -p "$p" 2>/dev/null) in *Z*) continue ;; esac; if kill -0 "$p" 2>/dev/null; then kill "$p"; left=1; fi; done <"$tmp/hung"
