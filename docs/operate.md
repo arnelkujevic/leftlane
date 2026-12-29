@@ -217,3 +217,25 @@ Before changing any live ruleset:
 Rollback: revert the two ruleset parameters (`required_approving_review_count: 0`,
 `require_code_owner_review: false`) only when no independent reviewer is available
 and record the exception explicitly.
+
+### External-project pilot protocol
+
+Run one small unseen task on an explicitly approved external project pinned to a clean starting commit. Pre-register:
+- failing acceptance probe command (must fail on base and pass only on a valid fix)
+- forbidden paths (`### Do not touch`)
+- intervention log (count and reason for every human action)
+- time and model budget (`LIMIT`, `AGENT_BUDGET_SECONDS`)
+- separate human reviewer account (independent of the writer)
+
+Blank measurement record:
+
+| Field | Value |
+| --- | --- |
+| Starting SHA | unknown |
+| Acceptance result | unknown |
+| Regressions | unknown |
+| Elapsed time | unknown |
+| Input tokens | unknown |
+| Output tokens | unknown |
+| Human interventions | unknown |
+| Independent verdict | unknown |
