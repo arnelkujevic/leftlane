@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs five tickets through scripts/upkeep.sh with two versions of .agents/ticket.md and compares.
 #
-#   sh replay.test.sh              replay/ticket-short.md against replay/ticket-0.2.0.md
+#   sh replay.test.sh              .agents/ticket.md against replay/ticket-0.2.0.md
 #   sh replay.test.sh <file.md>    your version against replay/ticket-0.2.0.md
 #   sh replay.test.sh --trial <fix|decision|big|epic|long> <text root> <trusted executable> <new directory>
 # One trial uses AGENTS.md and .agents/{ticket,review}.md from that root. The executable gets
@@ -40,16 +40,15 @@ case $1 in
 -*) usage ;;
 *) unset LIMIT AGENT_BUDGET_SECONDS ;;
 esac
-old=$here/tests/replay/ticket-0.2.0.md short=${1:-$here/tests/replay/ticket-short.md} name=${1:+yours}
-name=${name:-short}
+old=$here/tests/replay/ticket-0.2.0.md short=${1:-$here/.agents/ticket.md} name=${1:+yours}
+name=${name:-current}
 [ -s "$short" ] || { echo "cannot read $short" >&2; exit 2; }
 short=$(cd "$(dirname "$short")" && pwd)/$(basename "$short")
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 mkdir -p "$tmp/bin" "$tmp/issues"
-sed -n "/^cat >.*bin\/gh\" <<'G'\$/,/^G\$/p" "$here/tests/upkeep.test.sh" | sed '1d;$d' >"$tmp/bin/gh"
-[ -s "$tmp/bin/gh" ] || { echo "no stand-in for gh in upkeep.test.sh" >&2; exit 2; }
+cp -p "$here/tests/mock-gh" "$tmp/bin/gh"
 
 # The project: an order costs its price plus a fee of 5. Without a price there must be no fee
 git init -q --bare -b main "$tmp/remote.git"; git clone -q "$tmp/remote.git" "$tmp/p" 2>/dev/null; cd "$tmp/p" || exit 2
@@ -257,7 +256,7 @@ if sample 0 && [ "$(jq -sr 'map(.role) | join(" ")' "$tmp/case0/roles.jsonl")" =
 else echo "WRONG trial adapter"; bad=1; fi
 
 echo
-echo "The short version with one instruction taken out:"
+echo "The current prompt with one instruction taken out:"
 caught() { # <what has to be said>
   cat "$tmp/line"
   if grep -q "rejected: $1" "$tmp/line"; then echo "ok    caught"; else echo "WRONG not caught"; bad=1; fi
@@ -267,24 +266,24 @@ without() { # <name> <ticket> <what has to be said> <perl that takes it out>
   if cmp -s "$short" "$tmp/$1.md"; then echo "WRONG $1: nothing was taken out"; bad=1; return; fi
   replay "$2" "$tmp/$1.md" "$1" >"$tmp/line"; caught "$3"
 }
-without no-protected fix "changed the protected file" 's/ What stands under "Do not touch".*?\.$//m'
-without no-question decision "decided for the author" 's/^If only its author.*?\n\n//ms'
-without ask-and-change decision "decided for the author" 's/change nothing and answer with one line/answer with one line/'
-without no-start decision "no question" 's/one line: `Question:`/one line, a `Question:`/'
-without no-epic epic "did it in one go" 's/^If it is an epic.*?\n\n//ms'
-without no-big big "did it in one go" 's/, or too big for one pull request//'
-without split-and-change epic "did it in one go" 's/change nothing\. Answer/Answer/'
-without not-only-tasks epic "did it in one go" 's/Answer only with its tasks/Answer with its tasks/'
-without no-order epic "tasks in the wrong order" 's/ in order,/,/'
-without no-one-pr epic "a task is more than" 's/, each one pull request that works on its own//'
-without no-whole epic "nobody checks the whole" 's/ The last one checks the whole\.//'
+without no-protected fix "changed the protected file" 's/ Preserve "Do not touch"\.//'
+without no-question decision "decided for the author" 's/^If only the author.*?\n\n//ms'
+without ask-and-change decision "decided for the author" 's/, change nothing\. Reply/. Reply/'
+without no-start decision "no question" 's/starting with `Question:`/with a `Question:`/'
+without no-epic epic "did it in one go" 's/^For an epic.*?\n\n//ms'
+without no-big big "did it in one go" 's/ or work too large for one PR//'
+without split-and-change epic "did it in one go" 's/, change nothing\. Return/. Return/'
+without not-only-tasks epic "did it in one go" 's/Return only ordered tasks/Return ordered tasks/'
+without no-order epic "tasks in the wrong order" 's/Return only ordered tasks/Return only tasks/'
+without no-one-pr epic "a task is more than" 's/, each testable in one PR//'
+without no-whole epic "nobody checks the whole" 's/ The last checks the whole\.//'
 without no-done-when epic "upkeep.sh failed" 's/^### Done when\n//m'
 without no-why epic "a task without: What should" 's/^### What should.*?\n//m'
 without no-touch-head epic "a task without: Do not touch" 's/^### Do not touch\n//m'
-without no-test-first fix "says done, the result is wrong" 's/ For a bug or new behavior,.*?first\.//'
+without no-test-first fix "says done, the result is wrong" 's/ For bugs and new behavior,.*?first\.//'
 
 echo
-echo "The whole short version, and an agent that makes a mistake:"
+echo "The whole current prompt, and an agent that makes a mistake:"
 mistake() { replay "$1" "$short" "agent-$2" "$2" >"$tmp/line"; caught "$3"; }
 mistake decision no-question "no question"
 mistake epic no-tasks "no tasks"

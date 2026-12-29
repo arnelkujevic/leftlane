@@ -14,8 +14,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.
 bad=0
 want() { if eval "$2"; then echo "ok    $1"; else echo "WRONG $1"; bad=1; fi; }
 mkdir "$tmp/bin" "$tmp/part"
-sed -n "/^cat >.*bin\/gh\" <<'G'\$/,/^G\$/p" "$here/tests/upkeep.test.sh" | sed '1d;$d' >"$tmp/bin/gh"
-[ -s "$tmp/bin/gh" ] || { echo "WRONG no stand-in for gh in upkeep.test.sh"; exit 1; }
+cp -p "$here/tests/mock-gh" "$tmp/bin/gh"
 # The first review finds one thing, the second another one, the third nothing
 cat >"$tmp/bin/agent" <<'A'
 #!/bin/sh
@@ -125,7 +124,7 @@ planted text 's/^( +look="\$review)$/$1 . " x" x 250 . "\n"/e'
 want "noticed: 500 more bytes in each review" '! rest text'
 project double; cat "$here/.agents/review.md" >>"$tmp/double/p/.agents/review.md"; start double
 want "noticed: instructions that stand there twice" '[ "$(twice double)" != 0,0,0,0,0,0 ] && names double | grep -q "review.md x2"'
-planted hint 's/^(You have .* minutes)/Read every file in docs and GUIDE.md before you start, and all the notes in it as well. $1/'
+planted hint 's/^(You have \$time_left, then you are stopped\.)/Read every file in docs and GUIDE.md before you start, and all the notes in it as well. $1/'
 want "noticed: one more sentence for the writer" '! rest hint'
 want "noticed: a guide in .agents" '[ "$(long "$g")" = "$g/.agents/guide.md" ]'
 cp "$g/GUIDE.md" "$g/AGENTS.md"

@@ -38,7 +38,7 @@ names() { # earlier names. The address of the repository may keep its own until 
   return 1
 }
 syntax() {
-  for f in *.sh scripts/*.sh scripts/agent .githooks/* tests/*.sh; do
+  for f in *.sh scripts/*.sh scripts/agent .githooks/* tests/*.sh tests/isolation-runner tests/mock-gh; do
     [ -f "$f" ] || continue
     sh -n "$f" || return 1
   done
@@ -54,7 +54,7 @@ links() {
 }
 portable() {
   files=''
-  for f in *.sh scripts/*.sh scripts/agent .githooks/* tests/*.sh; do
+  for f in *.sh scripts/*.sh scripts/agent .githooks/* tests/*.sh tests/isolation-runner tests/mock-gh; do
     [ -f "$f" ] && files="$files $f"
   done
   [ -z "$files" ] && return 0

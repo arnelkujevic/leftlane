@@ -15,8 +15,7 @@ bad=0
 want() { if eval "$2"; then echo "ok    $1"; else echo "WRONG $1"; cat "$tmp/out"; bad=1; fi; }
 mkdir -p "$tmp/bin" "$tmp/hub/issues"
 export HUB=$tmp/hub AGENT=$tmp/bin/agent PATH=$tmp/bin:$PATH
-sed -n "/^cat >.*bin\/gh\" <<'G'\$/,/^G\$/p" "$here/tests/upkeep.test.sh" | sed '1d;$d' >"$tmp/bin/gh"
-[ -s "$tmp/bin/gh" ] || { echo "WRONG no stand-in for gh in upkeep.test.sh"; exit 1; }
+cp -p "$here/tests/mock-gh" "$tmp/bin/gh"
 cat >"$tmp/bin/agent" <<'A'
 #!/bin/sh
 case $1 in *"git diff "*) eval "${LOOK:-echo Nothing found}"; exit ;; esac
