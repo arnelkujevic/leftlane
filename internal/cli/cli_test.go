@@ -92,3 +92,21 @@ func TestUnknownSubcommandNoSideEffects(t *testing.T) {
 		t.Fatalf("bogus created files in cwd: %v", entries)
 	}
 }
+
+func TestLimitBadArgs(t *testing.T) {
+	cases := [][]string{
+		{"limit"},
+		{"limit", "5"},
+		{"limit", "0", "true"},
+		{"limit", "abc", "true"},
+	}
+	for _, args := range cases {
+		var out, errBuf bytes.Buffer
+		if code := Run(args, &out, &errBuf); code != 2 {
+			t.Fatalf("%v: exit %d, want 2", args, code)
+		}
+		if out.Len() != 0 || !strings.Contains(errBuf.String(), "usage:") {
+			t.Fatalf("%v: stdout=%q stderr=%q", args, out.String(), errBuf.String())
+		}
+	}
+}
