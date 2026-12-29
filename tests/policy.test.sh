@@ -1,11 +1,16 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-sh scripts/render-policy.sh --check
-echo "ok    the kit matches scripts/policy.json"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-go build -o "$tmp/leftlane" ./cmd/leftlane
+if [ "$#" = 0 ]; then
+  sh scripts/render-policy.sh --check
+  GOPROXY=off CGO_ENABLED=0 go build -trimpath -o "$tmp/leftlane" ./cmd/leftlane
+else
+  cp -p "$1" "$tmp/leftlane"
+fi
+"$tmp/leftlane" policy --check
+echo "ok    the kit matches scripts/policy.json"
 for f in scripts/check.sh scripts/stop.sh scripts/upkeep.sh scripts/land.sh scripts/policy.json \
          .githooks/pre-push .github/workflows/check.yml .claude/settings.json .codex/hooks.json .gemini/settings.json opencode.json; do
   mkdir -p "$tmp/$(dirname "$f")"

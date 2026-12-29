@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/arnelkujevic/leftlane/internal/check"
 	"github.com/arnelkujevic/leftlane/internal/limit"
 	"github.com/arnelkujevic/leftlane/internal/policy"
 	"github.com/arnelkujevic/leftlane/internal/snapshot"
@@ -33,6 +34,16 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
+		return 0
+	case "check":
+		if len(args) != 2 {
+			fmt.Fprintln(stderr, "run sh scripts/check.sh from the kit")
+			return 2
+		}
+		if err := check.Run(args[1], stdout); err != nil {
+			fmt.Fprintf(stderr, "check: %v\n", err)
+			return 1
+		}
 		return 0
 	case "setup", "update":
 		return runInstall(args, stdout, stderr)
