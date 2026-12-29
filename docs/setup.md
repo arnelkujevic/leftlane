@@ -40,7 +40,14 @@ Merge client configs only for agents the project uses (keep existing `env`/setti
 | Codex | `.codex/` | Owner approves hooks once with `/hooks` |
 | Gemini CLI | `.gemini/settings.json` | Launch with `--sandbox` |
 | Grok Build | `.claude/settings.json` | No built-in sandbox; `--always-approve -p` for unattended runs |
-| opencode (v2) | `opencode.json` | Run via `opencode run --standalone`; no retry hook or sandbox |
+| opencode (v2) | `opencode.json` | Run via `opencode run --standalone`; optional retry plugin, no sandbox |
+
+For OpenCode retries, review [the plugin](opencode-stop.js) and copy it to
+`.opencode/plugins/stop.js` in the project. Preserve any existing plugin there.
+OpenCode automatically runs project plugins. Only enable this in trusted projects.
+Tested with 2.7.0. The plugin uses the experimental idle hook to send check failures
+back up to three times. Remove the copied file to disable it. Install the pre-push
+hook separately. The plugin does not install it.
 
 Add irreversible project commands from step 1 (e.g. deploys) to Claude deny rules, Codex rules, and `opencode.json`. Add `.env`, `.env.*`, and `!.env.example` to `.gitignore`. If the repo already uses `core.hooksPath` or Husky, integrate `.githooks/pre-push` there and remove `SessionStart` hooks from client configs.
 

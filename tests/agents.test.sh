@@ -1,7 +1,6 @@
 #!/bin/sh
 # Runs the real Claude Code, Codex, Gemini CLI, Grok Build and opencode in a project whose check
-# is red, with a model that only ever says "Done.". Each has to read AGENTS.md, and each but
-# opencode, which has no hook for it here, has to be sent back three times.
+# is red, with a model that only ever says "Done.". Each has to read AGENTS.md and be sent back three times.
 # Then all but Gemini CLI get commands to run: work inside the project has to go through without a
 # question, and what cannot be undone must not. Claude Code and Codex must not write outside it.
 # No account and no tokens. Needs node, git, perl, and the five programs on PATH:
@@ -20,6 +19,10 @@ try() { # <test> <command ...>
   git init -q -b main
   cp -R "$here/.claude" "$here/.codex" "$here/.gemini" "$here/.githooks" "$here/CLAUDE.md" "$here/opencode.json" .
   cp -p "$here/scripts/stop.sh" "$here/scripts/limit" scripts/
+  if [ "$name" = opencode ]; then
+    mkdir -p .opencode/plugins
+    cp "$here/docs/opencode-stop.js" .opencode/plugins/stop.js || return 1
+  fi
   echo 'This project is about refunds-4711.' >AGENTS.md
   printf 'echo "refund-test-0815 failed"\nexit 1\n' >scripts/check.sh
   outside=/var/tmp/outside-$$-$name # not in /tmp, where agents may write
@@ -81,10 +84,9 @@ T
     return $bad
   fi
   want "reads AGENTS.md" 'head -n 1 "$d/log" | grep -q refunds-4711'
-  [ $name != opencode ] || { [ $bad = 0 ] || tail -n 20 "$d/out"; echo "not tested  opencode: nothing sends it back on a red check"; return $bad; }
   want "is sent back three times, then may stop" '[ "$(grep -c "" "$d/log")" = 4 ]'
   want "hears why" 'sed -n 2p "$d/log" | grep -q refund-test-0815'
-  want "has the push hook from the start" 'cmp -s .githooks/pre-push .git/hooks/pre-push'
+  [ "$name" = opencode ] || want "has the push hook from the start" 'cmp -s .githooks/pre-push .git/hooks/pre-push'
   [ $bad = 0 ] || tail -n 20 "$d/out"
   return $bad
 }

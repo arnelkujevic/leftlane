@@ -167,7 +167,7 @@ fi
 [ ! -f .claude/settings.json ] || echo "           Grok Build uses the files of Claude, but no sandbox of this setup"
 if [ -f opencode.json ]; then
   expect "opencode: work that cannot be brought back is locked" "jq -e --slurpfile want '$here/opencode.json' '.permission.bash as \$have | \$want[0].permission.bash | to_entries | all(.value != \"deny\" or \$have[.key] == \"deny\")' opencode.json"
-  you "opencode: nothing sends it back on a red check, and it has no sandbox. Run sh scripts/check.sh yourself"
+  you "opencode: no sandbox. Retry feedback requires the optional stop plugin. Run sh scripts/check.sh yourself"
 fi
 # Every session pays for these, so each has to have a reason
 servers=$({ for f in .mcp.json .claude/settings.json .gemini/settings.json opencode.json; do jq -r '(.mcpServers // .mcp // {}) | keys[]' "$f"; done
