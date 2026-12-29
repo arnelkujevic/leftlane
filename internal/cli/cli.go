@@ -4,14 +4,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 
+	"github.com/arnelkujevic/leftlane/internal/limit"
 	"github.com/arnelkujevic/leftlane/internal/snapshot"
 )
 
 // Version matches the repository VERSION file.
 var Version = "0.3.0"
 
-const usage = "usage: leftlane <version|help|snapshot --kit DIR [--print] PROJECT>\n"
+const usage = "usage: leftlane <version|help|snapshot --kit DIR [--print] PROJECT|limit <seconds> <command> [argument ...]>\n"
 
 // Run executes the Leftlane CLI with args, writing output to stdout/stderr.
 // It returns 0 on success, 1 on runtime failure, and 2 on invalid usage, with no side effects on usage errors.
@@ -33,6 +35,17 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "snapshot":
 		return runSnapshot(args[1:], stdout, stderr)
+	case "limit":
+		if len(args) < 3 {
+			fmt.Fprintf(stderr, "limit requires seconds and a command\n%s", usage)
+			return 2
+		}
+		secs, err := limit.ParseSeconds(args[1])
+		if err != nil {
+			fmt.Fprintf(stderr, "%v\n%s", err, usage)
+			return 2
+		}
+		return limit.Run(secs, args[2:], limit.Options{Stdin: os.Stdin, Stdout: stdout, Stderr: stderr})
 	default:
 		fmt.Fprintf(stderr, "unknown command: %s\n%s", args[0], usage)
 		return 2
