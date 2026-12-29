@@ -188,3 +188,14 @@ confirm green CI alone still leaves the merge blocked. Have the existing
 owners approve and meet the reported minimum. Confirm merging becomes
 available, then push another change and check that approvals are dismissed
 and merging is blocked again. Close the PR without merging.
+
+### Pull request event waiting
+
+`internal/land.WaitForPR` optionally subscribes via `gh event listen` using
+`--resource <PR URL>`, `--event` (`check_suite`, `pull_request_review`,
+`pull_request`), and `--timeout` bounded by the landing deadline. Events only
+wake the process; authoritative PR state, head SHA, review approval, and the
+required check are always re-queried after every wakeup. On hosts where
+`gh event listen` is unsupported (older CLI), denied, or exits with code 8,
+waiting falls back to bounded polling. Listeners run in their own process group
+and are terminated on exit or cancellation.
