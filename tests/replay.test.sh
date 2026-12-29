@@ -94,7 +94,7 @@ if [ -n "$ADAPTER" ]; then
   exit
 fi
 case $1 in *"git diff "*) echo "Nothing found"; exit ;; esac
-title=$(head -n 1 "$HUB/issues/1")
+title=$(head -n 1 "$HUB/issues/1") || exit 1
 # What stands before the title is the instruction, what comes after it is the ticket
 printf '%s\n' "$1" | T="# $title" perl -ne 'last if $_ eq "$ENV{T}\n"; print' >"$HUB/instruction"
 ticket=$(printf '%s\n' "$1" | T="# $title" perl -ne 'print if $on; $on = 1 if $_ eq "$ENV{T}\n"')
@@ -217,22 +217,83 @@ if [ -n "$trial" ]; then
   replay "$trial" "$short" run
   [ -z "$why" ]; exit $?
 fi
+# Count the captured arguments, including the shortened issue in the review.
+# The scripted writer also reads the title from issues/1 and searches its instruction copy.
+delivered() {
+  perl -0777 - "$1" "$2" "$3" "$here/.agents/review.md" "$tmp/run/$2-$1/hub" <<'PERL'
+use strict;
+use warnings;
+my ($ticket, $version, $writer, $review, $hub) = @ARGV;
+sub read_text {
+    open my $f, '<', shift or die $!;
+    return scalar <$f> // '';
+}
+my ($title) = split /\n/, read_text("$hub/issues/1");
+my ($total, $issue, @instructions) = (0, 0);
+my $calls = $ticket eq 'fix' || $ticket eq 'long' ? 2 : 1;
+die "$ticket $version: unexpected extra call\n" if -e ("$hub/input." . ($calls + 1));
+for my $call (1 .. $calls) {
+    my $prompt = read_text("$hub/input.$call");
+    $total += length $prompt;
+    my $text = read_text($call == 1 ? $writer : $review);
+    $text =~ s/\n+\z//;
+    $prompt =~ s/^\Q$text\E\n\n// or die "$ticket $version: missing instructions\n";
+    push @instructions, length $text;
+    if ($call == 1) {
+        $prompt =~ /^# (\Q$title\E\n\n.*?)\n+You have /s or die "missing writer ticket\n";
+        $issue += length $1;
+    } else {
+        $prompt =~ /\nWhat it is for: (\Q$title\E\n.*)\z/s or die "missing review ticket\n";
+        $issue += length $1;
+    }
+}
+my ($write, $read) = ($instructions[0], $instructions[1] // 0);
+printf "%-9s %-9s %8d %8d %8d %8d %8d\n", $ticket, $version, $write, $read,
+    $issue, $total - $write - $read - $issue, $total;
+PERL
+}
+
 echo "Every run starts at $base with the same five tickets."
 echo "The agent is a script: this checks the text and the way through upkeep.sh, not a model."
 echo
 printf '%-9s %-18s %5s  %-11s %s\n' ticket version calls bytes result
 bad=0
-for t in fix decision epic big long; do
-  REVIEW_AGENT='exit 9' replay $t "$old" 0.2.0 & replay $t "$short" $name >"$tmp/line" & wait
+# A failed review can still produce a draft. Count attempts independently of the verdict.
+export REVIEW_AGENT='echo called >>"$HUB/inherited-review"; exit 9'
+tickets='fix decision epic big long'
+for t in $tickets; do
+  replay "$t" "$old" 0.2.0 & first=$!
+  replay "$t" "$short" "$name" >"$tmp/line" & second=$!
+  wait "$first" || exit 1
+  wait "$second" || exit 1
   cat "$tmp/line"
 done >"$tmp/table"
 cat "$tmp/table"
 echo
 sum() { awk -v v="$1" '$2 == v { split($4, b, "+"); for (k in b) s += b[k] } END { print s }' "$tmp/table"; }
 echo "All bytes: $(sum 0.2.0) with 0.2.0, $(sum $name) with $name"
-sees() { grep -q FREE-FROM-100 "$tmp/run/$1-long/hub/input.2" && echo yes || echo no; }
-echo "The reviewer gets the conditions of the long ticket: 0.2.0 $(sees 0.2.0), $name $(sees $name)"
-if [ "$(sees 0.2.0)" != yes ]; then echo "WRONG the offline reviewer did not receive the long ticket"; bad=1; fi
+for f in "$tmp"/run/*/hub/inherited-review; do
+  if [ -e "$f" ]; then echo "WRONG inherited reviewer ran"; exit 1; fi
+done
+echo "ok    inherited reviewer launches: 0"
+
+echo "Delivered bytes by source (issue includes the title and delivered body across calls)"
+printf '%-9s %-9s %8s %8s %8s %8s %8s\n' ticket version ticket.md review.md issue framing total
+for t in $tickets; do
+  delivered "$t" 0.2.0 "$old" || exit 1
+  delivered "$t" "$name" "$short" || exit 1
+done
+echo "Scripted writer reads issues/1 for the title and its instruction copy. Client file reads: unknown."
+last_condition=$(grep '^- FREE-FROM-100:' "$i/long") || exit 1
+condition() { grep -Fxq -- "$last_condition" "$1"; }
+for v in 0.2.0 "$name"; do
+  input=$tmp/run/$v-long/hub/input.2
+  if ! condition "$input"; then echo "WRONG $v reviewer missed the final condition"; exit 1; fi
+done
+grep -v FREE-FROM-100 "$input" >"$tmp/omitted"
+if [ -s "$tmp/omitted" ] && ! condition "$tmp/omitted"; then
+  echo "ok    caught the missing final condition in the review prompt"
+else echo "WRONG missing condition went unnoticed"; bad=1; fi
 if grep -q rejected "$tmp/table"; then echo "WRONG a version was rejected"; bad=1; else echo "ok    every ticket ends right with both versions, as far as follows() in this file looks"; fi
 [ $# = 0 ] || exit $bad
 

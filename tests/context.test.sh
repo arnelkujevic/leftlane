@@ -194,6 +194,12 @@ bytes() { for f in "$tmp/$1"/hub/input.*; do wc -c <"$f" | tr -d ' '; done | pas
 # Bytes of lines that stand in the same request more than once. Short ones, such as headings, do not count
 twice() { for f in "$tmp/$1"/hub/input.*; do perl -ne 'chomp; $n += length if length >= 20 && $seen{$_}++; END { print $n + 0, "\n" }' "$f"; done | paste -sd , -; }
 
+# File sizes are separate from prompt delivery. A client may open other files.
+echo "Context sources at $(git -C "$here" rev-parse HEAD)"
+(cd "$here" && echo "Default instructions (bytes)" && wc -c AGENTS.md &&
+  echo "Job instructions (bytes)" && wc -c .agents/*.md &&
+  echo "Optional references (bytes)" && wc -c README.md docs/architecture.md) || exit 1
+echo "Client file reads: unknown"
 project plain; start plain
 parts plain
 echo "Said twice in the same request, bytes: $(twice plain)"
@@ -217,6 +223,9 @@ notes() { mkdir -p "$1/notes"; perl -e 'print "What we once talked about, see th
   perl -e 'print "# Guide\n"; for (1..80) { print "\n## Section $_\n\n", "Advice number $_. " x 40, "\n" }' >"$1/GUIDE.md"
   mkdir -p "$1/docs"; for f in README SETUP TEAM SNIPPETS CONTRIBUTING docs/guide .agents/guide; do cp "$1/GUIDE.md" "$1/$f.md"; done; }
 project notes; notes "$tmp/notes/p"; start notes
+for fixture in plain notes; do
+  wc -c "$tmp/$fixture"/hub/input.* | awk -v f="$fixture" 'END {print f, "delivered bytes:", $1}'
+done
 echo "Bytes without notes and a guide: $(bytes plain). With $(cat "$tmp/notes/p/GUIDE.md" "$tmp/notes/p/notes/old.md" | wc -c | tr -d ' ') bytes of them: $(bytes notes)"
 want "notes and a large guide in the project do not change a request" '[ "$(bytes plain)" = "$(bytes notes)" ]'
 
