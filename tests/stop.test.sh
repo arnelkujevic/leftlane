@@ -177,6 +177,7 @@ git init -q -b main
 echo 'echo ok' >tests/verify.test.sh
 for t in land stop upkeep policy; do cp tests/verify.test.sh "tests/$t.test.sh"; done
 printf '#!/bin/sh\nsed %s "s/a/b/" f\n' -i >scripts/agent
+printf '#!/bin/sh\nsed %s "s/a/b/" f\n' -i >tests/isolation-runner
 echo 'leftlane leak' >.agents/note.md
 printf 'See https://example.com/tool\n' >AGENTS.md
 printf '{"permissions":{"deny":["Bash(git clean *)","Read(.env)","Bash(git -C * clean *)"]}}\n' >.claude/settings.json
@@ -184,6 +185,7 @@ printf '{"permission":{"bash":{"*":"allow"}}}\n' >opencode.json
 git add -A
 a=$(sh scripts/check.sh 2>&1); code=$?
 want "check.sh portable catches GNU in-place sed" '[ $code != 0 ] && printf "%s" "$a" | grep -q "scripts/agent:2:"'
+want "check.sh portable catches extensionless tests/isolation-runner" '[ $code != 0 ] && printf "%s" "$a" | grep -q "tests/isolation-runner:2:"'
 want "check.sh templates catches repo leak" '[ $code != 0 ] && printf "%s" "$a" | grep -q "\.agents/note\.md:1:"'
 want "check.sh names both missing shell rules, ignoring read rules" '[ $code != 0 ] && printf "%s\n" "$a" | grep -Fxq "git clean *" && printf "%s\n" "$a" | grep -Fxq "git -C * clean *" && ! printf "%s" "$a" | grep -q "Read("'
 want "check.sh external_refs catches external URL" '[ $code != 0 ] && printf "%s" "$a" | grep -q "https://example.com/tool"'

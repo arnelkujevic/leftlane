@@ -15,61 +15,7 @@ printf '\n%s\n' "$cleanup_marker" >>.agents/cleanup.md
 echo '[ ! -f red ] && [ -z "$AGENT$REVIEW_AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" ] && { [ -z "$CHECK_LOG" ] || echo run >>"$CHECK_LOG"; }' >scripts/check.sh; git add .; git commit -qm base; git push -q origin trunk; git remote set-head origin -a >/dev/null
 
 # gh: issues/<n> holds title and body, issues/<n>.comments one JSON list, open/<branch> an open pull request
-cat >"$tmp/bin/gh" <<'G'
-#!/bin/sh
-case "$INTERRUPT $*" in
-"lock issue view 40 --json title"*|"push pr create "*)
-  kill -9 "$(cat "$HUB/../p/.git/upkeep-lock-ticket-40")"; exit 1 ;;
-"compete pr create "*)
-  INTERRUPT= sh "$HUB/../p/scripts/upkeep.sh" ticket 40 >"$HUB/competitor" ;;
-esac
-if [ "$1 $2 $5" = "pr create ticket/40" ]; then
-  echo draft >>"$HUB/drafts"
-  if [ "$INTERRUPT" = published ]; then
-    echo 81 >"$HUB/open-ticket-40"
-    kill -9 "$(cat "$HUB/../p/.git/upkeep-lock-ticket-40")"; exit 1
-  fi
-fi
-echo "$*" >>"$HUB/log"
-[ "$1 $2 $3" != "pr list --author" ] || { if [ -f "$HUB/prs" ]; then jq -r "${12}" "$HUB/prs"; else cat "$HUB/red" 2>/dev/null; fi; exit 0; }
-case "$1 $2" in
-"api user") echo me ;;
-"issue list") (cd "$HUB/issues" && ls | grep -v comments | sort -n) ;;
-"issue view")
-  case "$*" in *"--json state,author"*) echo "${STATUS:-OPEN me}"; exit ;; esac
-  case "$*" in
-  *"--json comments"*)
-    [ "$FAIL_COMMENTS" != issue ] || { echo "network error" >&2; exit 1; }
-    shift 6; jq -r "$1" "$HUB/issues/$(sed -n '$p' "$HUB/log" | cut -d' ' -f3).comments" ;;
-  *"--json title"*) head -n 1 "$HUB/issues/$3" ;;
-  *) tail -n +2 "$HUB/issues/$3" ;;
-  esac ;;
-"api repos/{owner}/{repo}/issues") [ ! -f "$HUB/issue-fail" ] || [ "$4" != "title=$(cat "$HUB/issue-fail")" ] || exit 1; echo "$4" >>"$HUB/made"; cp "${6#body=@}" "$HUB/last-body"; n=$(grep -c "" "$HUB/made"); echo "10$n 90$n" ;;
-"api repos/{owner}/{repo}/pulls?state=all&head={owner}:ticket/40&per_page=100")
-  [ "$3" = --paginate ] && [ ! -f "$HUB/history-fail" ] || exit 1
-  if [ -f "$HUB/history" ]; then cat "$HUB/history"; else echo '[]'; fi ;;
-"api repos/"*"/reviews?per_page=100")
-  [ ! -f "$HUB/reviews-fail" ] || { echo "network error" >&2; exit 1; }
-  [ -f "$HUB/reviews" ] || { echo '[]'; exit 0; }
-  if [ "$3" = --jq ]; then jq -r "$4" "$HUB/reviews"; else cat "$HUB/reviews"; fi ;;
-"api repos/"*"/pulls/"*"/comments?per_page=100")
-  [ ! -f "$HUB/comments-fail" ] || { echo "network error" >&2; exit 1; }
-  [ -f "$HUB/rcomments" ] || { echo '[]'; exit 0; }
-  if [ "$3" = --jq ]; then jq -r "$4" "$HUB/rcomments"; else cat "$HUB/rcomments"; fi ;;
-"api repos/"*check-runs*) [ ! -f "$HUB/main-fail" ] || exit 1; cat "$HUB/main-check" 2>/dev/null || echo success ;;
-"api repos/"*sub_issues) [ ! -f "$HUB/link-fail" ] || exit 1; echo "${2#*issues/} $4" >>"$HUB/links" ;;
-"api repos/"*blocked_by) echo "${2#*issues/} $4" >>"$HUB/links" ;;
-"api repos/"*) cat "$HUB/waits-${2##*/}" 2>/dev/null || echo "0 0" ;;
-"issue comment") echo "$5" >"$HUB/commented" ;;
-"pr checks") [ -z "$HUB_CHECKS_BIG" ] && { echo "check fail"; exit 1; } || { perl -e 'print "check $_ " . ("c" x 110) . "\n" for 1..99; print "final check fail\n"'; exit 1; } ;;
-"pr view") case "$*" in *comments*)
-  [ "$FAIL_COMMENTS" != pr ] || { echo "network error" >&2; exit 1; }
-  [ ! -f "$HUB/said" ] || cat "$HUB/said" ;; *) [ -z "$HUB_PR_BIG" ] && echo "The red one" || perl -e 'print "p" x 17000 . "\n"' ;; esac ;;
-"pr comment") cat "$5" >"$HUB/commented" ;;
-"pr list") cat "$HUB/open-$(echo "$4" | tr / -)" 2>/dev/null; exit 0 ;;
-"pr create") shift 2; echo "$*" >"$HUB/created"; while [ $# -gt 0 ]; do [ "$1" != --body-file ] || cat "$2" >"$HUB/body"; shift; done ;;
-esac
-G
+cp -p "$here/tests/mock-gh" "$tmp/bin/gh"
 cat >"$tmp/bin/agent" <<'A'
 #!/bin/sh
 if [ -f "$HUB/bytes" ]; then
@@ -1000,6 +946,7 @@ budget 60 'echo x >fee'; want "enough time: the same calls as without a budget" 
 budget "" 'echo x >fee'; want "without a budget nothing changes" '[ $code = 0 ] && agents "writer reviewer" && grep -q "You have 60 minutes" "$HUB/prompt"'
 budget 0120 'echo x >fee'; want "the writer is told the smaller time" '[ $code = 0 ] && grep -q "You have 2 minutes" "$HUB/prompt"'
 export LIMIT=60; budget 600 'echo x >fee'; unset LIMIT; want "the limit of one agent stays" '[ $code = 0 ] && grep -q "You have 1 minutes" "$HUB/prompt"'
+budget 30 'echo x >fee'; want "a budget under one minute is told in seconds" '[ $code = 0 ] && grep -q "You have 30 seconds" "$HUB/prompt"'
 budget 1 'sleep 30; echo x >fee'; want "the writer is ended when the time is used up" '[ $code = 1 ] && has "AGENT_BUDGET_SECONDS=1) was used up" && agents writer && [ ! -f "$HUB/created" ]'
 # From here the clock for the budget is a file, so that no test depends on how fast this machine is
 real=$(command -v perl); echo 0 >"$HUB/clock"

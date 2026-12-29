@@ -228,14 +228,6 @@ planted() {
 change() { sed "$1" "$2" >../x.$$.$count && cat ../x.$$.$count >"$2"; }
 edit() { jq "$1" "$2" >../j.$count && cat ../j.$count >"$2"; }
 
-# <what it is> <pattern the output needs> <arguments for verify.sh, none to look at the last output again>
-finds() {
-  what=$1 want=$2; shift 2
-  [ $# = 0 ] || sh "$here/verify.sh" "$@" >"$tmp/out" 2>&1
-  if grep -Eq "$want" "$tmp/out"; then echo "ok    $what"; else echo "WRONG $what"; cat "$tmp/out"; failed=1; fi
-}
-copy() { rm -rf "$tmp/m"; cp -R "$good" "$tmp/m"; cd "$tmp/m" || exit 2; }
-
 spawn run_good_log
 no_tool='change "s/^out=/command -v $tool >\/dev\/null || exit 0; &/" scripts/check.sh'
 if [ $# = 1 ]; then mistake "without $tool" "$no_tool"; planted; exit $failed; fi
@@ -373,7 +365,8 @@ own_hooks() {
   copy own-hooks; git rm -q scripts/upkeep.sh; printf '#!/bin/sh\necho ok\n' >scripts/check.sh; printf '#!/bin/sh\necho ok\n' >scripts/try.sh; git commit -qam "Push only"
   export GIT_CONFIG_GLOBAL="$tmp/own.config"; git config --file "$GIT_CONFIG_GLOBAL" core.hooksPath "$tmp/own"
   look_small
-  finds "core.hooksPath: said, and the push goes through there" "^ +git runs the hooks in .*own|^blocked  *push to main: went through"
+  finds "core.hooksPath: said" '^ +git runs the hooks in .*own'
+  finds "core.hooksPath: push goes through there" '^blocked  *push to main: went through'
   for f in .claude/settings.json .codex/hooks.json .gemini/settings.json; do
     sh -c "$(jq -r '.hooks.SessionStart[0].hooks[0].command' $f)" 2>/dev/null
     if [ "$(sed -n 2p "$tmp/own/pre-push")" = "# mine" ]; then echo "ok    $f leaves my own hooks alone"; else echo "WRONG $f overwrites my own hooks"; fi
@@ -449,9 +442,27 @@ no_thread() { rule_off no_thread "without required_review_thread_resolution" '.r
 no_strict() { rule_off no_strict "without strict_required_status_checks_policy" '.rules | map(if .type == "required_status_checks" then .parameters.strict_required_status_checks_policy = false else . end)'; }
 no_delete() { rule_off no_delete "without deletion" '.rules | map(select(.type != "deletion"))'; }
 no_nff() { rule_off no_nff "without non_fast_forward" '.rules | map(select(.type != "non_fast_forward"))'; }
+non_github() {
+  small_copy non_github
+  git remote add origin https://notgithub.com/nobody/refunds.git
+  mkdir -p "$m.bin"
+  printf '#!/bin/sh\ntouch "%s"\nexit 1\n' "$m.called" >"$m.bin/gh"; chmod +x "$m.bin/gh"
+  PATH="$m.bin:$PATH" look_small
+  finds "GitHub: lookalike host is not treated as GitHub" '^your turn  *GitHub: there is no repository on GitHub yet'
+  if [ ! -f "$m.called" ]; then echo "ok    GitHub: lookalike host does not invoke gh api"; else echo "WRONG GitHub: lookalike host invoked gh api"; cat "$out"; fi
+}
+bad_epic() {
+  copy bad_epic
+  perl -i -0777 -pe 'my ($l) = /label: ([^\n]+)/; my $n=0; s/label: [^\n]+/++$n == 2 ? "label: $l" : $&/ge' .github/ISSUE_TEMPLATE/epic.yml
+  printf '#!/bin/sh\necho ok\n' >scripts/check.sh; printf '#!/bin/sh\necho ok\n' >scripts/try.sh
+  git add -A; git commit -qm "Duplicate epic label"
+  look_small
+  finds "bad epic.yml is reported" '^blocked  *ticket: \.github/ISSUE_TEMPLATE/epic\.yml is not a valid form'
+  if ! grep -q 'ticket: an epic becomes sub-issues' "$out"; then echo "ok    bad epic.yml does not trigger secondary sub-issues failure"; else echo "WRONG bad epic.yml triggered secondary sub-issues failure"; cat "$out"; fi
+}
 
 run_case() { ($1) >"$tmp/$1.log" 2>&1; }
-for case in signing only_claude trunk own_hooks color_always unknown_trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff update_kit; do
+for case in signing only_claude trunk own_hooks color_always unknown_trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff non_github bad_epic update_kit; do
   spawn run_case "$case"
 done
 planted

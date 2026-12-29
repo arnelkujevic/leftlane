@@ -11,7 +11,6 @@ Bug reports with reproduction steps (`verify.sh` output, language/toolchain, exp
    - `sh tests/upkeep.test.sh | grep -E '^(prompt|WRONG) '`
    - `sh tests/replay.test.sh`
    - `sh tests/context.test.sh`
-   - `sh tests/cleanup.test.sh` (for wrapper-cleanup prompt checks)
 
 ## Design rules
 

@@ -350,21 +350,24 @@ for (@{ $f->{body} }) {
 $n or die "no field\n";
 P
   printf '#!/bin/sh\necho "$1" >"$FORM.prompt"\nprintf "Task: one\\n### Done when\\nx\\nTask: two\\n### Done when\\ny\\n"\n' >"$tmp/agent"; chmod +x "$tmp/gh/gh"
+  epic_ok=''
   for f in task bug epic; do
     export FORM="$tmp/form-$f"; y=.github/ISSUE_TEMPLATE/$f.yml
     if ! perl "$tmp/form.pl" <"$c/$y" >"$FORM" 2>"$tmp/out"; then fail "ticket: $y is not a valid form" "$tmp/out"; continue; fi
+    [ "$f" != epic ] || epic_ok=1
     (cd "$c" && PATH="$tmp/gh:$PATH" AGENT="$tmp/agent" perl "$here/scripts/limit" 60 sh scripts/upkeep.sh ticket) >"$tmp/out" 2>&1
     if [ -s "$FORM.prompt" ] && ! grep . "$FORM" | grep -vxFf "$FORM.prompt" | grep -q .; then ok "ticket: every field of $f.yml reaches the agent"
     else fail "ticket: the fields of $f.yml do not reach the agent" "$tmp/out"; fi
   done
-  if [ -f "$FORM" ]; then expect "ticket: an epic becomes sub-issues" "[ \$(grep -c '/issues/1/sub_issues' '$FORM.tasks') = 2 ] && [ \$(grep -c '/dependencies/blocked_by' '$FORM.tasks') = 1 ]"; fi
+  if [ -n "$epic_ok" ]; then expect "ticket: an epic becomes sub-issues" "[ \$(grep -c '/issues/1/sub_issues' '$FORM.tasks') = 2 ] && [ \$(grep -c '/dependencies/blocked_by' '$FORM.tasks') = 1 ]"; fi
   if crontab -l 2>/dev/null | grep -F "$project" | grep -q 'upkeep\.sh'; then ok "cleanup: runs on a schedule on this machine"
   else you "cleanup: no schedule on this machine. For Mondays at 7:37, add with crontab -e:
            37 7 * * 1 cd $project && PATH=$(dirname "$(command -v gh || echo /usr/local/bin/gh)"):\$PATH sh scripts/upkeep.sh cleanup >>.git/upkeep.log 2>&1"; fi
 fi
 
 echo "== GitHub"
-repo=$(git -C "$project" config remote.origin.url | sed -n 's|.*github\.com[:/]\(.*\)$|\1|p' | sed 's|\.git$||; s|/$||')
+repo=$(git -C "$project" config remote.origin.url | perl -0777 -ne '
+  print $1 if m{\A(?:https://github\.com/|ssh://git\@github\.com/|git\@github\.com:)([\w-]+/[\w.-]+?)(?:\.git)?/?$}')
 if [ -z "$repo" ]; then you "GitHub: there is no repository on GitHub yet, so nothing stops a red merge"
 elif ! api "repos/$repo" >"$tmp/repo"; then you "GitHub: cannot read $repo, sign in with gh auth login"
 else

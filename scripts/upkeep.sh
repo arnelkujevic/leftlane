@@ -655,6 +655,7 @@ trap 'exit 130' INT TERM
 
 git fetch -q origin || exit 2
 for main in origin/HEAD origin/main origin/master; do git rev-parse -q --verify "refs/remotes/$main" >/dev/null && break; done
+review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null || true)
 prompt=$(cat ".agents/$job.md")
 branch=upkeep/$job title="Upkeep: $job" closes='' start=$main issue='' red='' pr_kind=''
 [ "$job" != cleanup ] || prompt="$prompt
@@ -672,7 +673,6 @@ if [ -z "$DRY" ]; then
         else empty end]
     | sort_by(.p) | .[].l' >"$tmp/red" || exit 2
   while read -r pr head kind <&3; do
-    [ -n "$kind" ] || kind=red
     if [ "$kind" = review ]; then
       label=$address
       since=$(git log -1 --format=%ct "refs/remotes/origin/$head") && [ -n "$since" ] || exit 2
@@ -779,16 +779,10 @@ elif [ "$job" = ticket ] && [ -z "$DRY" ]; then
   [ -n "$issue" ] || { echo "no ticket to do"; exit 0; }
   [ ! -d "$split" ] || { split_epic; exit; }
   pack_comments "$tmp/issue-comments.json" "$tmp/comments" 16000 "$issue" writer
-  if review_check=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review_check" ]; then
-    pack_comments "$tmp/issue-comments.json" "$tmp/comments-review" 4000 "$issue" reviewer
-  fi
+  [ -z "$review" ] || pack_comments "$tmp/issue-comments.json" "$tmp/comments-review" 4000 "$issue" reviewer
   title=$(gh issue view "$issue" --json title --jq .title) branch=ticket/$issue closes="Closes #$issue"
   gh issue view "$issue" --json body --jq .body >"$tmp/issue-body" || exit 1
-  if review_check=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review_check" ]; then
-    fit_issue_body 4000 "$tmp/issue-body" "$tmp/intent-body" "$issue"
-  else
-    cp "$tmp/issue-body" "$tmp/intent-body"
-  fi
+  [ -z "$review" ] || fit_issue_body 4000 "$tmp/issue-body" "$tmp/intent-body" "$issue"
   fit_issue_body 16000 "$tmp/issue-body" "$tmp/issue-prompt" "$issue"
   prompt="$prompt
 
@@ -803,9 +797,11 @@ fi
 
 This is an unattended dry run; nobody will answer questions."
 
+if [ "$each" -lt 60 ]; then time_left="$each seconds"
+else time_left="$((each / 60)) minutes"; fi
 prompt="$prompt
 
-You have $((each / 60)) minutes, then you are stopped."
+You have $time_left, then you are stopped."
 
 if [ -z "$DRY$red" ]; then
   open=$(gh pr list --head "$branch" --state open --json url --jq '.[].url') || exit 2
@@ -904,7 +900,7 @@ rm -f "$reds"
 : >"$tmp/look"
 repairs=0
 review_state=disabled
-if review=$(git show "refs/remotes/$main:.agents/review.md" 2>/dev/null) && [ -n "$review" ]; then
+if [ -n "$review" ]; then
   look_start=$(now) important=no
   intent=$(for f in intent-body comments review said; do
     if [ "$f" = comments ]; then
