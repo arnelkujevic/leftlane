@@ -60,3 +60,12 @@ go run ./cmd/leftlane release --dry-run
 ```
 
 This refuses dirty worktrees, mismatched `VERSION` or revision flags, and tampered checksums, and prints the JSON manifest (`version`, `revision`, `artifact`, `size_bytes`, `sha256`, `go_version`, `dry_run`, `build_ms`). Publication remains a separate operator-authorized step.
+
+### Switch a local hook pin
+
+The [hook pin](setup.md#pin-the-packaged-hooks) is separate from the kit
+environment. After resolving the new binary, save the old four-line file
+outside the checkout. Prepare a new file beside the pin with the verified
+resolver, store, new version and matching trusted manifest on separate lines.
+Rename it over the pin, then run the stop check. Restore the saved pin to
+roll back and keep both installed versions until verification finishes.

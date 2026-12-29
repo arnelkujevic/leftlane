@@ -83,6 +83,21 @@ if command -v go >/dev/null && [ -f "$here/go.mod" ]; then
       installer=$1
       set -- "$next"/leftlane-*
       update=$1
+      for tool in go perl jq; do
+        printf '#!/bin/sh\necho %s >>"$HITS"\nexit 99\n' "$tool" >"$tmp/offline/$tool"
+        chmod +x "$tmp/offline/$tool"
+      done
+      export HITS="$tmp/runtime-hits"
+      mkdir "$tmp/tools" "$tmp/copied" "$tmp/copied/scripts"
+      for tool in git dirname sh; do
+        ln -s "$(command -v "$tool")" "$tmp/tools/$tool"
+      done
+      git -C "$tmp/copied" init -q -b main
+      cp -p "$here/scripts/stop.sh" "$tmp/copied/scripts/"
+      cp -p "$here/.githooks/pre-push" "$tmp/copied/.git/hooks/"
+      printf 'echo run >>.git/count\n' >"$tmp/copied/scripts/check.sh"
+      git -C "$tmp/copied" add scripts
+      git -C "$tmp/copied" commit -qm base
       export PATH="$tmp/offline"
       old_bin=$("$installer" dist install "$first" "$store" 0.0.1 "$tmp/old.pin")
       [ "$("$old_bin" version)" = 0.0.1 ]
@@ -90,6 +105,20 @@ if command -v go >/dev/null && [ -f "$here/go.mod" ]; then
       cd "$tmp/offline"
       selected=$("$old_bin" dist resolve "$store" "$version" "$tmp/new.pin")
       [ "$selected" = "$new_bin" ] && [ "$("$selected" version)" = "$version" ] || exit 1
+      (
+        cd "$tmp/copied"
+        export PATH="$PATH:$tmp/tools"
+        printf '%s\n' "$old_bin" "$store" "$version" "$tmp/new.pin" >.git/agent-cli
+        echo '{}' | sh scripts/stop.sh >.git/result
+        [ ! -s .git/result ]
+        read -r ran <.git/count
+        [ "$ran" = run ]
+        .git/hooks/pre-push origin unused </dev/null
+        printf '/missing/resolver\n' >.git/agent-cli
+        if .git/hooks/pre-push origin unused </dev/null 2>.git/error; then exit 1; fi
+        read -r reason <.git/error
+        case $reason in *agent-cli*) ;; *) exit 1 ;; esac
+      )
       if "$update" dist install "$first" "$store" 0.0.1 "$tmp/old.pin"; then exit 1; fi
       printf 'local edit\n' >"$new_bin"
       if "$old_bin" dist resolve "$store" "$version" "$tmp/new.pin"; then exit 1; fi
@@ -97,11 +126,11 @@ if command -v go >/dev/null && [ -f "$here/go.mod" ]; then
       read -r edit <"$new_bin"
       [ "$edit" = "local edit" ]
       restored=$("$old_bin" dist resolve "$store" 0.0.1 "$tmp/old.pin")
-      [ "$restored" = "$old_bin" ] && [ "$("$restored" version)" = 0.0.1 ] && [ ! -e "$TRAP_FILE" ]
+      [ "$restored" = "$old_bin" ] && [ "$("$restored" version)" = 0.0.1 ] && [ ! -e "$TRAP_FILE" ] && [ ! -e "$HITS" ]
     )
     offline >"$tmp/out" 2>&1
     code=$?
-    want "offline install and rollback preserve edits without Go or PATH lookup" '[ "$code" = 0 ] && grep -q "version mismatch" "$tmp/out" && grep -q "previous pin" "$tmp/out"'
+    want "offline install, pinned hooks and rollback avoid Go, Perl, jq and untrusted CLI lookup" '[ "$code" = 0 ] && grep -q "version mismatch" "$tmp/out" && grep -q "previous pin" "$tmp/out"'
 
     sh "$kit/snapshot.sh" --print "$project" >"$tmp/snap.sh" 2>"$tmp/out"
     (cd "$tmp" && "$go_bin" snapshot --kit "$kit" --print "$project") >"$tmp/snap.go" 2>"$tmp/out"

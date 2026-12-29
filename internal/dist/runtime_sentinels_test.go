@@ -63,6 +63,20 @@ func TestInstalledCommandsAvoidPerlJQAndGoSentinels(t *testing.T) {
 		return out.String()
 	}
 
+	setup := time.Now()
+	stage := strings.TrimSpace(run("stage", "", "dist", "stage", t.TempDir()))
+	pin := filepath.Join(t.TempDir(), "trusted")
+	manifest, err := os.ReadFile(filepath.Join(stage, "SHA256SUMS"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pin, manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := t.TempDir()
+	version := strings.TrimSpace(run("resolver version", "", "version"))
+	bin = strings.TrimSpace(run("install", "", "dist", "install", stage, store, version, pin))
+	setupDur := time.Since(setup)
 	st0 := time.Now()
 	ver := strings.TrimSpace(run("version", "", "version"))
 	startDur := time.Since(st0)
@@ -100,5 +114,5 @@ func TestInstalledCommandsAvoidPerlJQAndGoSentinels(t *testing.T) {
 	if err != nil || !strings.Contains(string(hits), "perl") {
 		t.Fatalf("sentinel did not record negative-control perl hit: err=%v hits=%q", err, hits)
 	}
-	t.Logf("version=%s binary=%dB build=%s startup=%s sentinel_hits=0 (negative_control=perl caught)", ver, fi.Size(), buildDur.Round(time.Millisecond), startDur.Round(time.Microsecond))
+	t.Logf("version=%s binary=%dB build=%s setup=%s startup=%s sentinel_hits=0 (negative_control=perl caught)", ver, fi.Size(), buildDur.Round(time.Millisecond), setupDur.Round(time.Millisecond), startDur.Round(time.Microsecond))
 }

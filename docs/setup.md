@@ -140,3 +140,26 @@ export LEFTLANE_RESOLVER="$installer" LEFTLANE_STORE="$store" LEFTLANE_PIN="$pin
 ```
 
 Use absolute paths to the independently verified resolver, private store, trusted manifest and kit. Setup leaves existing files alone, records the kit hashes in `.agents/installed` and refuses to replace an existing installation. Merge client settings, create project checks and configure hooks as described above. Run `sh "$kit/snapshot.sh" "$project"` after those choices. For existing installations use [update and rollback](upgrade.md).
+
+### Pin the packaged hooks
+
+In a trusted project with the copied stop and pre-push hooks, use the same
+verified paths and version as above. The pin belongs to the local Git directory.
+The command refuses to overwrite an existing pin.
+
+```sh
+(
+  cd "$project" || exit 1
+  file=$(git rev-parse --git-path agent-cli) || exit 1
+  set -C
+  printf '%s\n' "$LEFTLANE_RESOLVER" "$LEFTLANE_STORE" "$version" "$LEFTLANE_PIN" >"$file"
+)
+```
+
+The packaged hooks use sh, dirname, Git, the resolver, the installed CLI and
+whatever the project check runs. A broken pin blocks pushes. Test with
+`echo '{}' | sh scripts/stop.sh` from the project root and inspect the response.
+Unpinned projects retain the shell hooks. The package does not remove all
+interpreter requirements. The land and upkeep scripts still call Perl, as does
+verification of ticket forms when upkeep is installed. Kit tests still need
+Go, Perl and jq.
