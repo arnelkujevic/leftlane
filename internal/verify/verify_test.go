@@ -186,7 +186,7 @@ esac
 		runGit(t, proj, "remote", "set-url", "origin", "https://github.com/nobody/refunds.git")
 	}
 
-	env := append(os.Environ(), "PATH="+proj+":"+os.Getenv("PATH"), "HUB="+proj)
+	env := setEnv(setEnv(os.Environ(), "PATH", proj+":"+os.Getenv("PATH")), "HUB", proj)
 
 	runPair := func(name string, wantExit int, wantSub string, compareShell bool) {
 		t.Helper()
@@ -421,9 +421,9 @@ func TestProjectParityNoWritesAndTimings(t *testing.T) {
 
 	goTDir := t.TempDir()
 	shTDir := t.TempDir()
-	baseEnv := append(os.Environ(), "PATH="+toolDir+":"+os.Getenv("PATH"), "HANG=1")
-	goEnv := append(append([]string{}, baseEnv...), "LEFTLANE_TIMINGS="+goTDir, "SECRET_PROBE=do-not-log-999")
-	shEnv := append(append([]string{}, baseEnv...), "LEFTLANE_TIMINGS="+shTDir, "SECRET_PROBE=do-not-log-999")
+	baseEnv := setEnv(setEnv(os.Environ(), "PATH", toolDir+":"+os.Getenv("PATH")), "HANG", "1")
+	goEnv := setEnv(setEnv(baseEnv, "LEFTLANE_TIMINGS", goTDir), "SECRET_PROBE", "do-not-log-999")
+	shEnv := setEnv(setEnv(baseEnv, "LEFTLANE_TIMINGS", shTDir), "SECRET_PROBE", "do-not-log-999")
 
 	var goOut, goErr bytes.Buffer
 	gt0 := time.Now()

@@ -157,9 +157,25 @@ func (s *session) recordPhase(name string, start time.Time, status int) {
 	_ = f.Close()
 }
 
+func resolveInEnv(name string, env []string) string {
+	if strings.ContainsRune(name, os.PathSeparator) {
+		return name
+	}
+	for _, dir := range filepath.SplitList(getEnv(env, "PATH")) {
+		if dir == "" {
+			continue
+		}
+		p := filepath.Join(dir, name)
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+			return p
+		}
+	}
+	return name
+}
+
 func (s *session) api(args ...string) ([]byte, []byte, int) {
 	var stdout, stderr bytes.Buffer
-	cmdArgs := append([]string{"gh", "api"}, args...)
+	cmdArgs := append([]string{resolveInEnv("gh", s.env), "api"}, args...)
 	code := limit.Run(30, cmdArgs, limit.Options{
 		Stdout: &stdout,
 		Stderr: &stderr,
@@ -183,7 +199,8 @@ func (s *session) runLimited(dir string, seconds int, args ...string) int {
 		return 1
 	}
 	defer f.Close()
-	return limit.Run(seconds, args, limit.Options{
+	resolved := append([]string{resolveInEnv(args[0], s.env)}, args[1:]...)
+	return limit.Run(seconds, resolved, limit.Options{
 		Dir:    dir,
 		Stdin:  bytes.NewReader(nil),
 		Stdout: f,
@@ -194,7 +211,8 @@ func (s *session) runLimited(dir string, seconds int, args ...string) int {
 
 func (s *session) runOut(dir string, args ...string) (string, int) {
 	var buf bytes.Buffer
-	code := limit.Run(30, args, limit.Options{
+	resolved := append([]string{resolveInEnv(args[0], s.env)}, args[1:]...)
+	code := limit.Run(30, resolved, limit.Options{
 		Dir:    dir,
 		Stdin:  bytes.NewReader(nil),
 		Stdout: &buf,
@@ -206,7 +224,8 @@ func (s *session) runOut(dir string, args ...string) (string, int) {
 
 func (s *session) runRaw(dir string, args ...string) ([]byte, int) {
 	var buf bytes.Buffer
-	code := limit.Run(30, args, limit.Options{
+	resolved := append([]string{resolveInEnv(args[0], s.env)}, args[1:]...)
+	code := limit.Run(30, resolved, limit.Options{
 		Dir:    dir,
 		Stdin:  bytes.NewReader(nil),
 		Stdout: &buf,
