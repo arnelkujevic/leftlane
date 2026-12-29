@@ -11,7 +11,7 @@ Choose a client by the controls you need. The table covers the tested CLI and op
 | Claude Code | yes | yes | yes | yes | yes |
 | Codex | yes | yes | yes | yes | yes |
 | Gemini CLI | yes | yes | not tested | not tested | unsupported by client |
-| opencode (v2) | yes | no | yes | no sandbox | yes |
+| opencode (2.7.0) | yes | [with plugin](setup.md) | yes | no sandbox | yes |
 | Grok Build | yes | yes | `--always-approve` only | no sandbox | yes |
 
 ### One-time client setup
@@ -20,7 +20,7 @@ Choose a client by the controls you need. The table covers the tested CLI and op
 - **Codex**: trust the folder and approve hooks via `/hooks` (hooks are silently skipped until approved). Codex prefix rules inspect only command prefixes, so they do not catch `git push origin main --force` or `gh api <path> -X PUT`.
 - **Gemini CLI**: trust the folder and launch with `--sandbox`. Project-level command deny rules are not supported.
 - **Grok Build**: reuses `.claude/settings.json`. Pass `--always-approve` for unattended runs.
-- **opencode (v2)**: run with `opencode run --standalone` so it reads project config (`opencode.json`). Refuses `git push --force` and `git reset --hard`, but has no stop retry hook or built-in sandbox; push hooks and GitHub CI still apply, and `verify.sh` flags the gap as `your turn`. (opencode v1 is no longer supported.)
+- **opencode (v2)**: run with `opencode run --standalone` so it reads project config (`opencode.json`). Refuses `git push --force` and `git reset --hard`, but has no built-in sandbox. The optional [retry plugin](opencode-stop.js) uses `experimental.idle` and `session.synthetic`. Install the push hook separately. (opencode v1 is no longer supported.)
 
 Unlisted clients still encounter `.githooks/pre-push` and GitHub CI, and most load `AGENTS.md`.
 
