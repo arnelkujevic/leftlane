@@ -172,3 +172,29 @@ func Render(write bool, out io.Writer) error {
 	}
 	return nil
 }
+
+// HookConfig exposes the subset of policy.json used by stop and pre-push hooks.
+type HookConfig struct {
+	Files       []string
+	Directories []string
+	Key         string
+	StopSeconds int
+}
+
+// LoadHookConfig reads and validates scripts/policy.json from path.
+func LoadHookConfig(path string) (HookConfig, error) {
+	data, err := read(path)
+	if err != nil {
+		return HookConfig{}, err
+	}
+	p, err := parse(data)
+	if err != nil {
+		return HookConfig{}, err
+	}
+	return HookConfig{
+		Files:       slices.Clone(p.Files),
+		Directories: slices.Clone(p.Directories),
+		Key:         p.Key,
+		StopSeconds: p.Seconds.Stop,
+	}, nil
+}
