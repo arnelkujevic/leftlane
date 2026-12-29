@@ -111,6 +111,21 @@ external_refs() {
   echo "Fix: remove external URLs from agent-facing and ecosystem docs."
   return 1
 }
+go_cli() {
+  [ -f go.mod ] || return 0
+  command -v go >/dev/null || { echo "Fix: install Go to run Leftlane's own CLI tests and build."; return 1; }
+  GOPROXY=off go test ./... || return 1
+  GOPROXY=off CGO_ENABLED=0 go build -trimpath -o "$out/leftlane" ./cmd/leftlane || return 1
+  want=$(cat VERSION) || return 1
+  got=$(cd "$out" && ./leftlane version) || return 1
+  [ "$got" = "$want" ] || { echo "leftlane version printed '$got', expected '$want'"; return 1; }
+  mkdir -p "$out/go-probe" || return 1
+  if (cd "$out/go-probe" && ../leftlane bogus >/dev/null 2>"$out/go-err"); then
+    echo "leftlane bogus exited 0"; return 1
+  fi
+  grep -q 'usage:' "$out/go-err" || { echo "leftlane bogus did not print usage"; return 1; }
+  [ -z "$(ls -A "$out/go-probe")" ] || { echo "leftlane bogus created side effects"; return 1; }
+}
 step syntax syntax || red="$red syntax"
 step "files with a key in them" keys || red="$red keys"
 step links links || red="$red links"
@@ -119,5 +134,6 @@ step portability portable || red="$red portable"
 step templates templates || red="$red templates"
 step parity parity || red="$red parity"
 step "external references" external_refs || red="$red external_refs"
+step go go_cli || red="$red go"
 step tests tests || red="$red tests"
 [ -z "$red" ] && echo green || { echo "red:$red"; exit 1; }
