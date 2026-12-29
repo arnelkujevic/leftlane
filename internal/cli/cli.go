@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/arnelkujevic/leftlane/internal/check"
+	"github.com/arnelkujevic/leftlane/internal/hooks"
 	"github.com/arnelkujevic/leftlane/internal/limit"
 	"github.com/arnelkujevic/leftlane/internal/policy"
 	"github.com/arnelkujevic/leftlane/internal/snapshot"
@@ -15,7 +16,7 @@ import (
 // Version matches the repository VERSION file.
 var Version = "0.3.0"
 
-const usage = "usage: leftlane <version|help|dist|setup|update|policy --check|--write|goals [dir]|snapshot --kit DIR [--print] PROJECT|limit <seconds> <command> [argument ...]>\n"
+const usage = "usage: leftlane <version|help|dist|setup|update|policy --check|--write|goals [dir]|stop|pre-push [remote]|snapshot --kit DIR [--print] PROJECT|limit <seconds> <command> [argument ...]>\n"
 
 // Run executes the Leftlane CLI with args, writing output to stdout/stderr.
 // It returns 0 on success, 1 on runtime/missing-proof failure, and 2 on invalid usage, with no side effects on usage errors.
@@ -35,6 +36,22 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
+	case "stop":
+		if len(args) != 1 {
+			fmt.Fprintf(stderr, "stop takes no arguments\n%s", usage)
+			return 2
+		}
+		return hooks.RunStop(hooks.StopOptions{Stdin: os.Stdin, Stdout: stdout, Stderr: stderr})
+	case "pre-push":
+		if len(args) > 2 {
+			fmt.Fprintf(stderr, "pre-push accepts at most one remote\n%s", usage)
+			return 2
+		}
+		remote := "origin"
+		if len(args) == 2 {
+			remote = args[1]
+		}
+		return hooks.RunPrePush(hooks.PrePushOptions{Remote: remote, Stdin: os.Stdin, Stderr: stderr})
 	case "check":
 		if len(args) != 2 {
 			fmt.Fprintln(stderr, "run sh scripts/check.sh from the kit")
