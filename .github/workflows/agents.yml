@@ -3,7 +3,7 @@
 name: agents
 on:
   pull_request:
-    paths: [docs/opencode-stop.js, tests/agents.test.*, scripts/stop.sh, scripts/limit, .claude/**, .codex/**, .gemini/**, opencode.json, .github/workflows/agents.yml]
+    paths: [go.mod, cmd/**, internal/**, docs/opencode-stop.js, tests/agents.test.*, scripts/stop.sh, scripts/limit, .claude/**, .codex/**, .gemini/**, opencode.json, .github/workflows/agents.yml]
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:
@@ -15,6 +15,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
       # Ubuntu's AppArmor stops the sandbox of Claude Code, also with a profile of its own for bubblewrap
       - run: |
           sudo apt-get install -y -q bubblewrap socat
@@ -22,3 +26,4 @@ jobs:
           for p in /etc/apparmor.d/bwrap*; do [ ! -f "$p" ] || sudo apparmor_parser -R "$p"; done
       - run: npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli @xai-official/grok @opencode/cli@2
       - run: STRICT=1 sh tests/agents.test.sh
+      - run: PACKAGED_HOOKS=0 STRICT=1 sh tests/agents.test.sh
