@@ -46,7 +46,7 @@ sh scripts/upkeep.sh runs
 ```
 
 - **Scope.** The writer works in a separate Git worktree. Strict mode blocks publication when the final diff violates the ticket's `Do not touch` paths.
-- **Cost.** The example gives agent calls a shared 15 minutes. Provider charges and subscription quotas are separate. A failed writer can lose uncommitted edits.
+- **Cost.** The example gives agent calls a shared 15 minutes. Provider charges and subscription quotas are separate. Failed or interrupted ticket runs save eligible pre-commit edits locally (not across host filesystem loss).
 - **Review.** By default the same agent command runs the second look when enabled. Configure a [separate reviewer](docs/operate.md#separate-review-command) if needed. A worktree shares the host's permissions.
 - **Merge.** Check the draft, CI and required approvals. `upkeep.sh` never merges. A maintainer can start [sequential merging](docs/architecture.md#merging-reviewed-pull-requests) separately.
 

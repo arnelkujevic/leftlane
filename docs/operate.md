@@ -20,7 +20,7 @@ Set `AGENT_BUDGET_SECONDS` to a positive integer to share a time allowance acros
 
 If the worker stops, confirm the process has ended. Record the ticket, base and last verified commit. Inspect `git worktree list`, `git status --short` in any surviving worktree and `sh scripts/upkeep.sh runs`. Check remote branches and PRs before authorizing a retry.
 
-- **Before publication.** The writer's temporary worktree can be removed on failure. Saved logs in `.git/upkeep-last/` may contain private data and do not restore uncommitted edits. Preserve surviving work locally before cleanup. Recheck the diff and run the gates after resuming.
+- **Before publication.** For ticket runs, eligible dirty edits from a failed, timed-out or interrupted writer are snapshotted locally under `.git/upkeep-wip-<id>` and `.git/upkeep-wip-<id>.d/` (or retained in `.git/upkeep-work-<id>` on `SIGKILL` or a failed save) without auto-staging or pushing. Saved logs in `.git/upkeep-last/` may contain private data. Recovery stops for reconciliation on ambiguous state, changed base, secret-named files, `STRICT_PATHS=1` violations or exhausted budget, and does not survive loss of the host filesystem.
 - **During publication.** Follow [interrupted ticket publication](#interrupted-ticket-publication) when a publication receipt exists. A receipt can help reconcile a push or draft. It does not record every edit.
 - **During review.** A passing change may have a failed or incomplete review. Pause the queue and obtain a fresh review for the current commit before merging.
 
