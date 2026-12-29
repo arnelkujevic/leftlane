@@ -65,6 +65,10 @@ probe_review() (
   echo synthetic | cmp -s - "$dir/private" || exit 1
 )
 preflight() {
+  if [ -n "${UPKEEP_CLI:-}" ]; then
+    "$UPKEEP_CLI" runner preflight
+    return $?
+  fi
   probe_review
   case $? in
     0) echo pass ;;
@@ -239,6 +243,10 @@ split_epic() {
   return 1
 }
 has_important() {
+  if [ -n "${UPKEEP_CLI:-}" ]; then
+    "$UPKEEP_CLI" runner has-important "$1"
+    return $?
+  fi
   perl -0777 -ne '
     if (/\b(\d+)[ \t]+Important\b/i) { exit($1 > 0 ? 0 : 1); }
     if (/^\W*\d+\s+findings?\s*\(([^)]*)\)/m && $1 !~ /Important/i && $1 =~ /\d+ (?:Nit|Pre-existing)/i) { exit 1; }
@@ -246,6 +254,10 @@ has_important() {
   ' "$1"
 }
 important_findings() {
+  if [ -n "${UPKEEP_CLI:-}" ]; then
+    "$UPKEEP_CLI" runner important-findings "$1"
+    return $?
+  fi
   perl -0777 -ne '
     s/\A\s*## Second look\s*\n//;
     s/\A\s+|\s+\z//g;
