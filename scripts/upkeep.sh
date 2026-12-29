@@ -28,6 +28,17 @@ EOF
   exit 2
 }
 job=$1 requested=''
+if [ -n "${UPKEEP_CLI:-}" ]; then
+  case $UPKEEP_CLI in /*) ;; *) echo "UPKEEP_CLI needs an absolute path" >&2; exit 2 ;; esac
+  [ -f "$UPKEEP_CLI" ] && [ -x "$UPKEEP_CLI" ] || { echo "UPKEEP_CLI missing or not executable" >&2; exit 2; }
+  run_limit() { "$UPKEEP_CLI" limit "$@"; }
+  now() { "$UPKEEP_CLI" upkeep time; }
+  millis() { "$UPKEEP_CLI" upkeep time ms; }
+else
+  run_limit() { perl "$here/limit" "$@"; }
+  now() { perl -e 'print time'; }
+  millis() { perl -MTime::HiRes=time -e 'printf "%.0f", time * 1000'; }
+fi
 # The trusted wrapper runs each operation under its control or review policy.
 # Only an explicit policy denial (10) counts. A broken runner proves nothing.
 probe_review() (
@@ -41,7 +52,7 @@ probe_review() (
   file=$dir/writer/file
   echo original >"$file" || exit 2
   probe() {
-    (cd "$dir/writer" && perl "$here/limit" 10 "$REVIEW_AGENT" --probe "$@") </dev/null >"$dir/result" 2>/dev/null
+    (cd "$dir/writer" && run_limit 10 "$REVIEW_AGENT" --probe "$@") </dev/null >"$dir/result" 2>/dev/null
   }
   probe control private "$dir/private" && cmp -s "$dir/result" "$dir/private" || exit 2
   probe control write "$file" && [ "$(cat "$file")" = touched ] || exit 2
@@ -84,6 +95,7 @@ git_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd) || exit 2
 runs=$git_dir/upkeep-runs.tsv
 if [ "$job" = runs ]; then
   [ "$#" = 1 ] || usage
+  [ -z "${UPKEEP_CLI:-}" ] || exec "$UPKEEP_CLI" runner runs "$runs"
   exec perl -MFcntl=:flock -e '
     my ($opened, $found, $kept) = (0, 0, 0);
     my @seconds;
@@ -107,12 +119,16 @@ if [ "$job" = runs ]; then
     print "$n runs, $opened opened, $found Important found, $kept repairs kept, median $median seconds\n";
   ' "$runs"
 fi
-now() { perl -e 'print time'; }
-started=$(now)
+started=$(now) || exit 2
 first='' look_start='' look_end='' important=off kept=none outcome=failed
 record_run() {
   [ -n "$first" ] || return
   [ "$1" = 0 ] || [ "$outcome" = red ] || outcome=failed
+  if [ -n "${UPKEEP_CLI:-}" ]; then
+    "$UPKEEP_CLI" upkeep record "$runs" "$job" "$issue$red" "$outcome" "$started" "$first" "$first_end" "$look_start" "$look_end" "$important" "$kept" ||
+      echo "could not write $runs" >&2
+    return
+  fi
   perl -MFcntl=:flock -MPOSIX=strftime -e '
     my ($file, $job, $number, $result, $start, $first, $end, $look, $done, $important, $kept) = @ARGV;
     my $now = time;
@@ -136,7 +152,11 @@ if [ "$#" -gt 1 ]; then
 fi
 each=${LIMIT:-3600} budget=$AGENT_BUDGET_SECONDS spent=0
 if [ -n "$budget" ]; then
-  budget=$(echo "$budget" | perl -ne 'print $1 if /\A0*([1-9]\d{0,8})\n\z/')
+  if [ -n "${UPKEEP_CLI:-}" ]; then
+    budget=$("$UPKEEP_CLI" upkeep budget "$budget") || exit 2
+  else
+    budget=$(echo "$budget" | perl -ne 'print $1 if /\A0*([1-9]\d{0,8})\n\z/')
+  fi
   [ -n "$budget" ] || { echo "AGENT_BUDGET_SECONDS has to be a whole number of seconds above 0" >&2; exit 2; }
   [ "$budget" -ge "$each" ] || each=$budget
 fi
@@ -144,15 +164,16 @@ used_up="The time for all agents of this job (AGENT_BUDGET_SECONDS=$budget) was 
 # A launcher may itself exit 125. Only the budget calculation can report exhaustion.
 run_agent() {
   out_of_time=''
-  [ -n "$budget" ] || { perl "$here/limit" "${LIMIT:-3600}" sh "$here/agent" "$1"; return; }
+  [ -n "$budget" ] || { run_limit "${LIMIT:-3600}" sh "$here/agent" "$1"; return; }
   left=$((budget - spent / 1000)) alone=${LIMIT:-3600}
   [ "$((spent % 1000))" = 0 ] || left=$((left - 1))
   [ "$left" -gt 0 ] || { out_of_time=yes; return 125; }
   [ "$left" -ge "$alone" ] || alone=$left
-  began=$(perl -MTime::HiRes=time -e 'printf "%.0f", time * 1000')
-  perl "$here/limit" "$alone" sh "$here/agent" "$1"
+  began=$(millis) || return 2
+  run_limit "$alone" sh "$here/agent" "$1"
   code=$?
-  spent=$((spent + $(perl -MTime::HiRes=time -e 'printf "%.0f", time * 1000') - began))
+  ended=$(millis) || return 2
+  spent=$((spent + ended - began))
   [ "$code" != 124 ] || [ "$alone" != "$left" ] || { out_of_time=yes; return 125; }
   return $code
 }
@@ -210,7 +231,7 @@ run_checks() {
       cat "$tmp/check"; save; return 1
     fi
     # The check of a project must not see the settings of this script
-    if ! (seconds=${CHECK_LIMIT:-600}; unset AGENT REVIEW_AGENT REVIEW_ISOLATION DRY LIMIT AGENT_BUDGET_SECONDS; perl "$here/limit" "$seconds" sh scripts/$s.sh) >"$tmp/check" 2>&1 </dev/null; then
+    if ! (seconds=${CHECK_LIMIT:-600}; unset AGENT REVIEW_AGENT REVIEW_ISOLATION DRY LIMIT AGENT_BUDGET_SECONDS; run_limit "$seconds" sh scripts/$s.sh) >"$tmp/check" 2>&1 </dev/null; then
       echo "scripts/$s.sh is red:"; tail -n 15 "$tmp/check"; save; return 1
     fi
     ran="$ran${ran:+ and }scripts/$s.sh"
@@ -668,6 +689,7 @@ check_paths() {
 The ticket says not to touch this, but it changed: $touched"
 }
 wip_list_paths() {
+  if [ -n "${UPKEEP_CLI:-}" ]; then "$UPKEEP_CLI" upkeep status "$1" "${2:-all}"; return; fi
   _mode=${2:-all}
   git -c core.quotePath=false -C "$1" status --porcelain=v1 -z --untracked-files=all |
     MODE="$_mode" perl -0ne '
@@ -686,6 +708,7 @@ wip_list_paths() {
     '
 }
 wip_count() {
+  if [ -n "${UPKEEP_CLI:-}" ]; then "$UPKEEP_CLI" upkeep status "$1" count; return; fi
   git -c core.quotePath=false -C "$1" status --porcelain=v1 -z --untracked-files=all |
     perl -0ne '
       next unless length $_ >= 4;
@@ -696,6 +719,7 @@ wip_count() {
 }
 wip_patch_paths() {
   [ -s "$1" ] || return 0
+  if [ -n "${UPKEEP_CLI:-}" ]; then "$UPKEEP_CLI" upkeep patch-paths "$wip_base" "$1" "${2:-all}"; return; fi
   MODE=${2:-all} perl -ne '
     sub flush {
       return unless defined $a;
@@ -823,10 +847,11 @@ wip_prepare() {
         rm -rf "$wip" "$wip_dir"
         wip_keep_work=0 wip_keep_receipt=0
       else
-        bad=$(wip_list_paths "$wip_work" nondeleted | tr '\0' '\n' | secret_names)
+        wip_list_paths "$wip_work" nondeleted >"$tmp/recovery-paths" || wip_stop "cannot inspect recovery worktree"
+        bad=$(cat "$tmp/recovery-paths" | tr '\0' '\n' | secret_names)
         [ -z "$bad" ] || { echo "refused secret-named file in recovery: $bad" >&2; exit 1; }
         if [ "$STRICT_PATHS" = 1 ] && [ -s "$tmp/issue-body" ]; then
-          { wip_list_paths "$wip_work"; git -C "$wip_work" diff --no-renames --name-only -z "$wip_base" HEAD; } >"$tmp/changed-paths" || exit 1
+          { wip_list_paths "$wip_work" && git -C "$wip_work" diff --no-renames --name-only -z "$wip_base" HEAD; } >"$tmp/changed-paths" || exit 1
           touched=$(match_protected_paths <"$tmp/changed-paths") || exit 1
           [ -z "$touched" ] || { printf 'Refused changes to Do not touch paths: %s\n' "$touched" >&2; exit 1; }
         fi
@@ -847,10 +872,11 @@ wip_prepare() {
       [ ! -e "$wip_dir/untracked.tar" ] || { [ -f "$wip_dir/untracked.tar" ] && [ ! -L "$wip_dir/untracked.tar" ]; } || wip_stop "ambiguous recovery state: invalid archive"
       wip_parse || wip_stop "ambiguous recovery state: invalid receipt"
       [ "$wip_base" = "$cur_base" ] || wip_stop "recovery base changed from $wip_base to $cur_base"
-      bad=$({ wip_patch_paths "$wip_dir/tracked.patch" nondeleted; cat "$wip_dir/untracked.list"; } | tr '\0' '\n' | secret_names)
+      wip_patch_paths "$wip_dir/tracked.patch" nondeleted >"$tmp/recovery-paths" || wip_stop "cannot inspect recovery patch"
+      bad=$(cat "$tmp/recovery-paths" "$wip_dir/untracked.list" | tr '\0' '\n' | secret_names)
       [ -z "$bad" ] || { echo "refused secret-named file in recovery: $bad" >&2; exit 1; }
       if [ "$STRICT_PATHS" = 1 ] && [ -s "$tmp/issue-body" ]; then
-        { wip_patch_paths "$wip_dir/tracked.patch"; cat "$wip_dir/untracked.list"; } >"$tmp/changed-paths" || exit 1
+        { wip_patch_paths "$wip_dir/tracked.patch" && cat "$wip_dir/untracked.list"; } >"$tmp/changed-paths" || exit 1
         touched=$(match_protected_paths <"$tmp/changed-paths") || exit 1
         [ -z "$touched" ] || { printf 'Refused changes to Do not touch paths: %s\n' "$touched" >&2; exit 1; }
       fi
@@ -974,7 +1000,7 @@ if [ -n "$red" ]; then
     {
       [ ! -s "$tmp/review-body" ] || { cat "$tmp/review-body"; echo; }
       cat "$tmp/review-comments"
-    } | perl -e 'read(STDIN, my $buf, 8000); print $buf' >"$tmp/review"
+    } | head -c 8000 >"$tmp/review"
     prompt="The owner reviewed your pull request below. Do what the review asks, with the smallest change. Do not skip a test or weaken the check. If only its author can help, change nothing and answer with one line that starts with \`Question:\`.
 
 $(cat "$tmp/review")
@@ -1149,7 +1175,16 @@ wip_keep_work=0 wip_keep_receipt=0
 git add -A
 check_secrets
 if ! git diff --cached --quiet; then
-  if [ -n "$issue" ]; then
+  if [ -n "${UPKEEP_CLI:-}" ]; then
+    if [ -n "$issue" ]; then
+      msg=$(printf '%s' "$title" | "$UPKEEP_CLI" upkeep subject ticket) || exit 2
+    else
+      mode=job; [ -z "$red" ] || mode=red
+      msg=$("$UPKEEP_CLI" upkeep subject "$mode" <"$tmp/answer") || exit 2
+      if [ -z "$msg" ]; then msg=$title
+      elif [ -n "$red" ]; then msg="$title: $msg"; fi
+    fi
+  elif [ -n "$issue" ]; then
     msg=$(printf '%s' "$title" | perl -CS -ne 'print substr($_, 0, 72)')
   else
     msg=$(RED="$red" perl -CS -ne '
@@ -1177,9 +1212,13 @@ if [ "$(git rev-parse HEAD)" = "$from" ]; then
     outcome=question
     gh issue comment "$issue" --body "$question"
   elif [ -n "$issue" ] && grep -q '^Task: ' "$tmp/answer"; then
-    T=$tmp/task perl -ne 'if (s/^Task: +//) { $n++; open F, ">", sprintf "%s-%03d", $ENV{T}, $n or die } print F $_ if $n' "$tmp/answer"
-    for t in "$tmp"/task-*; do perl -0777 -ne 'exit !(/^### Done when[^\n]*\n(.*?)(?=^### |\z)/ms && $1 =~ /\S/)' "$t" || { echo "a task without \"Done when\", nothing was created: $(head -n 1 "$t")"; save; exit 1; }; done
-    rm -rf "$split.new"; mkdir "$split.new" && cp "$tmp"/task-* "$split.new" && mv "$split.new" "$split" || exit 1
+    if [ -n "${UPKEEP_CLI:-}" ]; then
+      "$UPKEEP_CLI" upkeep split-parse --dir "$split" <"$tmp/answer" >/dev/null || { save; exit 1; }
+    else
+      T=$tmp/task perl -ne 'if (s/^Task: +//) { $n++; open F, ">", sprintf "%s-%03d", $ENV{T}, $n or die } print F $_ if $n' "$tmp/answer"
+      for t in "$tmp"/task-*; do perl -0777 -ne 'exit !(/^### Done when[^\n]*\n(.*?)(?=^### |\z)/ms && $1 =~ /\S/)' "$t" || { echo "a task without \"Done when\", nothing was created: $(head -n 1 "$t")"; save; exit 1; }; done
+      rm -rf "$split.new"; mkdir "$split.new" && cp "$tmp"/task-* "$split.new" && mv "$split.new" "$split" || exit 1
+    fi
     outcome=split
     split_epic || { save; exit 1; }
   elif [ -n "$red" ]; then # as a question, so that the next run does not try the same again
@@ -1207,7 +1246,11 @@ if [ -n "$review" ]; then
     elif [ "$f" = intent-body ] && [ -n "$issue" ]; then
       [ ! -s "$tmp/$f" ] || { echo; cat "$tmp/$f"; }
     else
-      [ ! -s "$tmp/$f" ] || { echo; perl -0777 -ne 'print length > 4000 ? substr($_, 0, 4000) . "\n[truncated]\n" : $_' "$tmp/$f"; }
+      if [ -n "${UPKEEP_CLI:-}" ]; then
+        [ ! -s "$tmp/$f" ] || { echo; "$UPKEEP_CLI" upkeep excerpt <"$tmp/$f"; }
+      else
+        [ ! -s "$tmp/$f" ] || { echo; perl -0777 -ne 'print length > 4000 ? substr($_, 0, 4000) . "\n[truncated]\n" : $_' "$tmp/$f"; }
+      fi
     fi
   done)
   earlier=''
@@ -1288,7 +1331,7 @@ if [ -s "$tmp/tests" ]; then
     while IFS= read -r f; do
       mkdir -p "$tmp/base/$(dirname "$f")" && cp -p "$work/$f" "$tmp/base/$f" || exit 2
     done <"$tmp/tests"
-    if (cd "$tmp/base" && seconds=${CHECK_LIMIT:-600} && unset AGENT REVIEW_AGENT REVIEW_ISOLATION DRY LIMIT AGENT_BUDGET_SECONDS && perl "$here/limit" "$seconds" sh scripts/check.sh) >/dev/null 2>&1 </dev/null; then
+    if (cd "$tmp/base" && seconds=${CHECK_LIMIT:-600} && unset AGENT REVIEW_AGENT REVIEW_ISOLATION DRY LIMIT AGENT_BUDGET_SECONDS && run_limit "$seconds" sh scripts/check.sh) >/dev/null 2>&1 </dev/null; then
       base_test_state="passed on base (warning: did not fail before the change)"
       base_warn="
 

@@ -64,7 +64,7 @@ func run(names []string, seconds int, cli, dir, timing string, out io.Writer) er
 				env = append(env, "LEFTLANE_TIMINGS="+timing)
 			}
 			args := []string{"sh", "tests/" + name + ".test.sh"}
-			if name == "policy" {
+			if name == "policy" || name == "upkeep" {
 				args = append(args, cli)
 			}
 			r := &results[i]

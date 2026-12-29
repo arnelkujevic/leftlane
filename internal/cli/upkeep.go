@@ -14,6 +14,12 @@ func runUpkeep(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "time", "budget", "record", "status", "patch-paths", "subject", "excerpt":
+		if err := work(args, stdout); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return 0
 	case "prioritize-prs":
 		var owner string
 		for i := 1; i < len(args); i++ {
