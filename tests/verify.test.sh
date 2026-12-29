@@ -130,6 +130,10 @@ for f in stop.sh limit agent land.sh upkeep.sh; do cp -p "$here/scripts/$f" scri
 mkdir -p .github/ISSUE_TEMPLATE; for f in task bug epic; do cp "$here/.github/ISSUE_TEMPLATE/$f.yml" .github/ISSUE_TEMPLATE/; done
 cp "$here/.github/dependabot.yml" "$here/.github/PULL_REQUEST_TEMPLATE.md" .github/
 sh "$here/snapshot.sh" .
+mv .agents/installed "$tmp/expected"
+sh "$here/snapshot.sh" --print . >"$tmp/printed" && cmp -s "$tmp/expected" "$tmp/printed" && [ ! -e .agents/installed ] ||
+  { echo "WRONG printing a snapshot should produce the same list without installing it"; exit 1; }
+mv "$tmp/expected" .agents/installed
 cat >scripts/check.sh <<T
 #!/bin/sh
 run() { $run; }
@@ -215,6 +219,13 @@ deny_pair() {
 
 # These do not get in each other's way, so they share a copy
 mistake "scripts/limit exists" 'git rm -q scripts/limit'
+mistake "snapshot: cannot rebuild" '
+  echo "# local edit" >>scripts/agent
+  mkdir "$tmp/failed-kit"
+  cp -R "$here/verify.sh" "$here/VERSION" "$here/scripts" "$here/.codex" "$here/opencode.json" "$tmp/failed-kit/"
+  here=$tmp/failed-kit
+  printf "echo partial\nexit 1\n" >"$here/snapshot.sh"'
+mistake "snapshot: does not match what was installed" 'echo "bogus scripts/unknown" >>.agents/installed'
 mistake "scripts and hooks keep LF, also on Windows" 'change /limit/d .gitattributes'
 mistake "snapshot: does not match what was installed: scripts/stop.sh .gemini/settings.json|Claude: deny rules missing: Bash(git commit -na*)|opencode: work that cannot|Codex: work that cannot" '
   deny_pair "git commit -na*"

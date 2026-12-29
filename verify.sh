@@ -86,16 +86,18 @@ part ".env.example is not ignored" "! git check-ignore -q --no-index .env.exampl
 part "scripts and hooks keep LF, also on Windows" "! git check-attr eol -- scripts/check.sh scripts/try.sh scripts/stop.sh scripts/limit scripts/agent scripts/land.sh scripts/upkeep.sh .githooks/pre-push | grep -v ': lf$'"
 part "no .env file is in git" "! git ls-files | grep -E '(^|/)\.env(\..*)?$' | grep -qv '\.example$'"
 
-# What was installed, for a later update. Written again from here, each line has to be in it
+# Compare the committed list with the kit before using any paths from it.
 if [ ! -s .agents/installed ]; then fail "snapshot: .agents/installed is missing. sh $here/snapshot.sh $project"
 elif [ "$(head -n 1 .agents/installed)" != "Leftlane $(cat "$here/VERSION")" ]; then
   echo "           snapshot: installed was $(head -n 1 .agents/installed), this is $(cat "$here/VERSION"). Not compared"
+elif ! sh "$here/snapshot.sh" --print . >"$tmp/installed" 2>"$tmp/out"; then
+  fail "snapshot: cannot rebuild the list. Check the kit and run sh $here/snapshot.sh --print $project" "$tmp/out"
+elif ! cmp -s "$tmp/installed" .agents/installed; then
+  wrong=$(grep -vxFf .agents/installed "$tmp/installed" | cut -d' ' -f2- | paste -sd ' ' -)
+  fail "snapshot: does not match what was installed: ${wrong:-unexpected entries or order}"
 else
-  cp .agents/installed "$tmp/installed"; sh "$here/snapshot.sh" . 2>"$tmp/out"
-  wrong=$(grep -vxFf "$tmp/installed" .agents/installed | cut -d' ' -f2- | paste -sd ' ' -); cp "$tmp/installed" .agents/installed
-  own=$(sed 1d .agents/installed | while read -r hash f; do [ "$(git hash-object --no-filters "$f" 2>/dev/null)" = "$hash" ] || printf ' %s' "$f"; done)
-  if [ -n "$wrong" ]; then fail "snapshot: does not match what was installed: $wrong"
-  else ok "snapshot: $(head -n 1 .agents/installed)${own:+, changed by this project:$own}"; fi
+  own=$(sed 1d "$tmp/installed" | while read -r hash f; do [ "$(git hash-object --no-filters "$f" 2>/dev/null)" = "$hash" ] || printf ' %s' "$f"; done)
+  ok "snapshot: $(head -n 1 .agents/installed)${own:+, changed by this project:$own}"
 fi
 
 w=.github/workflows/check.yml
