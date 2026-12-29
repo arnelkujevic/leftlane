@@ -127,6 +127,16 @@ echo 999999 >.git/upkeep-lock-ticket-6 # as after a run that was ended with kill
 use : ''
 upkeep; want "resumed: the ticket is taken again and becomes a draft, also with the lock of a dead run" 'grep -q "head ticket/6 " "$HUB/created"'
 
+step "5. Complete fixed-budget job and receipts"
+printf 'Ticket 7\nDo it\n' >"$HUB/issues/7"; echo '{"comments":[]}' >"$HUB/issues/7.comments"
+use 'echo budget-check >>work.txt; sleep 3' ''
+AGENT_BUDGET_SECONDS=1 LIMIT=5 sh scripts/upkeep.sh ticket 7 >"$tmp/out" 2>&1; code=$?
+want "exhausted budget stops safely without publishing a draft" '[ $code = 1 ] && grep -q "used up" "$tmp/out" && ! grep -q "head ticket/7 " "$HUB/created" 2>/dev/null'
+rm -rf .git/upkeep-wip-7 .git/upkeep-wip-7.d .git/upkeep-work-7
+sh scripts/upkeep.sh runs >"$tmp/runs.out" 2>&1; rcode=$?
+want "upkeep.sh runs reports local receipt rows and median before cleanup" '[ $rcode = 0 ] && grep -q "^utc	job	number	outcome" "$tmp/runs.out" && grep -q "runs, .* opened, .* Important found, .* repairs kept, median" "$tmp/runs.out"'
+echo "receipt rows: $(wc -l <"$tmp/runs.out" | tr -d ' ')"
+
 echo
 # Each line in a text block of OPERATE.md has to stand in the output above
 awk '/^```text$/ {on = 1; next} /^```/ {on = 0} on && NF' "$guide" >"$tmp/said"

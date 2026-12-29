@@ -200,6 +200,24 @@ required check are always re-queried after every wakeup. On hosts where
 waiting falls back to bounded polling. Listeners run in their own process group
 and are terminated on exit or cancellation.
 
+### Independent review rollout checklist
+
+Read-only diagnosis of `main` (`sh verify.sh --team .` on `281b265`, ruleset `30450477`):
+required CI (`check`), stale-approval dismissal, and zero bypasses are `clear`,
+while `minimum approvals: 0` and `owner coverage: unknown or owner review not required`
+are `blocked`.
+
+Before changing any live ruleset:
+1. Confirm at least one independent eligible owner (separate account, not the PR author) is available.
+2. Add CODEOWNERS covering policy/script/hook/workflow files with that owner.
+3. Update the branch ruleset to require `required_approving_review_count >= 1` and `require_code_owner_review: true`.
+4. Re-run `sh verify.sh --team .` and confirm all five lines report `clear` (zero bypasses).
+5. Run the stale-approval drill on a disposable PR and close it without merging.
+
+Rollback: revert the two ruleset parameters (`required_approving_review_count: 0`,
+`require_code_owner_review: false`) only when no independent reviewer is available
+and record the exception explicitly.
+
 ### External-project pilot protocol
 
 Run one small unseen task on an explicitly approved external project pinned to a clean starting commit. Pre-register:

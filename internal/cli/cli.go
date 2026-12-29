@@ -17,7 +17,7 @@ import (
 // Version matches the repository VERSION file.
 var Version = "0.3.0"
 
-const usage = "usage: leftlane <version|help|dist|setup|update|policy --check|--write|goals [dir]|stop|pre-push [remote]|snapshot --kit DIR [--print] PROJECT|verify --kit DIR [--team] [--tool TOOL] PROJECT [patch ...]|ticket <pack-comments|pending-question|fit-body|match-paths> [flags]|runner <preflight|has-important|important-findings|runs> [arg]|publication <lock|reconcile> [flags]|upkeep <prioritize-prs|split-parse> [flags]|land validate [flags]|limit <seconds> <command> [argument ...]>\n"
+const usage = "usage: leftlane <version|help|dist|setup|update|release --dry-run|policy --check|--write|goals [dir]|stop|pre-push [remote]|snapshot --kit DIR [--print] PROJECT|verify --kit DIR [--team] [--tool TOOL] PROJECT [patch ...]|ticket <pack-comments|pending-question|fit-body|match-paths> [flags]|runner <preflight|has-important|important-findings|runs> [arg]|publication <lock|reconcile> [flags]|upkeep <prioritize-prs|split-parse> [flags]|land validate [flags]|limit <seconds> <command> [argument ...]>\n"
 
 // Run executes the Leftlane CLI with args, writing output to stdout/stderr.
 // It returns 0 on success, 1 on runtime/missing-proof failure, and 2 on invalid usage, with no side effects on usage errors.
@@ -101,6 +101,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runUpkeep(args[1:], stdout, stderr)
 	case "land":
 		return runLand(args[1:], stdout, stderr)
+	case "release":
+		return runRelease(args[1:], stdout, stderr)
 	case "limit":
 		if len(args) < 3 {
 			fmt.Fprintf(stderr, "limit requires seconds and a command\n%s", usage)
