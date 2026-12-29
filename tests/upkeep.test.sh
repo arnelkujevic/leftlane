@@ -831,7 +831,7 @@ git push -q origin --delete ticket/12
 trace_reset
 run 'echo "Question: Net or gross? I would take gross."' ticket 12
 want "author-only question stops after one writer call without publishing" "[ \$code = 0 ] && calls 1 && roles writer && [ ! -s '$CHECK_LOG' ] && [ ! -s '$TRY_LOG' ] && [ ! -f '$HUB/created' ] && ! on ticket/12 && grep -q '^Question: Net or gross?' '$HUB/commented' && recorded 'ticket 12 question off none'"
-perl -pe 'if (/^run_agent "\$prompt"/) { $_ = "(cd \"\$tmp/w\" && perl \"\$here/limit\" \"\${LIMIT:-3600}\" sh \"\$here/agent\" \"Plan this task: \$title\") >/dev/null 2>&1\n" . $_ }' scripts/upkeep.sh >scripts/upkeep-plan.sh
+perl -pe 'if (/^run_agent "\$prompt"/) { $_ = "(cd \"\$work\" && perl \"\$here/limit\" \"\${LIMIT:-3600}\" sh \"\$here/agent\" \"Plan this task: \$title\") >/dev/null 2>&1\n" . $_ }' scripts/upkeep.sh >scripts/upkeep-plan.sh
 trace_reset
 rm -f "$HUB/created" "$HUB/body" "$HUB/commented" "$HUB/prompt"
 export DO="$routine_do"
@@ -985,11 +985,147 @@ out=$(unset AGENT; PATH="$ab" /bin/sh "$here/scripts/agent" "fix it" 2>&1); code
 want "scripts/agent exits 127 when no agent is found" "[ \$code = 127 ] && has 'no agent found'"
 }
 
-for g in g4_budgets g7_repairs g5_tickets g1_cleanup g10_budget g6_reviewer g3_measure g2_recovery g8_roles g9_pr_loops; do
+# Group 11: pre-commit writer recovery, reconciliation, budget/secret/scope guards, failed save, competition, SIGTERM/SIGKILL
+g11_precommit_recovery() {
+(
+bad=0
+export TMPDIR="$tmp"
+git worktree add -q --detach "$tmp/other"
+echo keep >"$tmp/other/local"
+printf 'Restart example\nWrite features locally\n' >"$HUB/issues/89"
+echo '{"comments":[]}' >"$HUB/issues/89.comments"
+wip=.git/upkeep-wip-89
+warc=.git/upkeep-wip-89.d
+wdir=.git/upkeep-work-89
+base=$(git rev-parse trunk)
+
+# 1. Nonzero exit (75) with one new file and one tracked edit; snapshot archive, no extra worktree, no raw contents in receipt
+: >"$HUB/roles"
+run 'echo local-only-work-43218 >started.txt; echo local-only-work-43218 >>unrelated.txt; echo "synthetic quota reached" >&2; exit 75' ticket 89
+want "exit 75 retains pre-commit recovery receipt and archive without push, draft, or leftover worktree" \
+  '[ "$code" = 1 ] && has "agent failed (75)" && has "recovery saved: ticket=89 stage=failed-75" && [ -f "$wip" ] && [ -d "$warc" ] && [ ! -e "$wdir" ] && ! on ticket/89 && [ ! -f "$HUB/created" ]'
+want "recovery receipt stores metadata only (no raw contents or credentials)" \
+  'grep -qx "ticket=89" "$wip" && grep -qx "stage=failed-75" "$wip" && grep -qx "base=$base" "$wip" && grep -qx "files=2" "$wip" && grep -Eq "^elapsed=[0-9]+$" "$wip" && grep -Eq "^spent_ms=[0-9]+$" "$wip" && ! grep -q "local-only-work-43218" "$wip" && ! has "local-only-work-43218"'
+want "unrelated worktree survives and no ticket worktree lingers" \
+  '[ "$(cat "$tmp/other/local")" = keep ] && git worktree list | grep -q /other && [ "$(git worktree list | wc -l)" -eq 2 ]'
+
+# Ambiguous receipt, orphaned archive, changed base -> stop for reconciliation with zero new model calls
+cp "$wip" "$tmp/wip.saved"
+echo 'corrupt=true' >>"$wip"
+rm -f "$HUB/prompt"
+run 'echo should-not-run' ticket 89
+want "corrupt recovery receipt stops for reconciliation with zero model calls" \
+  '[ "$code" = 2 ] && has "invalid receipt" && [ ! -f "$HUB/prompt" ] && [ -d "$warc" ] && [ ! -f "$HUB/created" ]'
+cp "$tmp/wip.saved" "$wip"
+mv "$wip" "$tmp/wip.hidden"
+run 'echo should-not-run' ticket 89
+want "orphaned recovery archive without receipt stops with zero model calls" \
+  '[ "$code" = 2 ] && has "missing receipt or archive" && [ ! -f "$HUB/prompt" ] && [ -d "$warc" ]'
+mv "$tmp/wip.hidden" "$wip"
+
+# Changed base -> stop for reconciliation
+git commit -q --allow-empty -m "move trunk"
+git push -q origin trunk
+run 'echo should-not-run' ticket 89
+want "changed base stops recovery for reconciliation with zero model calls" \
+  '[ "$code" = 2 ] && has "base changed" && [ ! -f "$HUB/prompt" ] && [ -d "$warc" ] && [ -f "$wip" ]'
+git reset -q --hard "$base"
+git push -q --force origin trunk
+[ "$(git rev-parse trunk)" = "$base" ] && [ "$(git -C "$tmp/remote.git" rev-parse trunk)" = "$base" ] || bad=1
+
+# Secret-named file in recovery archive -> refused without extracting, staging, or model calls
+cp -R "$warc" "$tmp/warc.saved"
+printf '.env\0' >>"$warc/untracked.list"
+run 'echo should-not-run' ticket 89
+want "secret-named file in recovery is refused without staging or model calls" \
+  '[ "$code" = 1 ] && has "refused secret-named file in recovery: \.env" && [ ! -f "$HUB/prompt" ] && [ -d "$warc" ] && [ ! -e "$wdir" ]'
+rm -rf "$warc" && mv "$tmp/warc.saved" "$warc"
+
+# Strict path exclusion on recovery -> refused with zero model calls
+printf 'Restart example\n### Do not touch\n- `started.txt`\n' >"$HUB/issues/89"
+export STRICT_PATHS=1
+run 'echo should-not-run' ticket 89
+unset STRICT_PATHS
+want "strict scope exclusion in recovery stops with zero model calls" \
+  '[ "$code" = 1 ] && has "Refused.*started\.txt" && [ ! -f "$HUB/prompt" ] && [ -d "$warc" ] && [ ! -e "$wdir" ]'
+printf 'Restart example\nWrite features locally\n' >"$HUB/issues/89"
+
+# Exhausted budget -> zero new model calls
+sed 's/^spent_ms=.*/spent_ms=10000/' "$tmp/wip.saved" >"$wip"
+export AGENT_BUDGET_SECONDS=10
+run 'echo should-not-run' ticket 89
+unset AGENT_BUDGET_SECONDS
+want "exhausted budget on recovery makes zero new model calls" \
+  '[ "$code" = 1 ] && has "AGENT_BUDGET_SECONDS=10) was used up" && [ ! -f "$HUB/prompt" ] && [ -d "$warc" ] && [ ! -e "$wdir" ]'
+cp "$tmp/wip.saved" "$wip"
+
+# Failed save leaves original receipt, archive, and recoverable work intact
+real_mv=$(command -v mv)
+printf '#!/bin/sh\nfor a in "$@"; do case "$a" in */upkeep-wip-89) echo "disk full" >&2; exit 1 ;; esac; done\nexec "%s" "$@"\n' "$real_mv" >"$tmp/bin/mv"
+chmod +x "$tmp/bin/mv"
+run 'echo should-not-run' ticket 89
+rm "$tmp/bin/mv"
+want "failed receipt save leaves original receipt and recoverable work intact" \
+  '[ "$code" = 1 ] && has "could not save recovery receipt" && [ ! -f "$HUB/prompt" ] && cmp -s "$tmp/wip.saved" "$wip" && [ -d "$warc" ] && [ "$(cat "$wdir/started.txt")" = local-only-work-43218 ] && grep -q local-only-work-43218 "$wdir/unrelated.txt"'
+git worktree remove --force "$wdir"
+
+# Controlled continuation recovers both edits and publishes one draft
+run 'test -f started.txt && echo new >>"$HUB/resume"; grep -q local-only-work-43218 unrelated.txt && echo tracked >>"$HUB/resume"; echo "Recovered work"' ticket 89
+want "controlled continuation recovers both edits into one draft and clears recovery state" \
+  '[ "$code" = 0 ] && has "resuming recovery: ticket=89" && grep -qx new "$HUB/resume" && grep -qx tracked "$HUB/resume" && [ -f "$HUB/created" ] && on ticket/89 && [ "$(git -C "$tmp/remote.git" show ticket/89:started.txt)" = local-only-work-43218 ] && git -C "$tmp/remote.git" show ticket/89:unrelated.txt | grep -q local-only-work-43218 && [ ! -e "$wip" ] && [ ! -e "$warc" ] && [ ! -e "$wdir" ]'
+git push -q origin --delete ticket/89
+rm -f "$HUB/created" "$HUB/body" "$HUB/resume"
+
+# 2. Timeout (LIMIT=1) retains snapshot archive with stage=timeout and no leftover worktree
+export LIMIT=1
+run 'echo timeout-work >tfile.txt; sleep 10' ticket 89
+unset LIMIT
+want "writer timeout retains pre-commit work with stage=timeout" \
+  '[ "$code" = 1 ] && has "recovery saved: ticket=89 stage=timeout" && grep -qx "stage=timeout" "$wip" && [ -d "$warc" ] && [ ! -e "$wdir" ] && tar -xOf "$warc/untracked.tar" tfile.txt | grep -qx timeout-work && ! on ticket/89 && [ ! -f "$HUB/created" ]'
+rm -rf "$wip" "$warc"
+
+# 3. SIGTERM interruption without final message + competing worker while active
+rm -f "$HUB/agent-pid" "$HUB/competitor"
+DO='echo term-work >term.txt; echo $$ >"$HUB/agent-pid"; sleep 30' \
+  sh scripts/upkeep.sh ticket 89 >"$tmp/term.out" 2>&1 &
+bg=$!
+n=0; until [ -s "$HUB/agent-pid" ] && [ -s .git/upkeep-lock-ticket-89 ]; do n=$((n + 1)); [ "$n" -lt 50 ] || break; sleep 0.1; done
+# Competing worker sees lock and does not start another writer
+DO='echo competitor-ran >>"$HUB/competitor"' sh scripts/upkeep.sh ticket 89 >"$tmp/comp.out" 2>&1; comp_rc=$?
+want "competing worker is blocked by lock without starting a second writer" \
+  '[ "$comp_rc" = 1 ] && grep -q "locked by another run" "$tmp/comp.out" && [ ! -f "$HUB/competitor" ]'
+kill -TERM "$bg" 2>/dev/null || true
+wait "$bg" 2>/dev/null; term_rc=$?
+want "SIGTERM without final message retains recovery snapshot with stage=interrupted and no leftover worktree" \
+  '[ "$term_rc" != 0 ] && grep -qx "stage=interrupted" "$wip" && [ -d "$warc" ] && [ ! -e "$wdir" ] && tar -xOf "$warc/untracked.tar" term.txt | grep -qx term-work && ! on ticket/89 && [ ! -f "$HUB/created" ]'
+rm -rf "$wip" "$warc"
+
+# 4. SIGKILL leaves stage=running receipt + live worktree; next run recovers it
+rm -f "$HUB/agent-pid"
+DO='echo kill-work >kill.txt; echo $$ >"$HUB/agent-pid"; sleep 30' \
+  sh scripts/upkeep.sh ticket 89 >"$tmp/kill.out" 2>&1 &
+bg=$!
+n=0; until [ -s "$wdir/kill.txt" ] && [ -f "$wip" ]; do n=$((n + 1)); [ "$n" -lt 50 ] || break; sleep 0.1; done
+kill -9 "$bg" 2>/dev/null || true
+wait "$bg" 2>/dev/null || true
+kill -9 "$(cat "$HUB/agent-pid" 2>/dev/null)" 2>/dev/null || true
+want "SIGKILL leaves recoverable stage=running receipt and worktree" \
+  'grep -qx "stage=running" "$wip" && [ "$(cat "$wdir/kill.txt")" = kill-work ] && ! on ticket/89 && [ ! -f "$HUB/created" ]'
+run 'test -f kill.txt && echo "Recovered after SIGKILL"' ticket 89
+want "restart after SIGKILL recovers the edit into one draft" \
+  '[ "$code" = 0 ] && has "resuming recovery: ticket=89 stage=running" && [ -f "$HUB/created" ] && [ "$(git -C "$tmp/remote.git" show ticket/89:kill.txt)" = kill-work ] && [ ! -e "$wip" ] && [ ! -e "$warc" ] && [ ! -e "$wdir" ]'
+
+git worktree remove --force "$tmp/other"
+rm -f "$HUB/issues/89" "$HUB/issues/89.comments"
+exit "$bad"
+) || bad=1
+}
+
+for g in g4_budgets g7_repairs g5_tickets g1_cleanup g10_budget g6_reviewer g3_measure g2_recovery g8_roles g9_pr_loops g11_precommit_recovery; do
   spawn_group "$g"
 done
 wait
-for g in g1_cleanup g2_recovery g3_measure g4_budgets g5_tickets g6_reviewer g7_repairs g8_roles g9_pr_loops g10_budget; do
+for g in g1_cleanup g2_recovery g3_measure g4_budgets g5_tickets g6_reviewer g7_repairs g8_roles g9_pr_loops g10_budget g11_precommit_recovery; do
   cat "$root/g-$g.log"
   ! grep -qE '^(WRONG|GROUP_FAILED)' "$root/g-$g.log" || bad=1
 done
