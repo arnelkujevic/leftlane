@@ -50,3 +50,13 @@ test "$("$previous" version)" = "$old_version" || exit 1
 ```
 
 Select that previous version and pin again. A failed or interrupted copy cannot replace the old executable. Unpublished `.install-*` files are ignored. If a binary is missing or modified, keep the edited file and reinstall the original verified package in a fresh private directory. For a version or platform mismatch, obtain the matching native build and its trusted checksum before retrying.
+
+## Release candidate dry run
+
+From a clean checkout, stage and verify a reproducible candidate in a temporary directory without creating tags, releases, uploads, or persistent files:
+
+```sh
+go run ./cmd/leftlane release --dry-run
+```
+
+This refuses dirty worktrees, mismatched `VERSION` or revision flags, and tampered checksums, and prints the JSON manifest (`version`, `revision`, `artifact`, `size_bytes`, `sha256`, `go_version`, `dry_run`, `build_ms`). Publication remains a separate operator-authorized step.
