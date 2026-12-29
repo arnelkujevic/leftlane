@@ -20,6 +20,7 @@ case "$1 $2" in
   branch=$(cat "$d/branch"); sha=$(git -C "$REMOTE" rev-parse "$branch")
   case "$*" in
   *--json\ number,url,state,*)
+    [ ! -f "$d/stale" ] || sha=$(git -C "$REMOTE" rev-parse main)
     st=$(cat "$d/state" 2>/dev/null || echo OPEN)
     dr=$(cat "$d/draft" 2>/dev/null || echo false)
     fk=$(cat "$d/fork" 2>/dev/null || echo false)
@@ -163,4 +164,20 @@ want "GitHub does not say how main is: stops too" "[ \$code = 1 ] && has 'cannot
 rm -f "$GH/main-fail"
 echo cancelled >"$GH/main-check"; out=$(sh "$here/scripts/land.sh" 28 2>&1); code=$?; rm "$GH/main-check"
 want "a cancelled check on main is not red: merges" "[ \$code = 0 ] && merged 28"
+if command -v go >/dev/null && [ -f "$here/go.mod" ]; then
+  (cd "$here" && GOPROXY=off go build -trimpath -o "$tmp/cli" ./cmd/leftlane) || exit 1
+  git fetch -q origin; git reset -q --hard origin/main
+  pr 36 approved.txt yes
+  printf '#!/bin/sh\necho perl >>"$GH/hits"\nexit 99\n' >"$tmp/bin/perl"
+  chmod +x "$tmp/bin/perl"
+  export LAND_CLI="$tmp/cli" REQUIRE_APPROVAL=1
+  out=$(sh "$here/scripts/land.sh" 36 2>&1)
+  want "missing approval leaves the branch for retry" "! merged 36 && has 'final check refused merge'"
+  echo APPROVED >"$GH/36/review"; touch "$GH/36/stale"
+  out=$(sh "$here/scripts/land.sh" 36 2>&1)
+  want "a stale final SHA refuses the merge" "! merged 36 && has 'final check refused merge'"
+  rm "$GH/36/stale"
+  out=$(sh "$here/scripts/land.sh" 36 2>&1)
+  want "approved retry merges with the CLI and no Perl" 'merged 36 && [ ! -e "$GH/hits" ]'
+fi
 exit $bad
