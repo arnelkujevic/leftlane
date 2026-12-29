@@ -130,3 +130,25 @@ func TestLimitBadArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyBadArgs(t *testing.T) {
+	cases := [][]string{
+		{"verify"},
+		{"verify", "proj"},
+		{"verify", "--kit"},
+		{"verify", "--kit", "k"},
+		{"verify", "--kit", "k", "--tool"},
+		{"verify", "--kit", "k", "--unknown", "proj"},
+		{"verify", "--kit", "k", "--team", "--tool", "cargo", "proj"},
+		{"verify", "--kit", "k", "--team", "proj", "a.patch"},
+	}
+	for _, args := range cases {
+		var out, errBuf bytes.Buffer
+		if code := Run(args, &out, &errBuf); code != 2 {
+			t.Fatalf("%v: exit %d, want 2", args, code)
+		}
+		if out.Len() != 0 || !strings.Contains(errBuf.String(), "usage:") {
+			t.Fatalf("%v: stdout=%q stderr=%q", args, out.String(), errBuf.String())
+		}
+	}
+}

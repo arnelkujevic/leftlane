@@ -517,8 +517,47 @@ inherited_launchers() {
   check_poisoned "bogus+budget" REVIEW_AGENT="$m.reviewer" REVIEW_ISOLATION=bogus AGENT_BUDGET_SECONDS=invalid
 }
 
+resolver_handoff() {
+  mkdir -p "$tmp/res"
+  cat >"$tmp/res/resolve" <<'R'
+#!/bin/sh
+echo "$1|$2|$3|$4|$5" >"$RESOLVED_LOG"
+echo "$FAKE_CLI"
+R
+  cat >"$tmp/res/fail" <<'R'
+#!/bin/sh
+exit 1
+R
+  cat >"$tmp/res/cli" <<'R'
+#!/bin/sh
+echo "$*" >"$CLI_LOG"
+exit 0
+R
+  chmod +x "$tmp/res/resolve" "$tmp/res/fail" "$tmp/res/cli"
+  if LEFTLANE_RESOLVER=relative LEFTLANE_STORE="$tmp/res" LEFTLANE_PIN="$tmp/res/pin" sh "$here/verify.sh" "$good" >/dev/null 2>&1; then
+    echo "WRONG verify.sh accepted relative LEFTLANE_RESOLVER"
+  else
+    r=$?
+    if [ "$r" = 2 ]; then echo "ok    verify.sh rejects relative LEFTLANE_RESOLVER"; else echo "WRONG verify.sh relative resolver exit $r"; fi
+  fi
+  if LEFTLANE_RESOLVER="$tmp/res/fail" LEFTLANE_STORE="$tmp/res" LEFTLANE_PIN="$tmp/res/pin" sh "$here/verify.sh" "$good" >/dev/null 2>&1; then
+    echo "WRONG verify.sh fell back when LEFTLANE_RESOLVER failed"
+  else
+    r=$?
+    if [ "$r" = 1 ]; then echo "ok    verify.sh fails closed when LEFTLANE_RESOLVER fails"; else echo "WRONG verify.sh failing resolver exit $r"; fi
+  fi
+  RESOLVED_LOG="$tmp/res/r.log" CLI_LOG="$tmp/res/c.log" FAKE_CLI="$tmp/res/cli" \
+    LEFTLANE_RESOLVER="$tmp/res/resolve" LEFTLANE_STORE="$tmp/res/store" LEFTLANE_PIN="$tmp/res/pin" \
+    sh "$here/verify.sh" --team "$good" >/dev/null 2>&1
+  if [ $? = 0 ] && grep -q "^verify --kit $here --team $good$" "$tmp/res/c.log"; then
+    echo "ok    verify.sh delegates to resolved CLI with --kit"
+  else
+    echo "WRONG verify.sh delegation args: $(cat "$tmp/res/c.log" 2>/dev/null)"
+  fi
+}
+
 run_case() { ($1) >"$tmp/$1.log" 2>&1; }
-for case in signing only_claude trunk own_hooks color_always unknown_trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff non_github bad_epic timings_optin snapshot_cannot_rebuild update_kit inherited_launchers; do
+for case in signing only_claude trunk own_hooks color_always unknown_trunk free protected half owners_on owners_off no_stale no_thread no_strict no_delete no_nff non_github bad_epic timings_optin snapshot_cannot_rebuild update_kit inherited_launchers resolver_handoff; do
   spawn run_case "$case"
 done
 planted
