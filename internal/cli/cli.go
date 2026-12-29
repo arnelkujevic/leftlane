@@ -13,10 +13,10 @@ import (
 // Version matches the repository VERSION file.
 var Version = "0.3.0"
 
-const usage = "usage: leftlane <version|help|snapshot --kit DIR [--print] PROJECT|limit <seconds> <command> [argument ...]>\n"
+const usage = "usage: leftlane <version|help|goals [dir]|snapshot --kit DIR [--print] PROJECT|limit <seconds> <command> [argument ...]>\n"
 
 // Run executes the Leftlane CLI with args, writing output to stdout/stderr.
-// It returns 0 on success, 1 on runtime failure, and 2 on invalid usage, with no side effects on usage errors.
+// It returns 0 on success, 1 on runtime/missing-proof failure, and 2 on invalid usage, with no side effects on usage errors.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
@@ -33,6 +33,16 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
+	case "goals":
+		if len(args) > 2 {
+			fmt.Fprintf(stderr, "goals accepts at most one directory\n%s", usage)
+			return 2
+		}
+		dir := "."
+		if len(args) == 2 {
+			dir = args[1]
+		}
+		return runGoals(dir, stdout, stderr)
 	case "snapshot":
 		return runSnapshot(args[1:], stdout, stderr)
 	case "limit":
