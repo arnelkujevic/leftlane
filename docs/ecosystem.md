@@ -1,6 +1,6 @@
 # Compatibility Matrix
 
-Verified support across agent clients, languages, operating systems, and GitHub features.
+Choose a client by the controls you need. The table covers the tested CLI and operating system. Hosted IDE sessions can behave differently.
 
 ## Agent Clients
 
@@ -26,7 +26,7 @@ Unlisted clients still encounter `.githooks/pre-push` and GitHub CI, and most lo
 
 ## Languages
 
-Any language with a single-command test runner works because only `scripts/check.sh` knows the project toolchain.
+Adapt `scripts/check.sh` and `scripts/try.sh` to the project. Test the setup with `verify.sh` before relying on a new stack.
 
 | Language | Status |
 | --- | --- |
@@ -43,14 +43,14 @@ Any language with a single-command test runner works because only `scripts/check
 | macOS | Tested locally (`sh scripts/check.sh`). Full live-client sandbox sessions for Codex, Gemini CLI, and Grok Build are not verified on macOS |
 | Windows | Supported only via WSL2 (not tested in CI) |
 
-Leftlane enables the client's native sandbox and checks prerequisites, but does not enforce host firewall or credential isolation. Validate network and filesystem boundaries in your target runner.
+Sandbox support depends on the client and host. Validate filesystem, network and credential isolation on the runner that will execute the work.
 
 ## GitHub Integration
 
 | Feature | Role |
 | --- | --- |
 | Actions | Runs `scripts/check.sh` and `scripts/try.sh` on PRs with read-only permissions and SHA-pinned actions |
-| Rulesets | [ruleset.json](../ruleset.json) enforces PR-only merges and green `check` status (paid plan required for private repos) |
+| Rulesets | The [template](../ruleset.json) requests PRs and a passing `check` with zero required approvals. Inspect the active server rules and configure team review separately. |
 | Dependabot | Security alerts plus monthly grouped updates per ecosystem |
 | Issues | `task`, `bug`, and `epic` forms consumed by `scripts/upkeep.sh ticket` (tested against an offline mock GitHub) |
 

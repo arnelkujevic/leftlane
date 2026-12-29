@@ -14,6 +14,16 @@ Reference for human operators running unattended jobs with `scripts/upkeep.sh`. 
 | **Token hygiene** | Minimal write scope (code, issues, PRs, check reads; no repo admin/settings), expiry date, and revocation owner |
 | **Pilot bounds** | Single non-production repo, one ticket at a time, explicit review date |
 
+## Budget and interruptions
+
+Set `AGENT_BUDGET_SECONDS` to a positive integer to share a time allowance across agent calls in a job. `LIMIT` bounds one invocation. Verification and GitHub waits take additional time. Check provider limits separately. Leftlane cannot infer subscription balance from elapsed time or a generic failure code.
+
+If the worker stops, confirm the process has ended. Record the ticket, base and last verified commit. Inspect `git worktree list`, `git status --short` in any surviving worktree and `sh scripts/upkeep.sh runs`. Check remote branches and PRs before authorizing a retry.
+
+- **Before publication.** The writer's temporary worktree can be removed on failure. Saved logs in `.git/upkeep-last/` may contain private data and do not restore uncommitted edits. Preserve surviving work locally before cleanup. Recheck the diff and run the gates after resuming.
+- **During publication.** Follow [interrupted ticket publication](#interrupted-ticket-publication) when a publication receipt exists. A receipt can help reconcile a push or draft. It does not record every edit.
+- **During review.** A passing change may have a failed or incomplete review. Pause the queue and obtain a fresh review for the current commit before merging.
+
 ## Separate review command
 
 Set `REVIEW_AGENT=/opt/bin/isolated-review sh scripts/upkeep.sh ticket 12` on the operator's runner. Like `AGENT`, the command receives the prompt as its last argument. Only initial and follow-up reviews use it. Writing and repairs keep using the usual agent. Leave it unset to use that agent for reviews too. If the configured command is missing, fails or returns only whitespace or no output, the draft reports a failed review. The writer never retries it.
@@ -96,7 +106,7 @@ branch and verified whether the draft was accepted. Move it aside only if a fres
 
 ## Operator drill
 
-Run `sh tests/drill.test.sh` to execute the full offline drill (mock GitHub + mock agent + local branch-protection hook) in seconds before running a live pilot. Expected markers:
+Run `env -i PATH="$PATH" GIT_CONFIG_NOSYSTEM=1 sh tests/drill.test.sh` from the kit checkout. A clean environment keeps local reviewer overrides out of the drill. The temporary project uses a simulated GitHub CLI and agent, plus a local branch-protection hook. Look for the following results.
 
 **1. Check failure (3-strike pause and resume):**
 

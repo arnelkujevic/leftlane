@@ -2,6 +2,8 @@
 
 Agent specification for installing Leftlane into a target repository (see [architecture.md](architecture.md) for how the controls work). Run on a new branch. `<kit>` is a local clone of Leftlane outside the target repository. Abort if unrelated uncommitted changes exist. Preserve working existing controls.
 
+The installed scripts use a POSIX shell, Git, Perl and jq. Use the project's own toolchain for checks. Ticket and merge operations also need an authenticated GitHub CLI. Leftlane's own Go CLI build belongs to the kit repository.
+
 ## 1. Inspect, then ask only what code cannot answer
 
 Inspect silently (never read `.env*` or `~/.claude.json`):
@@ -56,8 +58,8 @@ scripts/agent text eol=lf
 - **`scripts/check.sh`** (only language-aware script): runs build, format, lint, typecheck, and tests in a fresh clone (<2 min), printing failing steps and fixes. Fails if any step or tool is missing, if zero tests pass (parsed from runner output), or if tracked/new files contain a key. Wrap hang-prone commands with `perl scripts/limit <seconds>`.
 - **`scripts/try.sh`**: starts the real program/service (or small library consumer) in a temp dir on a free port, verifies one happy path and one rejected invalid input, cleans up, and uses no live data or external services.
 - **CLIs over MCP**: remove unused MCP servers; document each kept server in `AGENTS.md` (`MCP server \`name\`: purpose`).
-- **Second-look review**: ask whether the owner wants pre-PR second-agent review (`.agents/review.md`). Delete `.agents/review.md` if declined.
-- **`.github/workflows/check.yml`**: base on [check.yml](../.github/workflows/check.yml). Job `check` runs `scripts/check.sh` and `scripts/try.sh` on PRs and default branch. Read-only permissions, timeout, SHA-pinned actions, no `if:` or `continue-on-error`. Leave GitHub auto-merge off when using `scripts/upkeep.sh`.
+- **Second look**. Confirm whether to enable `.agents/review.md`. Omit it if declined. The same agent command runs reviews unless the operator sets `REVIEW_AGENT`. A second invocation does not provide independent approval.
+- **`.github/workflows/check.yml`**. Adapt [check.yml](../.github/workflows/check.yml) to the target toolchain. Omit the kit's `setup-go` step unless the project needs Go. Job `check` runs `scripts/check.sh` and `scripts/try.sh` on PRs and default branch. Read-only permissions, timeout, SHA-pinned actions, no `if:` or `continue-on-error`. Leave GitHub auto-merge off when using `scripts/upkeep.sh`.
 - **`.github/CODEOWNERS`**: multi-person teams only (protects `/scripts/`, `/.github/`, `/.githooks/`, `/.agents/`, agent config dirs, `opencode.json`, `AGENTS.md`, `CLAUDE.md`). Omit for solo repos.
 - **`.github/dependabot.yml`**: base on [dependabot.yml](../.github/dependabot.yml); monthly grouped updates per package manager plus `github-actions`.
 - **`AGENTS.md`**: max 30 lines, no directory trees, no generic coding advice. Include only one runnable `sh` block (install, check, single test), step 1 constraints, and non-derivable project rules.
@@ -76,7 +78,7 @@ Fix every `blocked` line until `verify.sh` exits `0`. Never weaken `verify.sh`.
 
 ## 5. Hand over
 
-Open a PR with the unmodified `verify.sh` output and any untested gaps. After merge, walk through every `your turn` step with the owner (GitHub branch ruleset, Dependabot alerts, optional upkeep schedule) and change GitHub settings or cron only after explicit approval. Re-run `verify.sh` afterward.
+Show the owner the `verify.sh` output and untested gaps. Publish a PR only when authorized. Keep private information out of public reports. After merge, walk through every `your turn` step with the owner (GitHub branch ruleset, Dependabot alerts, optional upkeep schedule) and change GitHub settings or cron only after explicit approval. Re-run `verify.sh` afterward.
 
 ## Tickets
 

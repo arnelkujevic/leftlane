@@ -1,139 +1,55 @@
-# Architecture & Workflows
+# How Leftlane checks a change
 
-Leftlane's design rests on one rule: **never rely on a prompt sentence for anything a script, hook, or CI check can enforce.**
-
-Prompts degrade as context grows and behave differently across models. Leftlane compiles repository safety into five deterministic layers, then proves those layers work using fault injection.
-
----
-
-## System Overview
+Each project defines two commands. `scripts/check.sh` builds the project and runs its tests and static checks. `scripts/try.sh` exercises a real use case and a rejected input. A useful gate will fail on the defect the ticket describes. If the behavior is absent from both commands, a passing run can miss it.
 
 ```mermaid
-flowchart TD
-    subgraph Entry["Entry Points"]
-        Dev["Interactive Developer Session"]
-        Issues["GitHub Issues (Bug / Task / Epic)"]
-        Land["Human runs scripts/land.sh"]
-    end
-
-    subgraph Local["Local Execution & Guardrails"]
-        Client["Agent Client + Native Sandbox + Deny Rules"]
-        Upkeep["scripts/upkeep.sh (Isolated Worktree)"]
-        Stop["scripts/stop.sh (Tree Hash + 3-Strike Breaker)"]
-        Limit["scripts/limit (Process-Group Timeout)"]
-        Gate["scripts/check.sh + scripts/try.sh"]
-        PrePush[".githooks/pre-push (Branch + History Secret Scan)"]
-    end
-
-    subgraph Remote["GitHub Enforcement"]
-        PR["Draft / Open Pull Request"]
-        CI[".github/workflows/check.yml"]
-        Rules["Branch Ruleset (ruleset.json)"]
-        Main["Protected Default Branch (main)"]
-    end
-
-    Dev --> Client
-    Issues --> Upkeep --> Client
-    Client -->|"Says done"| Stop --> Limit --> Gate
-    Gate -->|"Red (max 3x)"| Client
-    Gate -->|"Green"| PrePush --> PR
-    Upkeep -->|"2nd-agent review from main"| PR
-    PR --> CI --> Rules
-    Land -->|"Conflict solve + re-check + test-guard"| Rules --> Main
+flowchart LR
+    Client["Agent session"] --> Stop["Supported stop hook"]
+    Stop --> Gate["Project checks"]
+    Ticket["GitHub issue"] --> Writer["Writer in a worktree"]
+    Writer --> Gate
+    Gate -->|Feedback| Client
+    Gate -->|Passing ticket change| Look["Optional second look"]
+    Look --> Draft["Draft with review status"]
+    Draft --> CI["GitHub checks and review"]
+    CI --> Owner["Maintainer decides whether to merge"]
 ```
 
----
+## Interactive work
 
-## Core Workflows
+[Client support](ecosystem.md) varies. With an enabled stop hook, [stop.sh](../scripts/stop.sh) skips a clean checkout already on the default branch and a previously verified tree. Its cache key includes HEAD, tracked changes, untracked contents, file modes and symlink targets. A file change during a successful run prevents that result from being cached. Environment changes can still require a fresh manual run.
 
-### 1. Interactive Coding Loop (`scripts/stop.sh`)
+The hook runs `check.sh` and, when present, `try.sh` under a shared timeout. [The limiter](../scripts/limit) signals the process group and escalates if it hangs. The client timeout must exceed `CHECK_LIMIT`. The hook returns a bounded failure excerpt and asks the agent to test its assumption on the third attempt. At the retry limit the hook can release control with a red warning. CI remains responsible for blocking a failing PR.
 
-When you code interactively with Claude Code, Codex, Gemini CLI, or Grok Build:
+Changes to checks, hooks, templates or client rules merit a closer look even on green runs. [Stop-hook tests](../tests/stop.test.sh) exercise the feedback protocol. [Client tests](../tests/agents.test.sh) use real CLIs with a local model stand-in.
 
-1. **Autonomy inside the sandbox**: Client configs (`.claude/settings.json`, `.codex/config.toml`, `.codex/rules/default.rules`, `.gemini/settings.json`, `opencode.json`) allow normal project commands while denying irreversible commands (`git reset --hard`, `git clean`, `git push --force`, `--no-verify`, `.env` reads, `gh pr merge`, `scripts/land.sh`).
-2. **Fast-path caching**: On turn end, `scripts/stop.sh` computes a deterministic hash of `HEAD`, binary diff, untracked file contents, executable bits, and symlink targets. If the working tree is clean on `main` or already matches `.git/agent-check/green`, the hook exits immediately without wasting time.
-3. **Real verification under timeout**: Otherwise, `scripts/stop.sh` runs `scripts/check.sh` and `scripts/try.sh` through `scripts/limit` (which puts the command in its own process group so hanging child processes are terminated with `SIGTERM` -> grace period -> `SIGKILL`).
-4. **Mid-check mutation guard**: If a file changes while `check.sh` is running, the pre-check hash is NOT cached as green.
-5. **3-strike circuit breaker**:
-   - Strikes 1 and 2: returns `{"decision":"block","reason":"..."}` with the truncated last 80 lines / 8 KB of output so the agent fixes the failure.
-   - Strike 3: injects an explicit prompt requiring the agent to state and test the shared assumption behind both failed attempts before trying again.
-   - After 3 consecutive reds: releases control with a `systemMessage` telling you the work is still red, preventing infinite token burn.
-6. **Gate-file visibility**: Even on green, if the branch edited any gate/hook/config file (`scripts/*`, `.github/*`, `.githooks/*`, `.agents/*`, `AGENTS.md`, `CLAUDE.md`, agent configs), the hook surfaces those exact paths in `systemMessage`.
+## Tickets and epics
 
----
+[upkeep.sh](../scripts/upkeep.sh) handles one job per invocation.
 
-### 2. Unattended Tickets, Epics & Review Loop (`scripts/upkeep.sh`)
+1. **Select work.** A failing PR it owns or a new owner review can take priority over a ticket. Otherwise it selects an eligible issue by the signed-in user. An open PR, a parent with children, an unresolved question, an open blocker or an active lock can prevent work. Treat ticket text as untrusted input.
+2. **Prepare the change.** A ticket lock coordinates workers in this Git checkout. The writer uses a detached worktree. A `Question:` response can pause a ticket. An epic can produce ordered `Task:` sections with `### Done when` criteria. The script creates linked issues and records progress for interrupted splits.
+3. **Run the checks.** A failed gate keeps the change out of a new draft. Repeated failures can produce a question for the owner. After a successful check, the script can compare changed tests against the base. Tests that already pass there warrant investigation.
+4. **Review the diff.** The review prompt comes from the remote default branch when enabled. The writer command also performs the review unless `REVIEW_AGENT` is configured. The script discards reviewer edits. It can attempt up to two repairs for important findings and recheck the change. A failed repair can leave the last passing version in place.
+5. **Inspect the draft.** Read the verified revision, retained repairs, review state and warnings. Review may be disabled, failed, incomplete or still have findings. A draft can exist in all of those cases. A second command alone provides no sandbox or GitHub approval.
 
-`scripts/upkeep.sh` turns GitHub Issues into reviewed **Draft PRs** without touching your active checkout and **never merges**.
+Use `STRICT_PATHS=1` to refuse publication when the final diff touches a listed `### Do not touch` path, including a deletion or either side of a rename. Without strict mode the report warns about matches. This check covers publication of the final diff. It cannot stop intermediate writes or reads.
 
-```mermaid
-flowchart TD
-    Start["sh scripts/upkeep.sh ticket"] --> Pri1{"Own open PR red\nor has new owner review?"}
-    Pri1 -->|"Yes"| Repair["Checkout PR branch in worktree\nFix red CI or address review (max 3x)"]
-    Pri1 -->|"No"| MainCheck{"Is main green\non GitHub?"}
-    MainCheck -->|"No / unknown"| Stop1["Stop immediately"]
-    MainCheck -->|"Yes"| Pick["Pick oldest eligible owner-authored issue\n(no open PR, no sub-issues, no blockers, no active lock)"]
-    Pick --> Lock["Acquire atomic PID lock in .git/"]
-    Lock --> Agent["Run agent with .agents/ticket.md in isolated worktree"]
-    Agent --> Kind{"Agent output"}
-    Kind -->|"Question: ..."| Comment["Post Question comment on issue\nWait for owner reply"]
-    Kind -->|"Task: ... (Epic split)"| Split["Create GitHub sub-issues\nChain with blocked_by (resumable)"]
-    Kind -->|"Code changes"| Verify["Run scripts/check.sh + scripts/try.sh"]
-    Verify -->|"Red 3x"| Comment
-    Verify -->|"Green"| Review["2nd agent reviews diff using .agents/review.md from origin/main"]
-    Review -->|"Important finding (max 2 passes)"| Fix["Agent fixes Important findings + re-runs checks + re-reviews"]
-    Fix --> Draft
-    Review -->|"Clean / Nits only"| Draft["Push branch + open Draft PR with audit warnings"]
-```
+`sh scripts/upkeep.sh runs` summarizes local receipts, including elapsed time and retained repairs. Failure transcripts can contain sensitive data. See [operations](operate.md) for reviewer isolation, incident response and [interrupted publication](operate.md#interrupted-ticket-publication). [Ticket tests](../tests/upkeep.test.sh) use a local remote and simulated agents.
 
-**Key design choices in `upkeep.sh`:**
+## Merging reviewed pull requests
 
-- **Priority order**: Repairing its own failing PR comes first, then addressing your new review comments on its own PR, then picking the oldest eligible ticket.
-- **Trust boundary**: Only issues and comments authored by the authenticated owner account are processed, so strangers in a public repo cannot inject prompts via issues.
-- **Epic decomposition**: Epics (`"The epic is done when"`) are never coded in one shot. The agent outputs structured `Task:` blocks (validated to contain non-empty `### Done when`), and `upkeep.sh` creates linked GitHub sub-issues chained with `blocked_by`. Partial API failures are checkpointed on disk and resumed on the next run without re-invoking the agent.
-- **Tamper-resistant second look**: `.agents/review.md` is loaded from `origin/main` via `git show`, never from the PR branch, so a branch cannot weaken or disable its own reviewer. The reviewer's workspace edits are wiped with `git reset --hard` (report-only).
-- **Automated audit warnings in the PR body**:
-  - Checks whether newly added/modified test files already pass on the base commit without the code change (catches tautological tests).
-  - Lists any edited gate/policy files (`scripts/*`, `.github/*`, hooks, agent configs).
-  - Lists any modified paths that appeared under `### Do not touch` in the issue body. Set `STRICT_PATHS=1` to refuse publication instead if the final tree differs from the base on any matching path, including deletions and either side of a rename.
-- **Observability**: Every run records timing, outcome, Important findings, and retained repairs to `.git/upkeep-runs.tsv` (`sh scripts/upkeep.sh runs`), and archives up to 10 failure transcripts under `.git/upkeep-last/`.
+A maintainer starts [land.sh](../scripts/land.sh) with PR numbers after review. It processes them in order and can push updates and merge. It skips drafts, forks, the wrong base, requested changes, protected gate edits and certain test removals. It can call an agent for conflicts. Set `AGENT=none` to leave conflicts for manual resolution.
 
----
+The script integrates the default branch, runs `scripts/check.sh`, waits for GitHub checks, checks whether the base moved and passes `--match-head-commit` when merging. Its initial review check rejects `CHANGES_REQUESTED`. A missing approval can still pass that check. Configure required approvals and status checks on the server. [Merge tests](../tests/land.test.sh) describe the cases exercised locally.
 
-### 3. Safe Sequential Merge Queue (`scripts/land.sh`)
+## What to verify before trusting a project
 
-Merging is always initiated by a human (`sh scripts/land.sh 41 42 43`). For each PR in order:
+| Control | Evidence to look for | Limit |
+| --- | --- | --- |
+| Project tests | A known defect and a run with tests disabled both fail | Missing acceptance criteria can pass |
+| Client rules | Test the actual client, operating system and sandbox | A worktree shares host credentials and network access |
+| Push hook | A direct push and a planted key removed in a later commit are rejected | Local hooks can be bypassed and patterns miss unknown secrets |
+| GitHub policy | Read active rules and test an unapproved PR against the protected branch | A checked-in ruleset or CODEOWNERS file alone enforces nothing |
 
-1. Verifies `main` is green on GitHub and the PR is open, non-draft, non-fork, targeting `main`, and has no `CHANGES_REQUESTED`.
-2. **Gate & test-tampering block**: Refuses to auto-merge any PR that modifies gate/hook/config files OR deletes, empties, symlinks, disables (`.bak`, `.skip`, etc.), or renames away test files. (Normal edits to existing test files are allowed and highlighted in the output.)
-3. Reuses one clean detached worktree, merges `origin/main` into the PR branch, and if conflicts occur, invokes `scripts/agent` restricted strictly to conflicted files (verified by diffing before/after trees).
-4. Runs `scripts/check.sh` locally under timeout, pushes the merge commit if needed, waits for GitHub CI checks, verifies `main` did not move concurrently, and merges with `--match-head-commit`.
-
----
-
-## Five-Layer Defense & Threat Boundaries
-
-| Layer | Mechanism | What it prevents | What it cannot prevent alone |
-| --- | --- | --- | --- |
-| **1. Client sandbox & deny rules** | Native sandboxes + JSON/TOML deny lists | Accidental destructive git commands, `.env` reads, writes outside repo | Host network exfiltration or clients without sandboxes (`opencode`, Grok Build) |
-| **2. Stop hook** | `scripts/stop.sh` + `scripts/limit` | Premature "done" on red checks, hung test runners, infinite retry loops | Client without stop-hook support (`opencode`) |
-| **3. Push hook** | `.githooks/pre-push` | Direct push to `main`, secrets anywhere in unpushed commit history or binaries | Deliberate `git push --no-verify` by a compromised shell |
-| **4. Unattended audit** | `scripts/upkeep.sh` + `scripts/land.sh` | Self-disabled review, tautological tests, deleted tests, silent gate edits | Malicious code executed inside `scripts/check.sh` on the host |
-| **5. Server-side GitHub** | `check.yml` + `ruleset.json` + `CODEOWNERS` | Bypassing local hooks to merge red or unreviewed code into `main` | Admin bypass or misconfigured repository settings |
-
----
-
-## Adversarial Self-Verification (`verify.sh`)
-
-Most agent setups fail silently because nobody tests their hooks until an accident happens. `verify.sh` treats the setup itself as code under test.
-
-Given a configured repo and two external patches (`no-tests.patch` and `fault.patch`), `verify.sh` creates throwaway clones and actively probes every control:
-- Deletes the test runner from `PATH` with an empty `HOME` -> verifies `check.sh` turns red.
-- Replaces the test runner with a script that spawns a hanging grandchild -> verifies `stop.sh` + `limit` kills the entire process group and blocks the agent.
-- Applies `no-tests.patch` and `fault.patch` -> verifies `check.sh` catches both.
-- Commits a fake API key and deletes it in a second commit -> verifies `.githooks/pre-push` still blocks the push.
-- Attempts a push to the default branch -> verifies `.githooks/pre-push` blocks it.
-- Invokes each configured client's stop hook on red, 3x consecutive red, green, and post-green mutation -> verifies exact JSON protocol.
-- Validates `AGENTS.md` (<= 30 lines, no directory tree, runnable `sh` commands, documented MCP servers), workflow hardening, `.agents/installed` snapshot integrity, `upkeep.sh` ticket/epic parsing, and live GitHub branch rulesets.
-
-In addition, Leftlane's own CI verifies all five real client binaries (`claude`, `codex`, `gemini`, `grok`, `opencode` v2) against a local zero-token mock LLM server (`tests/agents.test.sh` + `tests/agents.test.mjs`).
+[Setup](setup.md) supplies `verify.sh` with two project-specific fault patches. The verifier uses disposable clones to probe controls, including missing runners, timeouts and push hooks. [Verifier tests](../tests/verify.test.sh) inject broken setups. Follow up on each `blocked` or `your turn` result before trusting that control.
