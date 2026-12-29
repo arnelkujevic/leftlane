@@ -978,25 +978,38 @@ $(important_findings "$tmp/look")"
   printf '\nAfter %s %s, %s.\n' "$repairs" "$unit" "$status" >>"$tmp/look"
 fi
 rev=$(git rev-parse --short HEAD)
-said="An agent wrote this change. Green before it was pushed: $ran. No person has read it yet.
-- Verified revision: $rev
-- Checks: ${ran:-none}
-- Repairs kept: $repairs
-- Review: $review_state"
+base_rev=$(git rev-parse --short "$from")
+base_warn=''
+base_test_state="unknown (no test files changed)"
 tests=${TESTS:-'(^|/)(tests?|__tests__|spec)/|[._-](test|spec)s?[.][a-z]+$|(^|/)test_[^/]*[.][a-z]+$|Tests?[.](cs|fs|vb)$'}
 git -c core.quotePath=false diff --name-only --diff-filter=AM "$from" HEAD | awk -v re="$tests" '$0 ~ re' >"$tmp/tests"
-if [ -s "$tmp/tests" ] && [ -f scripts/check.sh ]; then
-  git worktree add -q --detach "$tmp/base" "$from" || exit 2
-  while IFS= read -r f; do
-    mkdir -p "$tmp/base/$(dirname "$f")" && cp -p "$tmp/w/$f" "$tmp/base/$f" || exit 2
-  done <"$tmp/tests"
-  if (cd "$tmp/base" && seconds=${CHECK_LIMIT:-600} && unset AGENT REVIEW_AGENT REVIEW_ISOLATION DRY LIMIT AGENT_BUDGET_SECONDS && perl "$here/limit" "$seconds" sh scripts/check.sh) >/dev/null 2>&1 </dev/null; then
-    said="$said
+if [ -s "$tmp/tests" ]; then
+  if [ -f scripts/check.sh ]; then
+    git worktree add -q --detach "$tmp/base" "$from" || exit 2
+    while IFS= read -r f; do
+      mkdir -p "$tmp/base/$(dirname "$f")" && cp -p "$tmp/w/$f" "$tmp/base/$f" || exit 2
+    done <"$tmp/tests"
+    if (cd "$tmp/base" && seconds=${CHECK_LIMIT:-600} && unset AGENT REVIEW_AGENT REVIEW_ISOLATION DRY LIMIT AGENT_BUDGET_SECONDS && perl "$here/limit" "$seconds" sh scripts/check.sh) >/dev/null 2>&1 </dev/null; then
+      base_test_state="passed on base (warning: did not fail before the change)"
+      base_warn="
 
 Tests changed, but scripts/check.sh also passed on the base commit without the code change."
+    else
+      base_test_state="red on base"
+    fi
+    git worktree remove --force "$tmp/base" 2>/dev/null
+  else
+    base_test_state="unknown (no scripts/check.sh)"
   fi
-  git worktree remove --force "$tmp/base" 2>/dev/null
 fi
+said="An agent wrote this change. Green before it was pushed: $ran. No person has read it yet.
+- Verified revision: $rev
+- Base: $base_rev
+- Checks: ${ran:-none}
+- Base test check: $base_test_state
+- Repairs kept: $repairs
+- Review: $review_state
+- Live model / host sandbox: unknown (not verified offline)$base_warn"
 # The agent may change the check, but nobody should have to find that in the diff. The same list as in stop.sh
 gate=$(git -c core.quotePath=false diff --no-renames --name-only "$from" HEAD | grep -E '^((scripts/check\.sh|scripts/try\.sh|scripts/stop\.sh|scripts/limit|scripts/agent|scripts/land\.sh|scripts/upkeep\.sh|opencode\.json|AGENTS\.md|CLAUDE\.md|CODEOWNERS|docs/CODEOWNERS|REVIEW\.md|scripts/policy\.json|scripts/render-policy\.sh)$|(\.github|\.githooks|\.agents|\.claude|\.codex|\.gemini)/)' | paste -sd ' ' -)
 [ -z "$gate" ] || said="$said

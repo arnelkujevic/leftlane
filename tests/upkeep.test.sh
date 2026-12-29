@@ -442,7 +442,8 @@ export LOOK_OUT='Nothing found'
 run 'echo "# note" >>scripts/check.sh; echo "exit 0" >tautology.test.sh; perl -e "print \"Narrative line \$_\n\" for 1..30"' ticket 12
 unset LOOK_OUT
 rev=$(rev_of ticket/12)
-want "clean draft opening shows verified facts and warnings before the narrative" "[ \$code = 0 ] && calls 2 && opening | grep -Fq -- '- Verified revision: $rev' && opening | grep -Fq -- '- Checks: scripts/check.sh' && opening | grep -Fq -- '- Repairs kept: 0' && opening | grep -Fq -- '- Review: clean (no Important findings remain)' && opening | grep -Fq 'also passed on the base commit' && opening | grep -Fq 'read this first: scripts/check.sh' && opening | grep -Fq 'not to touch this, but it changed: scripts/check.sh' && ! opening | grep -Fq 'Narrative line 1'"
+base=$(rev_of trunk)
+want "clean draft opening shows verified facts and warnings before the narrative" "[ \$code = 0 ] && calls 2 && opening | grep -Fq -- '- Verified revision: $rev' && opening | grep -Fq -- '- Base: $base' && opening | grep -Fq -- '- Checks: scripts/check.sh' && opening | grep -Fq -- '- Base test check: passed on base (warning: did not fail before the change)' && opening | grep -Fq -- '- Repairs kept: 0' && opening | grep -Fq -- '- Review: clean (no Important findings remain)' && opening | grep -Fq -- '- Live model / host sandbox: unknown (not verified offline)' && opening | grep -Fq 'also passed on the base commit' && opening | grep -Fq 'read this first: scripts/check.sh' && opening | grep -Fq 'not to touch this, but it changed: scripts/check.sh' && ! opening | grep -Fq 'Narrative line 1'"
 want "clean draft keeps narrative, review report and Closes below" "below | grep -Fq 'Narrative line 1' && below | grep -Fq 'Narrative line 30' && below | grep -Fq '## Second look' && below | grep -Fq 'Nothing found' && below | grep -Fq 'Closes #12'"
 rm -f "$HUB/bytes" "$HUB"/input.*
 export LOOK_FAIL=1
@@ -791,18 +792,18 @@ run 'echo x >fee' cleanup; want "and names try.sh when it ran" "grep -q 'pushed:
 rm -f "$HUB"/input.*; : >"$HUB/bytes"
 run 'echo x >fee; echo "Disabled review narrative"' ticket 12
 rev=$(rev_of ticket/12)
-want "disabled review opening shows checks, revision, zero repairs and disabled state" "[ \$code = 0 ] && calls 1 && opening | grep -Fq -- '- Verified revision: $rev' && opening | grep -Fq -- '- Checks: scripts/check.sh and scripts/try.sh' && opening | grep -Fq -- '- Repairs kept: 0' && opening | grep -Fq -- '- Review: disabled' && ! grep -Fq 'Second look' '$HUB/body' && below | grep -Fq 'Disabled review narrative' && below | grep -Fq 'Closes #12'"
+want "disabled review opening shows checks, revision, zero repairs and disabled state" "[ \$code = 0 ] && calls 1 && opening | grep -Fq -- '- Verified revision: $rev' && opening | grep -Fq -- '- Checks: scripts/check.sh and scripts/try.sh' && opening | grep -Fq -- '- Base test check: unknown (no test files changed)' && opening | grep -Fq -- '- Repairs kept: 0' && opening | grep -Fq -- '- Review: disabled' && opening | grep -Fq -- '- Live model / host sandbox: unknown (not verified offline)' && ! grep -Fq 'Second look' '$HUB/body' && below | grep -Fq 'Disabled review narrative' && below | grep -Fq 'Closes #12'"
 rm -f "$HUB/bytes" "$HUB"/input.*
 git rm -qf scripts/try.sh; git commit -qm "No try"; git push -q origin trunk
 
 echo '[ ! -f red ] && [ -z "$AGENT$REVIEW_AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" ] && { for f in *.test.sh; do [ ! -f "$f" ] || sh "$f" || exit 1; done; }' >scripts/check.sh
 git commit -qam 'run test files'; git push -q origin trunk
 run 'echo "exit 0" >tautology.test.sh; echo "Add tautology test"' cleanup
-want "a changed test that passes on the base commit is warned in the body" "[ \$code = 0 ] && [ -f '$HUB/body' ] && grep -q 'also passed on the base commit' '$HUB/body'"
+want "a changed test that passes on the base commit is warned in the body" "[ \$code = 0 ] && [ -f '$HUB/body' ] && grep -q 'also passed on the base commit' '$HUB/body' && grep -Fq -- '- Base test check: passed on base (warning: did not fail before the change)' '$HUB/body'"
 run 'echo "exit 0" >test_tautology.sh; echo "Add test"' cleanup
 want "also one that is called test_ in any language" "grep -q 'also passed on the base commit' '$HUB/body'"
 run 'echo "[ -f impl ]" >real.test.sh; echo x >impl; echo "Add feature with test"' cleanup
-want "a changed test that fails on the base commit has no warning" "[ \$code = 0 ] && [ -f '$HUB/body' ] && ! grep -q 'also passed on the base commit' '$HUB/body'"
+want "a changed test that fails on the base commit has no warning" "[ \$code = 0 ] && [ -f '$HUB/body' ] && ! grep -q 'also passed on the base commit' '$HUB/body' && grep -Fq -- '- Base test check: red on base' '$HUB/body'"
 
 echo '[ ! -f red ] && [ -z "$AGENT$REVIEW_AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" ] && { for f in *.test.sh; do [ ! -f "$f" ] || sh "$f" || { [ -z "$CHECK_LOG" ] || echo fail >>"$CHECK_LOG"; exit 1; }; done; [ -z "$CHECK_LOG" ] || echo pass >>"$CHECK_LOG"; }' >scripts/check.sh
 echo '[ -z "$AGENT$REVIEW_AGENT$DRY$LIMIT$AGENT_BUDGET_SECONDS" ] && [ "$(cat fee 2>/dev/null)" = 5 ] && { [ -z "$TRY_LOG" ] || echo pass >>"$TRY_LOG"; }' >scripts/try.sh
