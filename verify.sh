@@ -2,6 +2,15 @@
 
 here=$(cd "$(dirname "$0")" && pwd)
 cwd=$PWD tool=''
+# A configured kit must never silently fall back to another executable.
+if [ -n "${LEFTLANE_RESOLVER+x}${LEFTLANE_STORE+x}${LEFTLANE_PIN+x}" ]; then
+  for path in "$LEFTLANE_RESOLVER" "$LEFTLANE_STORE" "$LEFTLANE_PIN"; do
+    case $path in /*) ;; *) echo "set absolute LEFTLANE_RESOLVER, LEFTLANE_STORE and LEFTLANE_PIN paths" >&2; exit 2 ;; esac
+  done
+  version=$(cat "$here/VERSION") || exit 2
+  cli=$("$LEFTLANE_RESOLVER" dist resolve "$LEFTLANE_STORE" "$version" "$LEFTLANE_PIN") || exit 1
+  exec "$cli" verify --kit "$here" "$@"
+fi
 team=0; [ "$1" != --team ] || { team=1; shift; }
 [ "$1" != --tool ] || { tool=$2; shift 2; }
 usage() {

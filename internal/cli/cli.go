@@ -11,12 +11,13 @@ import (
 	"github.com/arnelkujevic/leftlane/internal/limit"
 	"github.com/arnelkujevic/leftlane/internal/policy"
 	"github.com/arnelkujevic/leftlane/internal/snapshot"
+	"github.com/arnelkujevic/leftlane/internal/verify"
 )
 
 // Version matches the repository VERSION file.
 var Version = "0.3.0"
 
-const usage = "usage: leftlane <version|help|dist|setup|update|policy --check|--write|goals [dir]|stop|pre-push [remote]|snapshot --kit DIR [--print] PROJECT|limit <seconds> <command> [argument ...]>\n"
+const usage = "usage: leftlane <version|help|dist|setup|update|policy --check|--write|goals [dir]|stop|pre-push [remote]|snapshot --kit DIR [--print] PROJECT|verify --kit DIR [--team] [--tool TOOL] PROJECT [patch ...]|limit <seconds> <command> [argument ...]>\n"
 
 // Run executes the Leftlane CLI with args, writing output to stdout/stderr.
 // It returns 0 on success, 1 on runtime/missing-proof failure, and 2 on invalid usage, with no side effects on usage errors.
@@ -88,6 +89,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runGoals(dir, stdout, stderr)
 	case "snapshot":
 		return runSnapshot(args[1:], stdout, stderr)
+	case "verify":
+		return runVerify(args[1:], stdout, stderr)
 	case "limit":
 		if len(args) < 3 {
 			fmt.Fprintf(stderr, "limit requires seconds and a command\n%s", usage)
@@ -158,4 +161,60 @@ func runSnapshot(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func runVerify(args []string, stdout, stderr io.Writer) int {
+	var opts verify.Options
+	opts.Stdout = stdout
+	opts.Stderr = stderr
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--team":
+			opts.Team = true
+		case a == "--tool":
+			if i+1 >= len(args) {
+				fmt.Fprintf(stderr, "verify: --tool requires a program name\n%s", usage)
+				return 2
+			}
+			i++
+			opts.Tool = args[i]
+		case len(a) > 7 && a[:7] == "--tool=":
+			opts.Tool = a[7:]
+		case a == "--kit":
+			if i+1 >= len(args) {
+				fmt.Fprintf(stderr, "verify: --kit requires a directory\n%s", usage)
+				return 2
+			}
+			i++
+			opts.KitDir = args[i]
+		case len(a) > 6 && a[:6] == "--kit=":
+			opts.KitDir = a[6:]
+		case a == "--":
+			for j := i + 1; j < len(args); j++ {
+				if opts.ProjectDir == "" {
+					opts.ProjectDir = args[j]
+				} else {
+					opts.Patches = append(opts.Patches, args[j])
+				}
+			}
+			i = len(args)
+		case len(a) > 0 && a[0] == '-':
+			fmt.Fprintf(stderr, "verify: unknown flag %s\n%s", a, usage)
+			return 2
+		case opts.ProjectDir == "":
+			opts.ProjectDir = a
+		default:
+			opts.Patches = append(opts.Patches, a)
+		}
+	}
+	if opts.KitDir == "" || opts.ProjectDir == "" {
+		fmt.Fprintf(stderr, "verify: --kit DIR and PROJECT are required\n%s", usage)
+		return 2
+	}
+	if opts.Team && (opts.Tool != "" || len(opts.Patches) > 0) {
+		fmt.Fprintf(stderr, "verify: --team cannot be combined with --tool or patches\n%s", usage)
+		return 2
+	}
+	return verify.Run(opts)
 }
