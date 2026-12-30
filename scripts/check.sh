@@ -107,6 +107,7 @@ templates() {
   files=''
   for f in scripts/limit scripts/stop.sh scripts/agent scripts/land.sh scripts/upkeep.sh .githooks/* .agents/*.md \
     .github/PULL_REQUEST_TEMPLATE.md .github/ISSUE_TEMPLATE/task.yml .github/ISSUE_TEMPLATE/bug.yml .github/ISSUE_TEMPLATE/epic.yml \
+    .github/workflows/copilot-setup-steps.yml .github/agents/maintainer.agent.md .github/copilot-instructions.md \
     .claude/settings.json .codex/config.toml .codex/hooks.json .codex/rules/* .gemini/settings.json opencode.json; do
     [ -f "$f" ] && files="$files $f"
   done
