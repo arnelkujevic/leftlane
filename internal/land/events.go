@@ -16,13 +16,6 @@ import (
 	"time"
 )
 
-// DefaultEvents lists the GitHub PR events subscribed when waiting.
-var DefaultEvents = []string{
-	"check_suite",
-	"pull_request_review",
-	"pull_request",
-}
-
 // EventWakeup describes one wakeup returned by an event listener.
 // Events never authorize a merge directly — callers always re-query PR state.
 type EventWakeup struct {
@@ -86,7 +79,11 @@ func (g *GHEventListener) Listen(ctx context.Context, prURL string, events []str
 	g.mu.Unlock()
 
 	if len(events) == 0 {
-		events = DefaultEvents
+		events = []string{
+			"check_suite",
+			"pull_request_review",
+			"pull_request",
+		}
 	}
 	timeoutSecs := int(timeout.Seconds())
 	if timeoutSecs < 1 {
