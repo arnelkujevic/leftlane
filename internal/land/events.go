@@ -320,7 +320,7 @@ func WaitForPR(ctx context.Context, opts WaitOptions) (WaitResult, error) {
 					continue
 				}
 				lastEventKey = key
-				// Stale events for a different SHA only trigger wakeup if non-empty? Skip clearly stale SHAs.
+				// Ignore stale check_suite events for another head.
 				if ev.SHA != "" && opts.ExpectedHead != "" && ev.SHA != opts.ExpectedHead && ev.Event == "check_suite" {
 					continue
 				}
