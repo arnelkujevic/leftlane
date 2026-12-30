@@ -123,7 +123,7 @@ want "the agent has the words of the ticket on its command line" 'grep -E "^ *[0
 want "OPERATE.md finds the run by the number in the lock, with its group, and not its agent" '[ "$up" != "$lead" ] && grep -Eq "^ *$up +$lead " "$tmp/found" && ! grep -Eq "^ *[0-9]+ +$group " "$tmp/found"'
 sed "s/<group>/$lead/" "$tmp/kill.sh" >"$tmp/kill"; sh "$tmp/kill"
 wait $lead; code=$?
-want "the group ends the agent too" 'soon "! kill -0 $agent 2>/dev/null" && [ $code != 0 ]'
+want "the group ends the agent too" 'soon "! ps -o stat= -p $agent | grep -qv ^Z" && [ $code != 0 ]'
 sed -n '/^ls .*upkeep-lock/,/^git ls-remote/p' "$guide" >"$tmp/left.sh"
 soon '! ls .git | grep -q upkeep-lock && ! sh "$tmp/find.sh" | grep -q "^ *$up "' # the shell that leads can be gone before upkeep.sh has tidied up
 { sh "$tmp/find.sh" | grep "^ *$up "; sh "$tmp/left.sh" 2>/dev/null; } >"$tmp/out"; cat "$tmp/out"; cat "$tmp/out" >>"$tmp/all"
