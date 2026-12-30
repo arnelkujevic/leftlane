@@ -50,7 +50,6 @@
               # from the fixtures. The packaged CLI needs neither.
               pkgs.perl
               pkgs.jq
-              pkgs.nodejs_22
               pkgs.socat
             ];
           };

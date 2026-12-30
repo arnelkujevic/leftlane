@@ -25,6 +25,11 @@ func main() {
 		policy()
 	case "log":
 		logSample(os.Args[2])
+	case "mockmodel":
+		if len(os.Args) < 3 {
+			os.Exit(2)
+		}
+		serveMockModel(os.Args[2], os.Args[3:])
 	case "repeat":
 		n, err := strconv.Atoi(os.Args[2])
 		if err != nil || n < 0 || n > 100000 {
