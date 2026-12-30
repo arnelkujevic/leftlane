@@ -115,9 +115,9 @@ func Update(kit, project string, undo bool, out io.Writer) error {
 		}
 		switch {
 		case blob(cur.data, len(old)) != old:
-			fmt.Fprintf(out, "kept     %s (changed by this project)\\n", rel)
+			fmt.Fprintf(out, "kept     %s (changed by this project)\n", rel)
 		case old == new:
-			fmt.Fprintf(out, "same     %s\\n", rel)
+			fmt.Fprintf(out, "same     %s\n", rel)
 		default:
 			src, err := read(filepath.Join(kit, rel))
 			if err != nil {
@@ -143,7 +143,7 @@ func Update(kit, project string, undo bool, out io.Writer) error {
 			return err
 		}
 		if _, err := os.Lstat(dest); err == nil {
-			fmt.Fprintf(out, "kept     %s (already exists)\\n", rel)
+			fmt.Fprintf(out, "kept     %s (already exists)\n", rel)
 			continue
 		} else if !os.IsNotExist(err) {
 			return err
@@ -159,10 +159,10 @@ func Update(kit, project string, undo bool, out io.Writer) error {
 	}
 	if len(additions) > 0 {
 		var manifest strings.Builder
-		fmt.Fprintf(&manifest, "%s\\n", lines[0])
+		fmt.Fprintf(&manifest, "%s\n", lines[0])
 		for _, rel := range inventory {
 			if hash, ok := hashes[rel]; ok {
-				fmt.Fprintf(&manifest, "%s %s\\n", hash, rel)
+				fmt.Fprintf(&manifest, "%s %s\n", hash, rel)
 			}
 		}
 		next = []byte(manifest.String())
