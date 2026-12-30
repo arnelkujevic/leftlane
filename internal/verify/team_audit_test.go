@@ -24,7 +24,11 @@ func TestIndependentReviewRolloutFixturesAndAPICount(t *testing.T) {
 	mockGH := `#!/bin/sh
 echo "$*" >>"$HUB/calls"
 case "$2" in
-repos/nobody/leftlane-audit) echo '{"default_branch":"main"}' ;;
+repos/nobody/leftlane-audit) echo '{"default_branch":"main","security_and_analysis":{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"}}}' ;;
+*/code-scanning/default-setup) echo '{"state":"configured"}' ;;
+*/vulnerability-alerts) echo '{}' ;;
+*/automated-security-fixes) echo '{}' ;;
+*/private-vulnerability-reporting) echo '{}' ;;
 */rules/branches/main) cat "$HUB/rules" ;;
 */rulesets/30450477) cat "$HUB/details" ;;
 */git/trees/main?recursive=1) echo '{"truncated":false,"tree":[{"path":".github/CODEOWNERS","type":"blob"},{"path":"scripts/check.sh","type":"blob"}]}' ;;

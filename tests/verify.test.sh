@@ -30,9 +30,14 @@ team() (
   cat >gh <<'G'
 #!/bin/sh
 case $2 in
-repos/nobody/refunds) echo '{"default_branch":"trunk"}' ;;
+repos/nobody/refunds) cat "$HUB/security" 2>/dev/null || echo '{"default_branch":"trunk","security_and_analysis":{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"}}}' ;;
 */rules/branches/trunk) cat "$HUB/rules" ;;
 */rulesets/7) cat "$HUB/details" ;;
+*/code-scanning/default-setup) cat "$HUB/code-scan" 2>/dev/null || echo '{"state":"configured"}' ;;
+*/code-scanning/analyses*) cat "$HUB/analyses" 2>/dev/null || echo '[]' ;;
+*/vulnerability-alerts) [ ! -f "$HUB/dep-alerts-disabled" ] || { grep -q '^403' "$HUB/dep-alerts-disabled" && echo 'HTTP 403' >&2 || echo 'HTTP 404' >&2; exit 1; } ;;
+*/automated-security-fixes) [ ! -f "$HUB/dep-updates-disabled" ] || { grep -q '^403' "$HUB/dep-updates-disabled" && echo 'HTTP 403' >&2 || echo 'HTTP 404' >&2; exit 1; } ;;
+*/private-vulnerability-reporting) [ ! -f "$HUB/private-report-disabled" ] || { grep -q '^403' "$HUB/private-report-disabled" && echo 'HTTP 403' >&2 || echo 'HTTP 404' >&2; exit 1; } ;;
 */git/trees/trunk?recursive=1) echo '{"truncated":false,"tree":[{"path":"REVIEW.md","type":"blob"},{"path":".github/CODEOWNERS","type":"blob"},{"path":"scripts/check.sh","type":"blob"}]}' ;;
 */contents/.github/CODEOWNERS?ref=trunk) cat "$HUB/owners" ;;
 */codeowners/errors?ref=trunk) echo '{"errors":[]}' ;;
@@ -73,6 +78,26 @@ G
   probe base 1 'blocked .*bypass.*unknown'
   rm details
   probe base 1 'blocked .*bypass.*unknown'
+  echo '{"bypass_actors":[]}' >details
+  security_probe() {
+    sh "$here/verify.sh" --team . >result 2>&1; status=$?
+    if [ "$status" = "$1" ] && grep -qF "$2" result; then echo "ok    security posture $2"
+    else echo "WRONG security posture $2 (exit $status)"; cat result; exit 1; fi
+  }
+  echo '{"state":"configured"}' >code-scan
+  echo '{"default_branch":"trunk","security_and_analysis":{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"}}}' >security
+  security_probe 0 'Security posture: 6 probes (6 clear, 0 disabled, 0 unverified)'
+  echo '{"state":"not-configured"}' >code-scan
+  echo '{"default_branch":"trunk","security_and_analysis":{"secret_scanning":{"status":"disabled"},"secret_scanning_push_protection":{"status":"disabled"}}}' >security
+  touch dep-alerts-disabled dep-updates-disabled private-report-disabled
+  security_probe 1 'Security posture: 6 probes (0 clear, 5 disabled, 1 unverified)'
+  echo '{}' >code-scan
+  echo '{"default_branch":"trunk"}' >security
+  echo '[]' >analyses
+  echo '403' >dep-alerts-disabled
+  echo '403' >dep-updates-disabled
+  echo '403' >private-report-disabled
+  security_probe 1 'Security posture: 6 probes (0 clear, 0 disabled, 6 unverified)'
 )
 # team runs in the worker pool below when $# = 0
 

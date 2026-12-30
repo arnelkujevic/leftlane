@@ -61,7 +61,49 @@ you()  { echo "your turn  $1"; open=$((open + 1)); }
 expect() { if eval "$2" >/dev/null 2>&1; then ok "$1"; else fail "$1"; fi; }
 
 api() { perl "$here/scripts/limit" 30 gh api "$@" 2>"$tmp/out"; }
-if [ "$team" = 1 ]; then . "$here/team.sh"; exit; fi
+security_state() {
+  case $2 in
+    enabled) ok "$1"; security_clear=$((security_clear + 1)) ;;
+    disabled) fail "$1: disabled"; security_blocked=$((security_blocked + 1)) ;;
+    *) echo "unverified  $1: unknown or unavailable"; bad=$((bad + 1)); security_unknown=$((security_unknown + 1)) ;;
+  esac
+}
+team_security() {
+  security_clear=0 security_blocked=0 security_unknown=0
+  if api "$base/code-scanning/default-setup" >"$tmp/default-scan"; then
+    scan=$(jq -r '.state // empty' "$tmp/default-scan")
+    case $scan in configured) scan_state=enabled ;; not-configured) scan_state=disabled ;; *) scan_state=unknown ;; esac
+  else scan_state=unknown; fi
+  if [ "$scan_state" = unknown ] && api "$base/code-scanning/analyses?per_page=1" >"$tmp/analyses"; then
+    [ "$(jq -r 'if type=="array" then length else -1 end' "$tmp/analyses")" -gt 0 ] 2>/dev/null && scan_state=enabled
+  fi
+  security_state "code scanning setup" "$scan_state"
+
+  if [ -s "$tmp/repo" ] && jq -e 'type=="object"' "$tmp/repo" >/dev/null 2>&1; then
+    cp "$tmp/repo" "$tmp/security"
+    security_state "secret scanning alerts" "$(jq -r '.security_and_analysis.secret_scanning.status // "unknown"' "$tmp/security")"
+    security_state "secret scanning push protection" "$(jq -r '.security_and_analysis.secret_scanning_push_protection.status // "unknown"' "$tmp/security")"
+  else
+    security_state "secret scanning alerts" unknown
+    security_state "secret scanning push protection" unknown
+  fi
+
+  for item in "Dependabot alerts:vulnerability-alerts" "Dependabot security updates:automated-security-fixes" "private vulnerability reporting:private-vulnerability-reporting"; do
+    label=${item%%:*}; endpoint=${item#*:}
+    if api "$base/$endpoint" >/dev/null; then state=enabled
+    elif grep -qi 'HTTP 404' "$tmp/out" && [ "$endpoint" != private-vulnerability-reporting ]; then state=disabled
+    else state=unknown; fi
+    security_state "$label" "$state"
+  done
+  echo "Security posture: 6 probes ($security_clear clear, $security_blocked disabled, $security_unknown unverified)"
+}
+if [ "$team" = 1 ]; then
+  . "$here/team.sh"
+  team_security
+  echo "$bad blocked, $open for you"
+  [ "$bad" = 0 ]
+  exit $?
+fi
 
 # The default branch, whatever it is called. Asks the remote, because a clone may not know
 default=$(perl "$here/scripts/limit" 20 git -C "$project" ls-remote --symref origin HEAD 2>/dev/null | sed -n 's|^ref: refs/heads/\(.*\)[[:space:]]HEAD$|\1|p')

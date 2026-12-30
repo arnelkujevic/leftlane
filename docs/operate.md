@@ -178,8 +178,19 @@ verification. Use a reader with visibility into the rulesets for the audit.
 Coverage checks tracked scripts, hooks, GitHub and agent configuration,
 AGENTS.md, CLAUDE.md, REVIEW.md, opencode.json and CODEOWNERS. Use `*`, root-relative
 file paths or root-relative directories with or without a trailing `/`. Other patterns or
-GitHub-reported owner errors block verification. This checks rulesets only.
-It cannot prove reviewer independence or test the actual merge decision.
+GitHub-reported owner errors block verification.
+
+Team mode also reads security posture settings. It checks that code scanning has a
+configured default setup or recorded analysis, secret scanning and push protection
+are enabled, Dependabot alerts and security updates are enabled, and private
+vulnerability reporting is enabled. GitHub may hide secret-scanning status or return
+an unavailable response when the reader lacks repository administration access; those
+states are `unverified` and count as blocked. A 404 from the Dependabot setting
+endpoints is reported as disabled. A 404 from private vulnerability reporting remains
+`unverified`, since GitHub may hide that setting for personal-account repositories.
+GitHub does not expose every security toggle for every personal-account repository,
+so unavailable states remain unverified instead of being called clear. The audit is
+read-only and cannot prove reviewer independence or test the actual merge decision.
 
 In a disposable repository with equivalent protections, use an existing
 non-admin contributor account without bypass rights. Open a test PR touching
