@@ -248,11 +248,11 @@ chmod +x scripts/stop.sh; all_files >"$tmp/before"
 
 # An update with a broken hook, committed and in use
 cp -p "$kit/.githooks/pre-push" "$tmp/good"; printf '#!/bin/sh\nif then\n' >"$tmp/broken"; cat "$tmp/broken" >"$kit/.githooks/pre-push"
-go update; git add scripts .githooks .agents .claude .codex .gemini .github; git commit -qm "Update Leftlane, and more"; cp -p .githooks/* .git/hooks/
+go update; git add scripts .githooks .agents .claude .codex .github; git add -f .gemini/settings.json; git commit -qm "Update Leftlane, and more"; cp -p .githooks/* .git/hooks/
 want "the broken hook is active: no branch goes through" '! works b'
 head=$(git rev-parse HEAD); go undo
 want "back after a commit: the files are as before, the commit stays" '[ $code = 0 ] && back && [ "$(git rev-parse HEAD)" = "$head" ] && [ -f new.txt ]'
-git add scripts .githooks .agents .claude .codex .gemini .github; git commit -qm "Take the update back"
+git add scripts .githooks .agents .claude .codex .github; git add -f .gemini/settings.json; git commit -qm "Take the update back"
 want "the same content and modes in git" 'git diff --quiet "$before" HEAD -- . ":!new.txt" && [ -z "$(git diff --summary "$before" HEAD -- . ":!new.txt")" ]'
 want "the hook that git runs is the old one again, and works" 'cmp -s .git/hooks/pre-push .githooks/pre-push && works d'
 cat "$tmp/good" >"$kit/.githooks/pre-push"
