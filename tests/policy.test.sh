@@ -19,7 +19,7 @@ expect_workflow_line '          LEFTLANE_TIMINGS: ${{ runner.temp }}/leftlane-ch
 expect_workflow_line '        run: sh scripts/check.sh' 'check command stays unchanged'
 expect_workflow_line '      - name: Summarize check timings' 'job summary lists slow suites'
 expect_workflow_line '      - name: Upload check timings' 'timing TSVs are uploaded'
-expect_workflow_line '        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2' 'artifact action is pinned'
+expect_workflow_line '        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2' 'artifact action is pinned'
 expect_workflow_line '          if-no-files-found: warn' 'missing timing files only warn'
 expect_workflow_line '          retention-days: 7' 'timing artifact retention is seven days'
 expect_workflow_line '            ${{ runner.temp }}/leftlane-check-timings/steps.tsv' 'step timing file is uploaded'
@@ -47,11 +47,17 @@ echo "ok    check has no event filters"
 agents=.github/workflows/agents.yml
 grep -Fqx '      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23' "$agents" || { echo "FAIL  agents installs Nix"; exit 1; }
 echo "ok    agents installs Nix"
-grep -Fqx "      - run: nix --extra-experimental-features 'nix-command flakes' develop --command env PACKAGED_HOOKS=\${{ matrix.packaged }} STRICT=1 sh tests/agents.test.sh" "$agents" || { echo "FAIL  agents tests run inside the flake shell"; exit 1; }
-echo "ok    agents tests run inside the flake shell"
-grep -Fqx '          - packaged: "1"' "$agents" || { echo "FAIL  agents matrix has the packaged variant"; exit 1; }
-grep -Fqx '          - packaged: "0"' "$agents" || { echo "FAIL  agents matrix has the source variant"; exit 1; }
-echo "ok    agents variants run as parallel matrix legs"
+grep -Fqx "      - run: nix --extra-experimental-features 'nix-command flakes' develop .#\${{ matrix.client }} --command env AGENTS_ONLY=\${{ matrix.client }} PACKAGED_HOOKS=\${{ matrix.packaged }} STRICT=1 sh tests/agents.test.sh" "$agents" || { echo "FAIL  agents tests run inside the per-client flake shell"; exit 1; }
+echo "ok    agents tests run inside the per-client flake shell"
+if [ "$(grep -c -- '- client:' "$agents")" != 10 ]; then
+  echo "FAIL  agents matrix has five clients in both variants"
+  exit 1
+fi
+echo "ok    agents matrix has five clients in both variants"
+grep -Fqx '          summarize: false' "$agents" || { echo "FAIL  agents suppress the installer timeline summary"; exit 1; }
+grep -Fqx '        name: summary' "$agents" || { echo "FAIL  agents job writes its own summary"; exit 1; }
+grep -Fqx '        name: summary' .github/workflows/languages.yml || { echo "FAIL  languages job writes a summary"; exit 1; }
+echo "ok    job summaries are the compact tables, not installer timelines"
 expect_workflow_line '      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0' 'check caches the Go build cache'
 expect_workflow_line '          path: ~/.cache/go-build' 'Go build cache lives in the default cache dir'
 if grep -Fq 'npm install' "$agents" .github/workflows/check.yml; then

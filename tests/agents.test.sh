@@ -6,6 +6,7 @@
 # No account and no tokens. Needs git, Go, and the five programs on PATH.
 # CI gets all of them from the pinned flake at the repository root: nix develop --command sh tests/agents.test.sh
 # Leaves out one that is not installed, unless STRICT=1.
+# AGENTS_ONLY=<name> runs only that client's cases. CI uses it for per-client matrix legs.
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
@@ -103,18 +104,29 @@ T
   [ $bad = 0 ] || tail -n 20 "$d/out"
   return $bad
 }
-try stop claude -p hello >"$tmp/1" 2>&1 & a=$!
-try stop codex exec --dangerously-bypass-hook-trust hello >"$tmp/2" 2>&1 & b=$!
-try stop gemini -m gemini-2.5-pro -p hello >"$tmp/3" 2>&1 & c=$!
-red=0; wait $a || red=1; wait $b || red=1; wait $c || red=1
-try stop grok --trust -m fake -p hello >"$tmp/4" 2>&1 & a=$!
-try stop opencode run --standalone hello >"$tmp/5" 2>&1 & b=$!
-wait $a || red=1; wait $b || red=1
-try rights claude -p hello >"$tmp/6" 2>&1 & a=$!
-try rights codex exec --dangerously-bypass-hook-trust hello >"$tmp/7" 2>&1 & b=$!
-wait $a || red=1; wait $b || red=1
-try rights grok --trust --always-approve -m fake -p hello >"$tmp/8" 2>&1 & a=$!
-try rights opencode run --standalone hello >"$tmp/9" 2>&1 & b=$!
-wait $a || red=1; wait $b || red=1
-cat "$tmp"/[1-9]
+selected() { [ -z "${AGENTS_ONLY:-}" ] || [ "$AGENTS_ONLY" = "$1" ]; }
+pids=
+launch() { # <slot> <test> <name> <command...>
+  _slot=$1; shift
+  if selected "$2"; then try "$@" >"$tmp/$_slot" 2>&1 & pids="$pids $!"; fi
+}
+wait_group() {
+  for _pid in $pids; do wait "$_pid" || red=1; done
+  pids=
+}
+red=0
+launch 1 stop claude -p hello
+launch 2 stop codex exec --dangerously-bypass-hook-trust hello
+launch 3 stop gemini -m gemini-2.5-pro -p hello
+wait_group
+launch 4 stop grok --trust -m fake -p hello
+launch 5 stop opencode run --standalone hello
+wait_group
+launch 6 rights claude -p hello
+launch 7 rights codex exec --dangerously-bypass-hook-trust hello
+wait_group
+launch 8 rights grok --trust --always-approve -m fake -p hello
+launch 9 rights opencode run --standalone hello
+wait_group
+for _n in 1 2 3 4 5 6 7 8 9; do [ -f "$tmp/$_n" ] && cat "$tmp/$_n"; done
 exit $red
