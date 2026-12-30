@@ -27,5 +27,11 @@
         ]
       }
     ]
+  },
+  "general": {
+    "sessionRetention": {
+      "enabled": true,
+      "maxAge": "184d"
+    }
   }
 }
