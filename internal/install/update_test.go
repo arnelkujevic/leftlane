@@ -137,3 +137,63 @@ func TestRedirectedAgents(t *testing.T) {
 		t.Fatal("wrote outside project")
 	}
 }
+
+func TestUpdateAddsAndUndoRemovesCopilotArtifacts(t *testing.T) {
+	kit, root := fixture(t)
+	paths := []string{
+		".github/workflows/copilot-setup-steps.yml",
+		".github/agents/maintainer.agent.md",
+		".github/copilot-instructions.md",
+	}
+	inventory := filepath.Join(kit, "snapshot.sh")
+	data, err := os.ReadFile(inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Replace(string(data), "scripts/limit scripts/stop.sh .agents/*.md", "scripts/limit scripts/stop.sh .agents/*.md .github/workflows/copilot-setup-steps.yml .github/agents/maintainer.agent.md .github/copilot-instructions.md", 1)
+	if text == string(data) {
+		t.Fatal("fixture inventory not updated")
+	}
+	write(t, inventory, text)
+	for _, rel := range paths {
+		write(t, filepath.Join(kit, rel), "new "+rel)
+	}
+	if err := Update(kit, root, false, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range paths {
+		check(t, filepath.Join(root, rel), "new "+rel)
+	}
+	if err := Update(kit, root, true, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range paths {
+		if _, err := os.Lstat(filepath.Join(root, rel)); !os.IsNotExist(err) {
+			t.Fatalf("undo left %s behind: %v", rel, err)
+		}
+	}
+}
+
+func TestUndoPreservesEditedAddedCopilotArtifact(t *testing.T) {
+	kit, root := fixture(t)
+	rel := ".github/copilot-instructions.md"
+	inventory := filepath.Join(kit, "snapshot.sh")
+	data, err := os.ReadFile(inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Replace(string(data), "scripts/limit scripts/stop.sh .agents/*.md", "scripts/limit scripts/stop.sh .agents/*.md .github/copilot-instructions.md", 1)
+	if text == string(data) {
+		t.Fatal("fixture inventory not updated")
+	}
+	write(t, inventory, text)
+	write(t, filepath.Join(kit, rel), "new template")
+	if err := Update(kit, root, false, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, rel), "project edit")
+	if err := Update(kit, root, true, io.Discard); err == nil {
+		t.Fatal("undo removed a project edit")
+	}
+	check(t, filepath.Join(root, rel), "project edit")
+}
