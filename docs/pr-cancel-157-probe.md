@@ -1,3 +1,3 @@
 # Disposable check cancellation probe
 
-Probe 1.
+Probe 2.
