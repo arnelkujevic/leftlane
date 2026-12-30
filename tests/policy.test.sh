@@ -47,31 +47,34 @@ echo "ok    check has no event filters"
 agents=.github/workflows/agents.yml
 grep -Fqx '      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23' "$agents" || { echo "FAIL  agents installs Nix"; exit 1; }
 echo "ok    agents installs Nix"
-agent_prefix="        run: nix --extra-experimental-features 'nix-command flakes' develop .#\${{ matrix.client }} --command env AGENTS_ONLY=\${{ matrix.client }} PACKAGED_HOOKS="
+if [ "$(grep -Fc 'develop .#${{ matrix.client }} --command sh -c' "$agents")" != 1 ]; then
+  echo "FAIL  one Nix flake shell runs both hook modes"
+  exit 1
+fi
+echo "ok    both agent hook modes share one client flake shell"
+mode_prefix='            if AGENTS_ONLY=${{ matrix.client }} PACKAGED_HOOKS='
 for mode in 0 1; do
-  if ! grep -Fqx "${agent_prefix}${mode} STRICT=1 sh tests/agents.test.sh" "$agents"; then
-    echo "FAIL  agents mode $mode stays strict inside the per-client flake shell"
+  if ! grep -Fqx "${mode_prefix}${mode} STRICT=1 sh tests/agents.test.sh; then" "$agents"; then
+    echo "FAIL  agent mode $mode stays strict inside the client flake shell"
     exit 1
   fi
 done
-echo "ok    both agent hook modes stay strict inside the per-client flake shell"
+echo "ok    both agent hook modes run strict inside the client flake shell"
+if [ "$(grep -Fxc '              status=1' "$agents")" != 2 ]; then
+  echo "FAIL  both agent mode failures are retained"
+  exit 1
+fi
+echo "ok    both agent mode results affect the job verdict"
 grep -Fqx '        client: [claude, codex, gemini, grok, opencode]' "$agents" || { echo "FAIL  agents matrix has exactly five clients"; exit 1; }
 if grep -Eq '^[[:space:]]+packaged:' "$agents"; then
   echo "FAIL  hook modes are not a second matrix dimension"
   exit 1
 fi
 echo "ok    agents has five client jobs, not ten client/mode jobs"
-if ! awk '
-  $0 == "      - name: source hooks" { source = NR }
-  $0 == "      - if: always()" && source && !packaged { packaged_if = NR }
-  $0 == "        name: packaged hooks" { packaged = NR }
-  $0 == "        name: summary" { summary = NR }
-  END { exit !(source && packaged_if > source && packaged > packaged_if && summary > packaged) }
-' "$agents"; then
-  echo "FAIL  packaged mode runs after source mode even when source mode fails"
-  exit 1
-fi
-echo "ok    packaged mode is always checked after source mode"
+grep -Fqx '          VERSION: ${{ steps.clients.outputs.version }}' "$agents" || { echo "FAIL  summary uses the client version from the shared flake shell"; exit 1; }
+echo "ok    summary uses the client version from the shared flake shell"
+grep -Fq 'version=%s\n' "$agents" || { echo "FAIL  shared flake shell publishes its client version"; exit 1; }
+echo "ok    client version is captured in the shared flake shell"
 grep -Fqx '          summarize: false' "$agents" || { echo "FAIL  agents suppress the installer timeline summary"; exit 1; }
 grep -Fqx '        name: summary' "$agents" || { echo "FAIL  agents job writes its own summary"; exit 1; }
 grep -Fqx '        name: summary' .github/workflows/languages.yml || { echo "FAIL  languages job writes a summary"; exit 1; }
