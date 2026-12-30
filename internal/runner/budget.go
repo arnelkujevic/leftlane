@@ -258,14 +258,7 @@ func quoteShellArg(s string) string {
 }
 
 func hasNonWhitespace(s string) bool {
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case ' ', '\t', '\n', '\r', '\f', '\v':
-		default:
-			return true
-		}
-	}
-	return false
+	return strings.TrimSpace(s) != ""
 }
 
 func stripAdapterEnv(env []string) []string {
