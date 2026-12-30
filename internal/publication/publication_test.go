@@ -234,8 +234,7 @@ func TestConcurrentWorkersLockRace(t *testing.T) {
 
 	var winners, blocked atomic.Int32
 	var wg sync.WaitGroup
-	// Use two distinct positive fake PIDs that are alive? Both use os.Getpid() so
-	// AcquireLock returns ErrLocked once the first acquires it without releasing yet.
+	// Both calls use this process's live PID; only one can hold the lock.
 	start := make(chan struct{})
 	for i := 0; i < 2; i++ {
 		wg.Add(1)
