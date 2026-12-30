@@ -235,7 +235,7 @@ Two limits stay visible. The Gemini CLI Nix package is a `buildNpmPackage`: the 
 
 ### Independent review rollout checklist
 
-Read-only diagnosis of `main` (`sh verify.sh --team .` on `281b265`, ruleset `30450477`):
+Historical read-only diagnosis as of 2026-12-29: `sh verify.sh --team .` on `281b265`, ruleset `30450477`:
 required CI (`check`), stale-approval dismissal, and zero bypasses are `clear`,
 while `minimum approvals: 0` and `owner coverage: unknown or owner review not required`
 are `blocked`.
