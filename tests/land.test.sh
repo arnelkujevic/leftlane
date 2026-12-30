@@ -1,10 +1,10 @@
 #!/bin/sh
 # Tests land.sh against a local remote and a gh that only pretends. Needs git.
-if [ -n "$1" ]; then export LEFTLANE_CLI=$1; fi
+if [ -n "$1" ]; then export LAND_CLI=$1; fi
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
-unset CLAUDECODE CODEX_THREAD_ID GEMINI_CLI OPENCODE METHOD LAND_CLI; export AGENT=none
+unset CLAUDECODE CODEX_THREAD_ID GEMINI_CLI OPENCODE METHOD; export AGENT=none
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 export WAIT=0 GH=$tmp/gh
 mkdir -p "$GH" "$tmp/bin"
@@ -165,7 +165,7 @@ want "GitHub does not say how main is: stops too" "[ \$code = 1 ] && has 'cannot
 rm -f "$GH/main-fail"
 echo cancelled >"$GH/main-check"; out=$(sh "$here/scripts/land.sh" 28 2>&1); code=$?; rm "$GH/main-check"
 want "a cancelled check on main is not red: merges" "[ \$code = 0 ] && merged 28"
-cli=${LEFTLANE_CLI:-}
+cli=${LAND_CLI:-}
 if [ -z "$cli" ] && command -v go >/dev/null && [ -f "$here/go.mod" ]; then
   (cd "$here" && GOPROXY=off go build -trimpath -o "$tmp/cli" ./cmd/leftlane) || exit 1
   cli=$tmp/cli
@@ -177,7 +177,7 @@ if [ -n "$cli" ]; then
     printf '#!/bin/sh\necho %s >>"$GH/hits"\nexit 99\n' "$tool" >"$tmp/bin/$tool"
     chmod +x "$tmp/bin/$tool"
   done
-  export LEFTLANE_CLI="$cli" REQUIRE_APPROVAL=1
+  export LAND_CLI="$cli" REQUIRE_APPROVAL=1
   out=$(sh "$here/scripts/land.sh" 36 2>&1)
   want "missing approval leaves the branch for retry" "! merged 36 && has 'final check refused merge'"
   echo APPROVED >"$GH/36/review"; touch "$GH/36/stale"
@@ -196,10 +196,10 @@ R
   mkdir "$tmp/store"; : >"$tmp/pin"
   pr 37 pinned.txt yes; echo APPROVED >"$GH/37/review"
   printf '%s\n' "$tmp/resolver" "$tmp/store" 0.3.0 "$tmp/pin" >.git/agent-cli
-  export CLI_PATH="$cli"; unset LEFTLANE_CLI LAND_CLI
+  export CLI_PATH="$cli"; unset LAND_CLI
   out=$(sh "$here/scripts/land.sh" 37 2>&1)
   want "pinned project lands with no Go, Perl or jq" 'merged 37 && [ ! -e "$GH/hits" ]'
 fi
-out=$(LEFTLANE_CLI="$tmp/missing-cli" sh "$here/scripts/land.sh" 38 2>&1); code=$?
+out=$(LAND_CLI="$tmp/missing-cli" sh "$here/scripts/land.sh" 38 2>&1); code=$?
 want "missing CLI stops before landing with a clear error" '[ "$code" = 2 ] && has "leftlane CLI is missing or not executable"'
 exit $bad

@@ -30,8 +30,6 @@ EOF
 job=$1 requested=''
 if [ -n "${UPKEEP_CLI:-}" ]; then
   UPKEEP_CLI=$(sh "$here/resolve-cli.sh" "$UPKEEP_CLI") || exit 2
-elif [ -n "${LEFTLANE_CLI:-}" ]; then
-  UPKEEP_CLI=$(sh "$here/resolve-cli.sh" "$LEFTLANE_CLI") || exit 2
 else
   UPKEEP_CLI=$(sh "$here/resolve-cli.sh")
   cli_status=$?

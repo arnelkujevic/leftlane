@@ -26,8 +26,6 @@ here=$(cd "$(dirname "$0")" && pwd)
 export GIT_TERMINAL_PROMPT=0 # a question nobody sees would hang
 if [ -n "${LAND_CLI:-}" ]; then
   LAND_CLI=$(sh "$here/resolve-cli.sh" "$LAND_CLI") || exit 2
-elif [ -n "${LEFTLANE_CLI:-}" ]; then
-  LAND_CLI=$(sh "$here/resolve-cli.sh" "$LEFTLANE_CLI") || exit 2
 else
   LAND_CLI=$(sh "$here/resolve-cli.sh")
   cli_status=$?

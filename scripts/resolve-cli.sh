@@ -1,6 +1,6 @@
 #!/bin/sh
-# Prints the executable selected by LEFTLANE_CLI or the clone-local verified pin.
-candidate=${1:-${LEFTLANE_CLI:-}}
+# Prints an explicitly selected executable or the clone-local verified pin.
+candidate=${1:-}
 if [ -n "$candidate" ]; then
   case $candidate in /*) ;; *) echo "leftlane CLI needs an absolute path" >&2; exit 2 ;; esac
   [ -f "$candidate" ] && [ -x "$candidate" ] || { echo "leftlane CLI is missing or not executable" >&2; exit 2; }

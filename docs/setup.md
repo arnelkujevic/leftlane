@@ -159,12 +159,12 @@ The command refuses to overwrite an existing pin.
 The packaged hooks use sh, dirname, Git, the resolver, the installed CLI and
 whatever the project check runs. A broken pin blocks pushes. `scripts/land.sh`
 and `scripts/upkeep.sh` resolve the same pin automatically. Set
-`LEFTLANE_CLI="$selected"` to select the verified executable directly. Test with
+`LAND_CLI="$selected"` or `UPKEEP_CLI="$selected"` to select the verified executable directly. Test with
 `echo '{}' | sh scripts/stop.sh` from the project root and inspect the response.
 Pinned runtime executables are sh, Git, the resolver and the verified CLI;
 live ticket, upkeep and land operations also use authenticated `gh`, the
 project's own check tools and its selected agent client. A broken pin or an
-invalid `LEFTLANE_CLI` stops with an error before the operation starts.
+invalid explicit CLI paths stop with an error before the operation starts.
 Unpinned projects retain the compatibility shell hooks and need Perl for those
 legacy paths. Pinned land and upkeep runs use the verified CLI for deadlines,
 budget accounting, receipts, ticket context, recovery paths, review findings
@@ -174,7 +174,7 @@ final read. The GitHub CLI still needs its own authentication for live jobs.
 Use the absolute, verified executable returned by `dist resolve` for jobs:
 
 ```sh
-LEFTLANE_CLI="$selected" sh scripts/upkeep.sh runs
+UPKEEP_CLI="$selected" sh scripts/upkeep.sh runs
 ```
 
 The verified project pin supplies this executable automatically on later
