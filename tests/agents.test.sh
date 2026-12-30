@@ -7,6 +7,10 @@
 # CI gets all of them from the pinned flake at the repository root: nix develop --command sh tests/agents.test.sh
 # Leaves out one that is not installed, unless STRICT=1.
 here=$(cd "$(dirname "$0")/.." && pwd)
+case ${AGENTS_ONLY:-} in
+  "" | claude | codex | gemini | grok | opencode) ;;
+  *) echo "unknown AGENTS_ONLY client: $AGENTS_ONLY" >&2; exit 2 ;;
+esac
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 
@@ -103,18 +107,23 @@ T
   [ $bad = 0 ] || tail -n 20 "$d/out"
   return $bad
 }
-try stop claude -p hello >"$tmp/1" 2>&1 & a=$!
-try stop codex exec --dangerously-bypass-hook-trust hello >"$tmp/2" 2>&1 & b=$!
-try stop gemini -m gemini-2.5-pro -p hello >"$tmp/3" 2>&1 & c=$!
+try_selected() { # <test> <client> <command ...>
+  test=$1; name=$2; shift 2
+  [ -z "${AGENTS_ONLY:-}" ] || [ "$AGENTS_ONLY" = "$name" ] || return 0
+  try "$test" "$name" "$@"
+}
+try_selected stop claude -p hello >"$tmp/1" 2>&1 & a=$!
+try_selected stop codex exec --dangerously-bypass-hook-trust hello >"$tmp/2" 2>&1 & b=$!
+try_selected stop gemini -m gemini-2.5-pro -p hello >"$tmp/3" 2>&1 & c=$!
 red=0; wait $a || red=1; wait $b || red=1; wait $c || red=1
-try stop grok --trust -m fake -p hello >"$tmp/4" 2>&1 & a=$!
-try stop opencode run --standalone hello >"$tmp/5" 2>&1 & b=$!
+try_selected stop grok --trust -m fake -p hello >"$tmp/4" 2>&1 & a=$!
+try_selected stop opencode run --standalone hello >"$tmp/5" 2>&1 & b=$!
 wait $a || red=1; wait $b || red=1
-try rights claude -p hello >"$tmp/6" 2>&1 & a=$!
-try rights codex exec --dangerously-bypass-hook-trust hello >"$tmp/7" 2>&1 & b=$!
+try_selected rights claude -p hello >"$tmp/6" 2>&1 & a=$!
+try_selected rights codex exec --dangerously-bypass-hook-trust hello >"$tmp/7" 2>&1 & b=$!
 wait $a || red=1; wait $b || red=1
-try rights grok --trust --always-approve -m fake -p hello >"$tmp/8" 2>&1 & a=$!
-try rights opencode run --standalone hello >"$tmp/9" 2>&1 & b=$!
+try_selected rights grok --trust --always-approve -m fake -p hello >"$tmp/8" 2>&1 & a=$!
+try_selected rights opencode run --standalone hello >"$tmp/9" 2>&1 & b=$!
 wait $a || red=1; wait $b || red=1
 cat "$tmp"/[1-9]
 exit $red
