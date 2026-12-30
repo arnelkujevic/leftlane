@@ -212,10 +212,10 @@ if [ "$lang" = other ]; then
 fi
 
 failed=0
-# Dynamic 4-worker pool (no wave barrier stalls): each worker reads one token, runs, returns token
+# Dynamic 8-worker pool (no wave barrier stalls): each worker reads one token, runs, returns token
 mkfifo "$tmp/pool"
 exec 9<>"$tmp/pool"
-printf 'x\nx\nx\nx\n' >&9
+printf 'x\nx\nx\nx\nx\nx\nx\nx\n' >&9
 spawn() {
   read -r _tok <&9
   (
@@ -232,7 +232,7 @@ run_good() {
 run_good_log() { run_good >"$tmp/00_good.0.log" 2>&1; }
 run_team_log() { team >"$tmp/00_team.0.log" 2>&1 || echo "WRONG team failed"; }
 
-# <lines verify.sh has to report, with | between them> <command that plants the mistakes>. Up to four at a time, each in its own copy
+# <lines verify.sh has to report, with | between them> <command that plants the mistakes>. Up to eight at a time, each in its own copy
 count=0
 mistake() {
   count=$((count + 1))

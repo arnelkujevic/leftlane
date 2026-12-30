@@ -57,7 +57,8 @@ trap 'rm -rf "$root"' EXIT
 
 mkfifo "$root/pool"
 exec 9<>"$root/pool"
-printf 'x\nx\nx\nx\n' >&9
+# Eight workers on four cores: groups spend part of their time waiting on limits and polls.
+printf 'x\nx\nx\nx\nx\nx\nx\nx\n' >&9
 spawn_group() {
   name=$1
   read -r _tok <&9
@@ -1127,6 +1128,7 @@ DO='echo competitor-ran >>"$HUB/competitor"' PATH="$SENTINEL_BIN:$PATH" sh scrip
 want "competing worker is blocked by lock without starting a second writer" \
   '[ "$comp_rc" = 1 ] && grep -q "locked by another run" "$tmp/comp.out" && [ ! -f "$HUB/competitor" ]'
 kill -TERM "$bg" 2>/dev/null || true
+kill -TERM "$(cat "$HUB/agent-pid" 2>/dev/null)" 2>/dev/null || true
 wait "$bg" 2>/dev/null; term_rc=$?
 want "SIGTERM without final message retains recovery snapshot with stage=interrupted and no leftover worktree" \
   '[ "$term_rc" != 0 ] && grep -qx "stage=interrupted" "$wip" && [ -d "$warc" ] && [ ! -e "$wdir" ] && tar -xOf "$warc/untracked.tar" term.txt | grep -qx term-work && ! on ticket/89 && [ ! -f "$HUB/created" ]'
