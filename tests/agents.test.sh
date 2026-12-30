@@ -112,18 +112,32 @@ try_selected() { # <test> <client> <command ...>
   [ -z "${AGENTS_ONLY:-}" ] || [ "$AGENTS_ONLY" = "$name" ] || return 0
   try "$test" "$name" "$@"
 }
-try_selected stop claude -p hello >"$tmp/1" 2>&1 & a=$!
-try_selected stop codex exec --dangerously-bypass-hook-trust hello >"$tmp/2" 2>&1 & b=$!
-try_selected stop gemini -m gemini-2.5-pro -p hello >"$tmp/3" 2>&1 & c=$!
-red=0; wait $a || red=1; wait $b || red=1; wait $c || red=1
-try_selected stop grok --trust -m fake -p hello >"$tmp/4" 2>&1 & a=$!
-try_selected stop opencode run --standalone hello >"$tmp/5" 2>&1 & b=$!
-wait $a || red=1; wait $b || red=1
-try_selected rights claude -p hello >"$tmp/6" 2>&1 & a=$!
-try_selected rights codex exec --dangerously-bypass-hook-trust hello >"$tmp/7" 2>&1 & b=$!
-wait $a || red=1; wait $b || red=1
-try_selected rights grok --trust --always-approve -m fake -p hello >"$tmp/8" 2>&1 & a=$!
-try_selected rights opencode run --standalone hello >"$tmp/9" 2>&1 & b=$!
-wait $a || red=1; wait $b || red=1
+if [ -n "${AGENTS_ONLY:-}" ]; then
+  try_selected stop claude -p hello >"$tmp/1" 2>&1 & a=$!
+  try_selected stop codex exec --dangerously-bypass-hook-trust hello >"$tmp/2" 2>&1 & b=$!
+  try_selected stop gemini -m gemini-2.5-pro -p hello >"$tmp/3" 2>&1 & c=$!
+  try_selected stop grok --trust -m fake -p hello >"$tmp/4" 2>&1 & d=$!
+  try_selected stop opencode run --standalone hello >"$tmp/5" 2>&1 & e=$!
+  try_selected rights claude -p hello >"$tmp/6" 2>&1 & f=$!
+  try_selected rights codex exec --dangerously-bypass-hook-trust hello >"$tmp/7" 2>&1 & g=$!
+  try_selected rights grok --trust --always-approve -m fake -p hello >"$tmp/8" 2>&1 & h=$!
+  try_selected rights opencode run --standalone hello >"$tmp/9" 2>&1 & i=$!
+  red=0
+  for pid in "$a" "$b" "$c" "$d" "$e" "$f" "$g" "$h" "$i"; do wait "$pid" || red=1; done
+else
+  try stop claude -p hello >"$tmp/1" 2>&1 & a=$!
+  try stop codex exec --dangerously-bypass-hook-trust hello >"$tmp/2" 2>&1 & b=$!
+  try stop gemini -m gemini-2.5-pro -p hello >"$tmp/3" 2>&1 & c=$!
+  red=0; wait $a || red=1; wait $b || red=1; wait $c || red=1
+  try stop grok --trust -m fake -p hello >"$tmp/4" 2>&1 & a=$!
+  try stop opencode run --standalone hello >"$tmp/5" 2>&1 & b=$!
+  wait $a || red=1; wait $b || red=1
+  try rights claude -p hello >"$tmp/6" 2>&1 & a=$!
+  try rights codex exec --dangerously-bypass-hook-trust hello >"$tmp/7" 2>&1 & b=$!
+  wait $a || red=1; wait $b || red=1
+  try rights grok --trust --always-approve -m fake -p hello >"$tmp/8" 2>&1 & a=$!
+  try rights opencode run --standalone hello >"$tmp/9" 2>&1 & b=$!
+  wait $a || red=1; wait $b || red=1
+fi
 cat "$tmp"/[1-9]
 exit $red
