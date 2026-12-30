@@ -33,21 +33,39 @@ jobs:
           for p in /etc/apparmor.d/bwrap*; do [ ! -f "$p" ] || sudo apparmor_parser -R "$p"; done
       - if: github.event_name == 'schedule'
         run: nix --extra-experimental-features 'nix-command flakes' flake update
-      - name: source hooks
-        run: nix --extra-experimental-features 'nix-command flakes' develop .#${{ matrix.client }} --command env AGENTS_ONLY=${{ matrix.client }} PACKAGED_HOOKS=0 STRICT=1 sh tests/agents.test.sh
-      - if: always()
-        name: packaged hooks
-        run: nix --extra-experimental-features 'nix-command flakes' develop .#${{ matrix.client }} --command env AGENTS_ONLY=${{ matrix.client }} PACKAGED_HOOKS=1 STRICT=1 sh tests/agents.test.sh
+      - name: test hooks
+        id: clients
+        run: |
+          nix --extra-experimental-features 'nix-command flakes' develop .#${{ matrix.client }} --command sh -c '
+            status=0
+            version=$("${{ matrix.client }}" --version 2>/dev/null | head -1)
+            printf "version=%s\n" "${version:-unknown}" >>"$GITHUB_OUTPUT"
+            echo "== source hooks"
+            if AGENTS_ONLY=${{ matrix.client }} PACKAGED_HOOKS=0 STRICT=1 sh tests/agents.test.sh; then
+              echo "source hooks passed"
+            else
+              echo "source hooks failed"
+              status=1
+            fi
+            echo "== packaged hooks"
+            if AGENTS_ONLY=${{ matrix.client }} PACKAGED_HOOKS=1 STRICT=1 sh tests/agents.test.sh; then
+              echo "packaged hooks passed"
+            else
+              echo "packaged hooks failed"
+              status=1
+            fi
+            exit "$status"
+          '
       - if: always()
         name: summary
         env:
           CLIENT: ${{ matrix.client }}
+          VERSION: ${{ steps.clients.outputs.version }}
         run: |
-          version=$(nix --extra-experimental-features 'nix-command flakes' develop .#${{ matrix.client }} --command ${{ matrix.client }} --version 2>/dev/null | head -1)
           {
             echo "## agents: $CLIENT"
             echo
             echo "| Client | Version | Hook modes |"
             echo "|---|---|---|"
-            echo "| $CLIENT | $version | source + packaged |"
+            echo "| $CLIENT | $VERSION | source + packaged |"
           } >> "$GITHUB_STEP_SUMMARY"
