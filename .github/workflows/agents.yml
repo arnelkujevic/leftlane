@@ -13,6 +13,7 @@ permissions:
 jobs:
   agents:
     name: agents (${{ matrix.client }}, hooks=${{ matrix.hooks }})
+    if: github.event_name != 'pull_request' || matrix.hooks == 'packaged'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
