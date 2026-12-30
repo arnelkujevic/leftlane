@@ -975,8 +975,6 @@ if [ -z "$DRY" ]; then
       new="select(.user?.login == \"$me\" and .submitted_at != null and (.submitted_at | fromdateiso8601) > $since and (.state == \"COMMENTED\" or .state == \"CHANGES_REQUESTED\"))"
       gh api "repos/{owner}/{repo}/pulls/$pr/reviews?per_page=100" --jq ".[] | $new | .id" >"$tmp/review-ids" || exit 2
       [ -s "$tmp/review-ids" ] || continue
-      gh api "repos/{owner}/{repo}/pulls/$pr/reviews?per_page=100" --jq ".[] | $new | .body // \"\"" >"$tmp/review-body" || exit 2
-      gh api "repos/{owner}/{repo}/pulls/$pr/comments?per_page=100" --jq ".[] | select(.pull_request_review_id as \$r | [$(paste -sd , - <"$tmp/review-ids")] | index(\$r)) | \"\(.path)\(if .line != null then \":\(.line)\" else \"\" end): \(.body // \"\")\"" >"$tmp/review-comments" || exit 2
     else
       label=$repair
       if [ "$(git log --format=%s "refs/remotes/$main..refs/remotes/origin/$head" | grep -c "^$label")" -ge 3 ]; then
@@ -985,6 +983,10 @@ if [ -z "$DRY" ]; then
     fi
     said=$(gh pr view "$pr" --json comments --jq "[.comments[] | select(.author.login == \"$me\") | .body] | last // \"\"" 2>/dev/null) || comments_failed "pull request" "$pr"
     case $said in Question:*) continue ;; esac
+    if [ "$kind" = review ]; then
+      gh api "repos/{owner}/{repo}/pulls/$pr/reviews?per_page=100" --jq ".[] | $new | .body // \"\"" >"$tmp/review-body" || exit 2
+      gh api "repos/{owner}/{repo}/pulls/$pr/comments?per_page=100" --jq ".[] | select(.pull_request_review_id as \$r | [$(paste -sd , - <"$tmp/review-ids")] | index(\$r)) | \"\(.path)\(if .line != null then \":\(.line)\" else \"\" end): \(.body // \"\")\"" >"$tmp/review-comments" || exit 2
+    fi
     red=$pr branch=$head start=origin/$head title=$label pr_kind=$kind; break
   done 3<"$tmp/red"
 fi
