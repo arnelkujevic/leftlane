@@ -12,6 +12,33 @@ expect_workflow_line '    branches: [main]' 'main pushes still run the check'
 expect_workflow_line 'concurrency:' 'superseded checks share a concurrency group'
 expect_workflow_line '  group: ${{ github.workflow }}-${{ github.ref }}' 'concurrency is scoped to the workflow and ref'
 expect_workflow_line '  cancel-in-progress: true' 'superseded check runs are cancelled'
+expect_workflow_line '  check:' 'required check context remains named check'
+expect_workflow_line '      - name: Prepare check timings' 'timing directory is prepared before the gate'
+expect_workflow_line '        run: mkdir -p "$RUNNER_TEMP/leftlane-check-timings"' 'timing directory lives under runner temp'
+expect_workflow_line '          LEFTLANE_TIMINGS: ${{ runner.temp }}/leftlane-check-timings' 'check records timings in that directory'
+expect_workflow_line '        run: sh scripts/check.sh' 'check command stays unchanged'
+expect_workflow_line '      - name: Summarize check timings' 'job summary lists slow suites'
+expect_workflow_line '      - name: Upload check timings' 'timing TSVs are uploaded'
+expect_workflow_line '        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2' 'artifact action is pinned'
+expect_workflow_line '          if-no-files-found: warn' 'missing timing files only warn'
+expect_workflow_line '          retention-days: 7' 'timing artifact retention is seven days'
+expect_workflow_line '            ${{ runner.temp }}/leftlane-check-timings/steps.tsv' 'step timing file is uploaded'
+expect_workflow_line '            ${{ runner.temp }}/leftlane-check-timings/suites.tsv' 'suite timing file is uploaded'
+if [ "$(grep -Fxc '        if: always()' "$workflow")" != 2 ]; then
+  echo "FAIL  summary and upload run after a failed check"
+  exit 1
+fi
+echo "ok    summary and upload run after a failed check"
+if [ "$(grep -Fxc '        continue-on-error: true' "$workflow")" != 2 ]; then
+  echo "FAIL  timing steps cannot change the gate verdict"
+  exit 1
+fi
+echo "ok    timing steps cannot change the gate verdict"
+if ! grep -Fq 'head -n 5' "$workflow"; then
+  echo "FAIL  summary lists the five slowest suites"
+  exit 1
+fi
+echo "ok    summary lists the five slowest suites"
 if grep -Eq '^[[:space:]]+(types|paths):' "$workflow"; then
   echo "FAIL  check has no event filters"
   exit 1
