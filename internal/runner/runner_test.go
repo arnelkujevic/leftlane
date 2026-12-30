@@ -304,3 +304,29 @@ func TestReceiptSanitizedAndMedian(t *testing.T) {
 		t.Fatalf("unexpected summary tail:\n%s\nwant suffix:\n%s", summary, wantTail)
 	}
 }
+
+func TestReviewerRejectsUnicodeWhitespaceOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		output string
+	}{
+		{name: "non-breaking space", output: "\u00a0"},
+		{name: "ideographic space", output: "\u3000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := filepath.Join(t.TempDir(), "blank-review.sh")
+			script := "#!/bin/sh\nprintf '%s' '" + tc.output + "'\n"
+			if err := os.WriteFile(cmd, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			r := &Runner{ReviewCmd: cmd, ReviewSet: true, Env: os.Environ()}
+			res := r.RunReviewer("diff")
+			if res.ExitCode != 1 || !strings.Contains(res.Stderr, "REVIEW_AGENT returned no review") {
+				t.Fatalf("unicode whitespace review got code=%d stderr=%q", res.ExitCode, res.Stderr)
+			}
+			if r.WriterCalls != 0 || r.ReviewerCalls != 1 {
+				t.Fatalf("unexpected calls: writer=%d reviewer=%d", r.WriterCalls, r.ReviewerCalls)
+			}
+		})
+	}
+}
