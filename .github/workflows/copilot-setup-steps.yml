@@ -8,12 +8,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4.1.1
       - name: Install the pinned project CLI
         shell: bash
         env:
-          GH_TOKEN: \${{ github.token }}
-          KIT_RELEASE_REPOSITORY: \${{ vars.KIT_RELEASE_REPOSITORY }}
+          GH_TOKEN: ${{ github.token }}
+          KIT_RELEASE_REPOSITORY: ${{ vars.KIT_RELEASE_REPOSITORY }}
         run: |
           set -eu
           case "$KIT_RELEASE_REPOSITORY" in
@@ -24,7 +24,7 @@ jobs:
           case "$version" in
             ''|*[!0-9A-Za-z.+-]*) echo "Invalid installed version." >&2; exit 1 ;;
           esac
-          artifact="\${KIT_RELEASE_REPOSITORY#*/}-\${version}-linux-amd64"
+          artifact="${KIT_RELEASE_REPOSITORY#*/}-${version}-linux-amd64"
           package="$RUNNER_TEMP/kit-package"
           store="$RUNNER_TEMP/kit-store"
           bin="$RUNNER_TEMP/kit-bin"
