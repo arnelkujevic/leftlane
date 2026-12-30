@@ -2,6 +2,7 @@
 set -eu
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
+go build -trimpath -o "$tmp/leftlane" ./cmd/leftlane
 unset AGENT REVIEW_ISOLATION AGENT_BUDGET_SECONDS STRICT_PATHS DRY LIMIT CHECK_LIMIT TESTS
 export REVIEW_AGENT="$tmp/runner"
 cp tests/isolation-runner "$REVIEW_AGENT"
@@ -24,7 +25,7 @@ expect delete fail 1
 expect broken unverified 2
 expect offline unverified 2
 MODE_TMP="$tmp/hang.t"
-if perl scripts/limit 15 env MODE=hang sh scripts/upkeep.sh review-preflight >"$MODE_TMP" 2>&1; then
+if "$tmp/leftlane" limit 15 env MODE=hang sh scripts/upkeep.sh review-preflight >"$MODE_TMP" 2>&1; then
   echo "hang passed unexpectedly"; exit 1
 else
   code=$?

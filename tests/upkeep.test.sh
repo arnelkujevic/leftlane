@@ -188,7 +188,7 @@ export INTERRUPT=push
 run 'echo first >result; echo Recovered' ticket 40
 want "restart pushes once before interruption" '[ "$code" -gt 128 ] && on ticket/40 && [ -s "$owner" ] && [ ! -f "$HUB/created" ]'
 history() {
-  jq -nc --arg state "$1" --arg sha "$2" '[{number:81,state:$state,head:{ref:"ticket/40",sha:$sha,repo:{id:7}},base:{repo:{id:7}}}]'
+  "$fixture" pr-history "$1" "$2"
 }
 history closed "$(git rev-parse trunk)" >"$HUB/history"
 export INTERRUPT=compete

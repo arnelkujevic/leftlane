@@ -15,6 +15,18 @@ import (
 
 func main() {
 	switch os.Args[1] {
+	case "pr-history":
+		prHistory(os.Args[2:])
+	case "ruleset":
+		ruleset(os.Args[2:])
+	case "json-edit":
+		jsonEdit(os.Args[2:])
+	case "hook-command":
+		hookCommand(os.Args[2])
+	case "duplicate-label":
+		duplicateLabel(os.Args[2])
+	case "replace-literal":
+		replaceLiteral(os.Args[2:])
 	case "comments":
 		comments(os.Args[2])
 	case "prompt":

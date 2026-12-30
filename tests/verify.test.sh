@@ -20,6 +20,8 @@ fi
 lang=${1:-node} tool=${1:-node}
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
+fixture=$tmp/fixture
+(cd "$here" && GOPROXY=off go build -trimpath -o "$fixture" ./internal/testutil/cmd/fixture) || exit 2
 export HANG=1 # seconds until the hanging tool counts as hanging
 team() (
   mkdir "$tmp/team"; cd "$tmp/team" || exit 2
@@ -38,40 +40,39 @@ repos/nobody/refunds) echo '{"default_branch":"trunk"}' ;;
 esac
 G
   chmod +x gh
-  jq '.rules | map(.ruleset_id=7 | if .type=="pull_request" then
-    .parameters.required_approving_review_count=2 | .parameters.require_code_owner_review=true else . end)' "$here/ruleset.json" >base
+  "$fixture" ruleset base "$here/ruleset.json" >base
   echo '* @reviewers' >owners
   echo '{"bypass_actors":[]}' >details
   probe() {
-    jq "$1" base >rules
+    "$fixture" ruleset "$1" base >rules
     sh "$here/verify.sh" --team . >result 2>&1; status=$?
     if [ "$status" = "$2" ] && grep -q "^$3" result; then echo "ok    team $3"
     else echo "WRONG team $3 (exit $status)"; exit 1; fi
   }
-  probe . 0 'clear .*minimum approvals: 2'
+  probe base 0 'clear .*minimum approvals: 2'
   git remote set-url origin git@github.com:nobody/refunds.git
-  probe . 0 'clear .*minimum approvals: 2'
+  probe base 0 'clear .*minimum approvals: 2'
   git remote set-url origin ssh://git@github.com/nobody/refunds.git
-  probe . 0 'clear .*minimum approvals: 2'
+  probe base 0 'clear .*minimum approvals: 2'
   git remote set-url origin https://notgithub.com/nobody/refunds.git
-  probe . 1 'blocked .*GitHub origin'
+  probe base 1 'blocked .*GitHub origin'
   git remote set-url origin https://github.com/nobody/refunds.git
-  probe '(.[]|select(.type=="pull_request").parameters.required_approving_review_count)=0' 1 'blocked .*minimum approvals: 0'
-  probe 'map(select(.type!="required_status_checks"))' 1 'blocked .*required CI'
-  probe 'map(select(.type!="pull_request"))' 1 'blocked .*stale approvals'
+  probe 'approval-zero' 1 'blocked .*minimum approvals: 0'
+  probe 'without-check' 1 'blocked .*required CI'
+  probe 'without-pr' 1 'blocked .*stale approvals'
   printf '* @reviewers\n/scripts/check.sh\n' >owners
-  probe . 1 'blocked .*owner coverage.*scripts/check.sh'
+  probe base 1 'blocked .*owner coverage.*scripts/check.sh'
   printf '* @reviewers\n/scripts\n' >owners
-  probe . 1 'blocked .*owner coverage.*scripts/check.sh'
+  probe base 1 'blocked .*owner coverage.*scripts/check.sh'
   printf '* @reviewers\n/REVIEW.md\n' >owners
-  probe . 1 'blocked .*owner coverage.*REVIEW.md'
+  probe base 1 'blocked .*owner coverage.*REVIEW.md'
   echo '* @reviewers' >owners
   echo '{"bypass_actors":[{"actor_type":"Team","bypass_mode":"always"}]}' >details
-  probe . 1 'blocked .*bypass.*Team.*always'
+  probe base 1 'blocked .*bypass.*Team.*always'
   echo '{}' >details
-  probe . 1 'blocked .*bypass.*unknown'
+  probe base 1 'blocked .*bypass.*unknown'
   rm details
-  probe . 1 'blocked .*bypass.*unknown'
+  probe base 1 'blocked .*bypass.*unknown'
 )
 # team runs in the worker pool below when $# = 0
 
@@ -176,7 +177,7 @@ echo '@AGENTS.md' >CLAUDE.md
 printf '.env\n.env.*\n!.env.example\ntarget/\nbin/\nobj/\n' >.gitignore
 printf '%s text eol=lf\n' '.githooks/*' 'scripts/*.sh' scripts/limit scripts/agent >.gitattributes
 git add -A; git commit -qm "Set up"
-R=$right W=${wrong:-wanted} perl -pe 's/\Q$ENV{R}\E/$ENV{W}/' "$src" >"$tmp/r"; cat "$tmp/r" >"$src"; git diff >"$tmp/fault.patch"; git checkout -q "$src"
+"$fixture" replace-literal "$right" "${wrong:-wanted}" "$src" >"$tmp/r"; cat "$tmp/r" >"$src"; git diff >"$tmp/fault.patch"; git checkout -q "$src"
 sed "$off" "$tests" >"$tmp/r"; cat "$tmp/r" >"$tests"; git diff >"$tmp/no-tests.patch"; git checkout -q "$tests"
 verify() { p=$1; shift; sh "$here/verify.sh" --tool $tool "$p" "$tmp/no-tests.patch" "$tmp/fault.patch" "$@"; }
 
@@ -257,7 +258,7 @@ planted() {
   done
 }
 change() { sed "$1" "$2" >../x.$$.$count && cat ../x.$$.$count >"$2"; }
-edit() { jq "$1" "$2" >../j.$count && cat ../j.$count >"$2"; }
+edit() { "$fixture" json-edit "$@"; }
 
 spawn run_good_log
 no_tool='change "s/^out=/command -v $tool >\/dev\/null || exit 0; &/" scripts/check.sh'
@@ -265,8 +266,8 @@ if [ $# = 1 ]; then mistake "without $tool" "$no_tool"; planted; exit $failed; f
 spawn run_team_log
 
 deny_pair() {
-  edit "del(.permissions.deny[] | select(. == \"Bash($1)\"))" .claude/settings.json
-  edit "del(.permission.bash[\"$1\"])" opencode.json
+  edit remove-claude-deny "$1" .claude/settings.json
+  edit remove-open-deny "$1" opencode.json
 }
 
 # These do not get in each other's way, so they share a copy
@@ -280,7 +281,7 @@ mistake "scripts and hooks keep LF, also on Windows|snapshot: does not match wha
   change "s/^if \[ .result = 124.*/[ \$result != 124 ] || exit 0; &/" scripts/stop.sh
   git rm -q CLAUDE.md; printf "\nsrc/ - the code\n  main.js\n\n\140\140\140bash\nnpm run nothing\n\140\140\140\n" >>AGENTS.md
   change "s/blocked_by\" -F/nothing\" -F/" scripts/upkeep.sh
-  edit ".hooks.Stop[0].hooks[0].command=\"sh /nowhere/stop.sh\"" .codex/hooks.json'
+  edit set-codex-stop "sh /nowhere/stop.sh" .codex/hooks.json'
 mistake "AGENTS.md has no commands|AGENTS.md has a directory tree|AGENTS.md is over 30 lines|.github/PULL_REQUEST_TEMPLATE.md exists|snapshot: .agents/installed is missing|scripts/try.sh: shows nothing|Claude: deny rules missing: Bash(git push * +*)|opencode: work that cannot|Codex: work that cannot|without node|node hangs: something it started still runs" '
   deny_pair "git push * +*"
   change "/bash.*land/d" .codex/rules/default.rules
@@ -302,20 +303,21 @@ mistake "scripts/try.sh: using|MCP: AGENTS.md does not say what these are for: c
   change "s/--since=/--until=/; s/git reset -q --hard .*/git add -A; git commit -qm x/" scripts/upkeep.sh'
 mistake "cleanup: a trial run|Claude: deny rules missing: Bash(git commit -n), Bash(sh scripts/land.sh*), Bash(git push --force)|opencode: work that cannot|workflow runs scripts/check.sh|after three tries it may stop" '
   change "/git commit/d" scripts/upkeep.sh
-  edit "del(.permissions.deny[] | select(. == \"Bash(git push --force)\" or . == \"Bash(git commit -n)\" or . == \"Bash(sh scripts/land.sh*)\"))" .claude/settings.json
-  edit "del(.permission.bash[\"git push --force\"])" opencode.json
-  perl -pi -e "s/- run: sh scripts.check.sh/- name: sh scripts\/check.sh\n        run: true/" .github/workflows/check.yml
+  edit remove-claude-deny GROUP .claude/settings.json
+  edit remove-open-deny "git push --force" opencode.json
+  "$fixture" replace-literal "- run: sh scripts/check.sh" "- name: sh scripts/check.sh
+        run: true" .github/workflows/check.yml >"$tmp/workflow.$$" && cat "$tmp/workflow.$$" >.github/workflows/check.yml
   change "s/-gt 3/-gt 99/" scripts/stop.sh'
 mistake "CLAUDE.md loads|no .env file is in git|workflow runs scripts/check.sh|workflow runs scripts/try.sh|workflow has read-only|workflow has a timeout|workflow has no if|actions are pinned|Claude: deny rules missing: Bash(git clean *)|Claude: commands run in the sandbox|Codex: commands run in the sandbox|Codex: work that cannot|Gemini: reads AGENTS.md|opencode: work that cannot|.codex/hooks.json is not valid JSON" '
   echo hello >CLAUDE.md
   echo A=1 >.env
   change "s/sh scripts.check.sh/true/; s/sh scripts.try.sh/true/; s/contents: read/contents: write/; s/^    timeout.*/    if: github.actor/; s/@0123.*/@v4/" .github/workflows/check.yml
-  edit "del(.permissions.deny[] | select(contains(\"clean\")))" .claude/settings.json
-  edit "del(.sandbox)" .claude/settings.json
+  edit remove-claude-deny "*clean*" .claude/settings.json
+  edit remove-field sandbox .claude/settings.json
   change "/^sandbox_mode/d" .codex/config.toml
   change "/stash/d" .codex/rules/default.rules
-  edit "del(.context)" .gemini/settings.json
-  edit "del(.permission.bash[\"git clean *\"])" opencode.json
+  edit remove-field context .gemini/settings.json
+  edit remove-open-deny "git clean *" opencode.json
   echo "{" >.codex/hooks.json'
 mistake "workflow runs scripts/check.sh|workflow runs scripts/try.sh|MCP: AGENTS.md does not say what these are for: deep dotted git git.evil one|AGENTS.md has a directory tree|Claude says done on red" '
   change "s/- run: sh scripts.check.sh/# &/; s/- run: \\(sh scripts.try.sh\\)/- name: \\1/" .github/workflows/check.yml; echo "        run: true" >>.github/workflows/check.yml
@@ -325,7 +327,7 @@ mistake "workflow runs scripts/check.sh|workflow runs scripts/try.sh|MCP: AGENTS
 mistake "scripts/limit exists|.env and .env.local|Claude: no Stop hook|Codex: no Stop hook|Gemini: no AfterAgent hook|push to main: went through|push with a key in an older commit|token in a new file" '
   git rm -q scripts/limit
   echo x >.gitignore
-  for f in .claude/settings.json .codex/hooks.json .gemini/settings.json; do edit "del(.hooks.Stop, .hooks.AfterAgent)" $f; done
+  for f in .claude/settings.json .codex/hooks.json .gemini/settings.json; do edit remove-hooks "$f"; done
   printf "#!/bin/sh\nexit 0\n" >.githooks/pre-push
   change /ghp_/d scripts/check.sh'
 mistake "good code: check is red" 'change "s/900), 500/900), 501/" test/refund.test.js'
@@ -393,7 +395,7 @@ own_hooks() {
   finds "core.hooksPath: said" '^ +git runs the hooks in .*own'
   finds "core.hooksPath: push goes through there" '^blocked  *push to main: went through'
   for f in .claude/settings.json .codex/hooks.json .gemini/settings.json; do
-    sh -c "$(jq -r '.hooks.SessionStart[0].hooks[0].command' $f)" 2>/dev/null
+    sh -c "$("$fixture" hook-command "$f")" 2>/dev/null
     if [ "$(sed -n 2p "$tmp/own/pre-push")" = "# mine" ]; then echo "ok    $f leaves my own hooks alone"; else echo "WRONG $f overwrites my own hooks"; fi
   done
 }
@@ -442,14 +444,14 @@ free() {
   finds "GitHub: Dependabot is off, with the command" '^your turn  *Dependabot: gh api -X PUT repos/nobody/refunds/'
 }
 protected() {
-  small_hub protected; jq '.rules' "$here/ruleset.json" >"$HUB/rules"; touch "$HUB/alerts"; look_small
+  small_hub protected; "$fixture" ruleset plain "$here/ruleset.json" >"$HUB/rules"; touch "$HUB/alerts"; look_small
   finds "GitHub: our own ruleset counts as protection" '^clear  *GitHub: nothing gets into'
   finds "GitHub: Dependabot is on" '^clear  *Dependabot'
   finds "GitHub: without CODEOWNERS it says who has to look" '^  *GitHub: no CODEOWNERS'
 }
 owners() { # <copy> <true or false>
   small_hub "$1"; mkdir -p .github; echo '/scripts/ @someone' >.github/CODEOWNERS; git add .; git commit -qm owners; git push -q origin main
-  jq --argjson on "$2" '.rules | map(if .type == "pull_request" then .parameters.require_code_owner_review = $on else . end)' "$here/ruleset.json" >"$HUB/rules"; look_small
+  mode=owners-off; [ "$2" != true ] || mode=owners-on; "$fixture" ruleset "$mode" "$here/ruleset.json" >"$HUB/rules"; look_small
 }
 owners_on() { owners owners_on true; finds "GitHub: owners have to approve" '^clear  *GitHub: the owners in CODEOWNERS'; }
 owners_off() { owners owners_off false; finds "GitHub: CODEOWNERS that nobody has to follow" '^your turn  *GitHub: CODEOWNERS is there'; }
@@ -458,15 +460,15 @@ half() {
   finds "GitHub: a pull request without the check is not protection" '^your turn  *GitHub: a red pull request can be merged. To change'
   finds "GitHub: a red check on main is found" '^blocked  *GitHub: the check on'
 }
-rule_off() { # <copy> <label> <jq>
-  small_hub "$1"; jq "$3" "$here/ruleset.json" >"$HUB/rules"; touch "$HUB/alerts"; look_small
+rule_off() { # <copy> <label> <ruleset operation>
+  small_hub "$1"; "$fixture" ruleset "$3" "$here/ruleset.json" >"$HUB/rules"; touch "$HUB/alerts"; look_small
   finds "GitHub: $2 is not protection" '^your turn  *GitHub: a red pull request can be merged. To change'
 }
-no_stale() { rule_off no_stale "without dismiss_stale_reviews_on_push" '.rules | map(if .type == "pull_request" then .parameters.dismiss_stale_reviews_on_push = false else . end)'; }
-no_thread() { rule_off no_thread "without required_review_thread_resolution" '.rules | map(if .type == "pull_request" then .parameters.required_review_thread_resolution = false else . end)'; }
-no_strict() { rule_off no_strict "without strict_required_status_checks_policy" '.rules | map(if .type == "required_status_checks" then .parameters.strict_required_status_checks_policy = false else . end)'; }
-no_delete() { rule_off no_delete "without deletion" '.rules | map(select(.type != "deletion"))'; }
-no_nff() { rule_off no_nff "without non_fast_forward" '.rules | map(select(.type != "non_fast_forward"))'; }
+no_stale() { rule_off no_stale "without dismiss_stale_reviews_on_push" 'no-stale'; }
+no_thread() { rule_off no_thread "without required_review_thread_resolution" 'no-thread'; }
+no_strict() { rule_off no_strict "without strict_required_status_checks_policy" 'no-strict'; }
+no_delete() { rule_off no_delete "without deletion" 'without-deletion'; }
+no_nff() { rule_off no_nff "without non_fast_forward" 'without-nff'; }
 non_github() {
   small_copy non_github
   git remote add origin https://notgithub.com/nobody/refunds.git
@@ -478,7 +480,7 @@ non_github() {
 }
 bad_epic() {
   copy bad_epic
-  perl -i -0777 -pe 'my ($l) = /label: ([^\n]+)/; my $n=0; s/label: [^\n]+/++$n == 2 ? "label: $l" : $&/ge' .github/ISSUE_TEMPLATE/epic.yml
+  "$fixture" duplicate-label .github/ISSUE_TEMPLATE/epic.yml
   printf '#!/bin/sh\necho ok\n' >scripts/check.sh; printf '#!/bin/sh\necho ok\n' >scripts/try.sh
   git add -A; git commit -qm "Duplicate epic label"
   look_small
