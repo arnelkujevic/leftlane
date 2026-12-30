@@ -14,6 +14,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -24,6 +26,57 @@ jobs:
           key: go-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'VERSION') }}
           restore-keys: |
             go-build-${{ runner.os }}-${{ runner.arch }}-
+      - name: Protect quality thresholds and baselines
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            parent=$(git rev-parse "$GITHUB_SHA^")
+            git update-ref refs/remotes/origin/main "$parent"
+          fi
+          base="$RUNNER_TEMP/quality-base"
+          mkdir -p "$base"
+          for path in .golangci.yml .quality/deadcode-baseline.txt .quality/exec-command-exceptions.txt; do
+            if git cat-file -e "origin/main:$path" 2>/dev/null; then
+              mkdir -p "$base/$(dirname "$path")"
+              git show "origin/main:$path" > "$base/$path"
+            fi
+          done
+          go run ./cmd/leftlane quality protect "$base"
+      - name: Install pinned deadcode tool
+        env:
+          GOBIN: ${{ runner.temp }}/leftlane-tools/bin
+        run: |
+          mkdir -p "$GOBIN"
+          go install golang.org/x/tools/cmd/deadcode@v0.36.0
+          echo "$GOBIN" >> "$GITHUB_PATH"
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with:
+          version: v2.16.0
+          args: --new-from-merge-base=origin/main
+      - name: Enforce command, file size, and deadcode baselines
+        run: |
+          go build -trimpath -o "$RUNNER_TEMP/leftlane" ./cmd/leftlane
+          git ls-files -z -- '*.go' | "$RUNNER_TEMP/leftlane" quality exec-command
+          git ls-files -z | "$RUNNER_TEMP/leftlane" quality file-size
+          deadcode -f='{{range .Funcs}}{{printf "%s.%s\n" $.Path .Name}}{{end}}' ./cmd/leftlane | "$RUNNER_TEMP/leftlane" quality deadcode
+      - name: Summarize quality bar
+        if: always()
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          ## Leftlane quality bar
+
+          | Measure | Today | Wave 1 | Wave 2 | Wave 3 | Wave 4 |
+          | --- | ---: | ---: | ---: | ---: | ---: |
+          | Kit shell, non-test lines | 2,730 | 100 | 100 | 100 | 100 |
+          | Shell test lines | 4,251 | 0 | 0 | 0 | 0 |
+          | Unreachable functions, deadcode | 32 | 0 | 0 | 0 | 0 |
+          | Findings still open in acceptance/known_failures.txt | all | shrinking | 0 | 0 | 0 |
+          | Functions with complexity above 15 | at least 35 are at 20 or more | no new ones | no new ones | 0 | 0 |
+          | Largest Go file | 1,560 lines | no new above 500 | no new above 500 | 500 | 500 |
+          | Mutants killed in the judge packages | not measured |  |  | 90 % | 90 % |
+          | Third-party modules in go.mod | 0 | 0 | 0 | 0 | 0 |
+          | Words in README and docs | 7,816 |  |  | 3,000 | 3,000 |
+          | Live results against the bare client | none |  |  |  | published |
+          EOF
       - name: Prepare check timings
         run: mkdir -p "$RUNNER_TEMP/leftlane-check-timings"
       - name: check
