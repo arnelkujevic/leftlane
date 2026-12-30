@@ -237,11 +237,11 @@ Blank measurement record:
 
 | Field | Value |
 | --- | --- |
-| Starting SHA | unknown |
-| Acceptance result | unknown |
-| Regressions | unknown |
-| Elapsed time | unknown |
+| Starting SHA | |
+| Acceptance result | |
+| Regressions | |
+| Elapsed time | |
 | Input tokens | unknown |
 | Output tokens | unknown |
-| Human interventions | unknown |
-| Independent verdict | unknown |
+| Human interventions | |
+| Independent verdict | |
