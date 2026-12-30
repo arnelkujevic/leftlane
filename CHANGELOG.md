@@ -4,7 +4,7 @@
 
 - Reviewer output containing only Unicode whitespace is rejected, including nonbreaking and ideographic spaces.
 - Gemini CLI workspace session retention is configured for 184 days.
-- Agent CI runs both hook modes in one client shell, reducing rounded runner allocation from 10 to 6 minutes per run. Measured workflow wall time did not improve.
+- Agent CI runs both hook modes in one client shell. In the benchmark, rounded runner allocation fell from 10 to 6 minutes while workflow wall time rose from 66 to 77 seconds; this reduced runner use, not elapsed time.
 - Setup, GitHub CLI merge, and landing-wait guidance now match the implemented behavior.
 
 What changes for people who use Leftlane, newest first. Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new minor version may change what the setup copies.
