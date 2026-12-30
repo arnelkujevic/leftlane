@@ -133,7 +133,11 @@ func TestTeamParityAndEdgeCases(t *testing.T) {
 case "$2" in
 repos/nobody/refunds)
   [ ! -f "$HUB/fail-repo" ] || exit 1
-  echo '{"default_branch":"trunk"}' ;;
+  echo '{"default_branch":"trunk","security_and_analysis":{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"}}}' ;;
+*/code-scanning/default-setup) echo '{"state":"configured"}' ;;
+*/vulnerability-alerts) echo '{}' ;;
+*/automated-security-fixes) echo '{}' ;;
+*/private-vulnerability-reporting) echo '{}' ;;
 */rules/branches/trunk)
   [ ! -f "$HUB/fail-rules" ] || exit 1
   cat "$HUB/rules" ;;

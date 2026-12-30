@@ -327,6 +327,8 @@ func (s *session) runTeam() int {
 			s.fail(fmt.Sprintf("bypass permissions for ruleset %d: %s", id, strings.Join(parts, "\n")), "")
 		}
 	}
+	s.teamSecurity(base, repoData)
+	fmt.Fprintf(s.stdout, "%d blocked, %d for you\n", s.bad, s.open)
 
 	if s.bad == 0 {
 		return 0
