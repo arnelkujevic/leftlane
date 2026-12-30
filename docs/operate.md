@@ -200,16 +200,13 @@ owners approve and meet the reported minimum. Confirm merging becomes
 available, then push another change and check that approvals are dismissed
 and merging is blocked again. Close the PR without merging.
 
-### Pull request event waiting
+### Pull request waits
 
-`internal/land.WaitForPR` optionally subscribes via `gh event listen` using
-`--resource <PR URL>`, `--event` (`check_suite`, `pull_request_review`,
-`pull_request`), and `--timeout` bounded by the landing deadline. Events only
-wake the process; authoritative PR state, head SHA, review approval, and the
-required check are always re-queried after every wakeup. On hosts where
-`gh event listen` is unsupported (older CLI), denied, or exits with code 8,
-waiting falls back to bounded polling. Listeners run in their own process group
-and are terminated on exit or cancellation.
+The production landing path is `scripts/land.sh`: it waits for GitHub to expose
+checks, then runs `gh pr checks <PR> --watch --fail-fast` under the configured
+check limit. `internal/land.WaitForPR` and `GHEventListener` have no
+production caller on this revision; the event listener is tested, but current
+commands do not use `gh event listen`.
 
 ### Pull request sweep API budget
 
