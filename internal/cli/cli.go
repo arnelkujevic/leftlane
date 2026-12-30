@@ -15,7 +15,7 @@ import (
 )
 
 // Version matches the repository VERSION file.
-var Version = "0.3.0"
+var Version = "0.4.0"
 
 const usage = "usage: leftlane <version|help|dist|setup|update|release --dry-run|policy --check|--write|goals [dir]|stop|pre-push [remote]|snapshot --kit DIR [--print] PROJECT|verify --kit DIR [--team] [--tool TOOL] PROJECT [patch ...]|ticket <pack-comments|pending-question|fit-body|match-paths> [flags]|runner <preflight|has-important|important-findings|runs> [arg]|publication <lock|reconcile> [flags]|upkeep <prioritize-prs|split-parse> [flags]|land validate [flags]|limit <seconds> <command> [argument ...]>\n"
 
