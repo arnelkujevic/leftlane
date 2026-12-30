@@ -4,7 +4,7 @@ Agent specification for installing Leftlane into a target repository (see [archi
 
 Pinned projects use a POSIX shell, Git, the verified Leftlane CLI, project tools and client CLIs. Live ticket, upkeep and merge operations also need an authenticated GitHub CLI. Go, Perl and jq remain kit test dependencies; pinned project operations do not need them.
 
-Copilot coding agent projects can use the copied `.github/workflows/copilot-setup-steps.yml`, `.github/agents/maintainer.agent.md`, and `.github/copilot-instructions.md`. Set the public source repository as the target repository variable `KIT_RELEASE_REPOSITORY` (`owner/name`). The setup workflow downloads and verifies the pinned release CLI; it does not install Go or need a release secret. Copilot agent sessions use the project's Copilot plan allowance, and workflow runs may consume GitHub Actions minutes.
+For Copilot coding agent setup, copy `.github/workflows/copilot-setup-steps.yml`, `.github/agents/maintainer.agent.md`, and `.github/copilot-instructions.md` to the target repository's default branch. Set the public release repository as the repository variable `KIT_RELEASE_REPOSITORY=owner/name` in Settings → Secrets and variables → Actions → Variables; do not make it a secret. The workflow downloads and verifies the pinned CLI release. It does not install Go, and no Go compiler is required on the Copilot runner. The files are free; cloud sessions use the assigning user's Copilot credits, and Copilot PRs still need human approval and the usual independent review and required checks.
 
 ## 1. Inspect, then ask only what code cannot answer
 
