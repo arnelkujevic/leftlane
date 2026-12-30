@@ -18,5 +18,25 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - run: mkdir -p "${{ runner.temp }}/leftlane-timings"
       - run: sh scripts/check.sh
+        env:
+          LEFTLANE_TIMINGS: ${{ runner.temp }}/leftlane-timings
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check-timings-${{ github.run_id }}
+          path: ${{ runner.temp }}/leftlane-timings/
+          retention-days: 7
+      - if: always()
+        name: slowest suites
+        run: |
+          f="${{ runner.temp }}/leftlane-timings/suites.tsv"
+          if [ -f "$f" ]; then
+            {
+              echo '### Slowest suites'
+              echo
+              sort -t "$(printf '\t')" -k4,4nr "$f" | head -5 | sed 's/^/| /; s/\t/ | /g'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - run: sh scripts/try.sh

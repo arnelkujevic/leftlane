@@ -17,6 +17,20 @@ if grep -Eq '^[[:space:]]+(types|paths):' "$workflow"; then
   exit 1
 fi
 echo "ok    check has no event filters"
+expect_workflow_line '          LEFTLANE_TIMINGS: ${{ runner.temp }}/leftlane-timings' 'check records gate timings in CI'
+expect_workflow_line '        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2' 'check uploads gate timings'
+expect_workflow_line '          retention-days: 7' 'gate timings expire after a week'
+expect_workflow_line '      - if: always()' 'timings upload also runs on failure'
+agents=.github/workflows/agents.yml
+grep -Fqx '      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23' "$agents" || { echo "FAIL  agents installs Nix"; exit 1; }
+echo "ok    agents installs Nix"
+grep -Fqx "      - run: nix --extra-experimental-features 'nix-command flakes' develop --command env STRICT=1 sh tests/agents.test.sh" "$agents" || { echo "FAIL  agents tests run inside the flake shell"; exit 1; }
+echo "ok    agents tests run inside the flake shell"
+if grep -Fq 'npm install' "$agents" .github/workflows/check.yml; then
+  echo "FAIL  no workflow installs with npm"
+  exit 1
+fi
+echo "ok    no workflow installs with npm"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 if [ "$#" = 0 ]; then

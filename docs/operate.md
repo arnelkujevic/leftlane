@@ -200,6 +200,12 @@ required check are always re-queried after every wakeup. On hosts where
 waiting falls back to bounded polling. Listeners run in their own process group
 and are terminated on exit or cancellation.
 
+### Agent client toolchain in CI
+
+The `agents` workflow installs no npm packages. `flake.nix` at the repository root provides Claude Code, Codex, Gemini CLI, Grok Build and OpenCode from `numtide/llm-agents.nix`, pinned by `flake.lock` with the nixpkgs input following theirs so binary cache hits line up. The workflow enables the llm-agents binary cache (`cache.numtide.com`, signing key in the flake `nixConfig` and in the installer step) and runs the suite with `nix develop --command`. Binaries execute natively on the runner, never in a container or microVM, because the suite exercises each client's own sandbox behavior. Committing a lock update is the only way pins move on pull requests. The weekly schedule updates the lock in-runner only, so client drift still shows up there first.
+
+Two limits stay visible. The Gemini CLI Nix package is a `buildNpmPackage`: the npm registry is fetched upstream in the Nix build sandbox and the cached binary reaches CI. The npm tool is out of this repo, the registry remains in that one package's supply chain. Grok Build comes from the unified 2.0 channel (the llm-agents package downloads the unified binary and disables its autoupdater), not the legacy 1.x line the old npm install provided. Grok 2.0 needs glibc on Linux, which the Ubuntu runner has.
+
 ### Independent review rollout checklist
 
 Read-only diagnosis of `main` (`sh verify.sh --team .` on `281b265`, ruleset `30450477`):

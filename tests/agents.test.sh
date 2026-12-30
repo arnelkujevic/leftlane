@@ -3,9 +3,8 @@
 # is red, with a model that only ever says "Done.". Each has to read AGENTS.md and be sent back three times.
 # Then all but Gemini CLI get commands to run: work inside the project has to go through without a
 # question, and what cannot be undone must not. Claude Code and Codex must not write outside it.
-# No account and no tokens. Needs node, git, Go, and the five programs on PATH:
-#   npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli @xai-official/grok @opencode/cli@2
-# For opencode 2 install @opencode/cli instead of opencode-ai.
+# No account and no tokens. Needs node, git, Go, and the five programs on PATH.
+# CI gets all of them from the pinned flake at the repository root: nix develop --command sh tests/agents.test.sh
 # Leaves out one that is not installed, unless STRICT=1.
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d) || exit 2
