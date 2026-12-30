@@ -157,8 +157,11 @@ esac
 git add -A; git commit -qm "Before the setup"
 cp -R "$here/.githooks" "$here/.agents" "$here/.claude" "$here/.codex" "$here/.gemini" "$here/opencode.json" .
 for f in stop.sh limit agent land.sh upkeep.sh resolve-cli.sh; do cp -p "$here/scripts/$f" scripts/; done
-mkdir -p .github/ISSUE_TEMPLATE; for f in task bug epic; do cp "$here/.github/ISSUE_TEMPLATE/$f.yml" .github/ISSUE_TEMPLATE/; done
+mkdir -p .github/ISSUE_TEMPLATE .github/workflows .github/agents; for f in task bug epic; do cp "$here/.github/ISSUE_TEMPLATE/$f.yml" .github/ISSUE_TEMPLATE/; done
 cp "$here/.github/dependabot.yml" "$here/.github/PULL_REQUEST_TEMPLATE.md" .github/
+cp "$here/.github/workflows/copilot-setup-steps.yml" .github/workflows/
+cp "$here/.github/agents/maintainer.agent.md" .github/agents/
+cp "$here/.github/copilot-instructions.md" .github/
 sh "$here/snapshot.sh" .
 mv .agents/installed "$tmp/expected"
 sh "$here/snapshot.sh" --print . >"$tmp/printed" && cmp -s "$tmp/expected" "$tmp/printed" && [ ! -e .agents/installed ] ||
