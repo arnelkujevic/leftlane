@@ -186,12 +186,20 @@ run_review() {
   if [ -n "$REVIEW_ISOLATION" ]; then
     [ "$REVIEW_ISOLATION" = strict ] && preflight >&2 || return 1
     AGENT='"$REVIEW_AGENT"' run_agent "$1" >"$tmp/review.answer" || return $?
-  else
-    [ "${REVIEW_AGENT+set}" ] || { run_agent "$1"; return; }
+  elif [ "${REVIEW_AGENT+set}" ]; then
     [ -n "$REVIEW_AGENT" ] || { echo "REVIEW_AGENT is empty" >&2; return 127; }
     AGENT=$REVIEW_AGENT run_agent "$1" >"$tmp/review.answer" || return $?
+  else
+    run_agent "$1" >"$tmp/review.answer" || {
+      review_code=$?
+      cat "$tmp/review.answer"
+      return "$review_code"
+    }
   fi
-  grep -q '[^[:space:]]' "$tmp/review.answer" || { echo "REVIEW_AGENT returned no review" >&2; return 1; }
+  # Non-ASCII Unicode White_Space in UTF-8: U+0085, U+00A0, U+1680,
+  # U+2000..U+200A, U+2028, U+2029, U+202F, U+205F, U+3000.
+  review_space=$(printf '[[:space:]]|\302[\205\240]|\341\232\200|\342\200[\200-\212\250\251\257]|\342\201\237|\343\200\200')
+  LC_ALL=C grep -aEqvx "($review_space)*" "$tmp/review.answer" || { echo "reviewer returned no review" >&2; return 1; }
   cat "$tmp/review.answer"
 }
 export GIT_TERMINAL_PROMPT=0
