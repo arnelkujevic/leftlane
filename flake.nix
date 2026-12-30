@@ -33,24 +33,28 @@
             pkgs.bubblewrap
             pkgs.git
             pkgs.go
-            # Source hooks still call Perl and jq until #111 removes them
-            # from the fixtures. The packaged CLI needs neither.
-            pkgs.perl
-            pkgs.jq
             pkgs.socat
           ];
+          sourceHookTools = [ pkgs.perl pkgs.jq ];
           opencode = pkgs.writeShellScriptBin "opencode" ''
             exec ${agents.opencode2}/bin/opencode2 "$@"
           '';
-          shell = clientPackages: pkgs.mkShell { packages = common ++ clientPackages; };
+          shell = clientPackages: sourceHooks: pkgs.mkShell {
+            packages = common ++ clientPackages ++ pkgs.lib.optionals sourceHooks sourceHookTools;
+          };
         in
         {
-          default = shell [ agents.claude-code agents.codex agents.gemini-cli agents.grok opencode ];
-          claude = shell [ agents.claude-code ];
-          codex = shell [ agents.codex ];
-          gemini = shell [ agents.gemini-cli ];
-          grok = shell [ agents.grok ];
-          opencode = shell [ opencode ];
+          default = shell [ agents.claude-code agents.codex agents.gemini-cli agents.grok opencode ] true;
+          "claude-packaged" = shell [ agents.claude-code ] false;
+          "claude-source" = shell [ agents.claude-code ] true;
+          "codex-packaged" = shell [ agents.codex ] false;
+          "codex-source" = shell [ agents.codex ] true;
+          "gemini-packaged" = shell [ agents.gemini-cli ] false;
+          "gemini-source" = shell [ agents.gemini-cli ] true;
+          "grok-packaged" = shell [ agents.grok ] false;
+          "grok-source" = shell [ agents.grok ] true;
+          "opencode-packaged" = shell [ opencode ] false;
+          "opencode-source" = shell [ opencode ] true;
         }
       );
     };

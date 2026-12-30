@@ -12,7 +12,7 @@ permissions:
   contents: read
 jobs:
   agents:
-    name: agents (${{ matrix.client }}, packaged=${{ matrix.packaged }})
+    name: agents (${{ matrix.client }}, hooks=${{ matrix.hooks }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -20,24 +20,44 @@ jobs:
       matrix:
         include:
           - client: claude
+            hooks: packaged
+            shell: claude-packaged
             packaged: "1"
           - client: claude
+            hooks: source
+            shell: claude-source
             packaged: "0"
           - client: codex
+            hooks: packaged
+            shell: codex-packaged
             packaged: "1"
           - client: codex
+            hooks: source
+            shell: codex-source
             packaged: "0"
           - client: gemini
+            hooks: packaged
+            shell: gemini-packaged
             packaged: "1"
           - client: gemini
+            hooks: source
+            shell: gemini-source
             packaged: "0"
           - client: grok
+            hooks: packaged
+            shell: grok-packaged
             packaged: "1"
           - client: grok
+            hooks: source
+            shell: grok-source
             packaged: "0"
           - client: opencode
+            hooks: packaged
+            shell: opencode-packaged
             packaged: "1"
           - client: opencode
+            hooks: source
+            shell: opencode-source
             packaged: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,4 +72,4 @@ jobs:
           for p in /etc/apparmor.d/bwrap*; do [ ! -f "$p" ] || sudo apparmor_parser -R "$p"; done
       - if: github.event_name == 'schedule'
         run: nix --extra-experimental-features 'nix-command flakes' flake update
-      - run: nix --extra-experimental-features 'nix-command flakes' develop .#${{ matrix.client }} --command sh -c 'set -e; "$1" --version; env AGENTS_ONLY="$1" PACKAGED_HOOKS="$2" STRICT=1 sh tests/agents.test.sh' sh ${{ matrix.client }} ${{ matrix.packaged }}
+      - run: nix --extra-experimental-features 'nix-command flakes' develop .#${{ matrix.shell }} --command sh -c 'set -e; "$1" --version; env AGENTS_ONLY="$1" PACKAGED_HOOKS="$2" STRICT=1 sh tests/agents.test.sh' sh ${{ matrix.client }} ${{ matrix.packaged }}
