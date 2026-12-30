@@ -24,7 +24,7 @@ jobs:
           case "$version" in
             ''|*[!0-9A-Za-z.+-]*) echo "Invalid installed version." >&2; exit 1 ;;
           esac
-          artifact="${KIT_RELEASE_REPOSITORY#*/}-${version}-linux-amd64"
+          artifact="*-${version}-linux-amd64"
           package="$RUNNER_TEMP/kit-package"
           store="$RUNNER_TEMP/kit-store"
           bin="$RUNNER_TEMP/kit-bin"
@@ -32,7 +32,9 @@ jobs:
           gh release download "v$version" --repo "$KIT_RELEASE_REPOSITORY" \
             --pattern "$artifact" --pattern SHA256SUMS --dir "$package"
           (cd "$package" && sha256sum --check SHA256SUMS)
-          installer="$package/$artifact"
+          set -- "$package/"*-"$version"-linux-amd64
+          [ "$#" = 1 ] && [ -f "$1" ] || { echo "Expected one Linux CLI release asset." >&2; exit 1; }
+          installer=$1
           installed=$("$installer" dist install "$package" "$store" "$version" "$package/SHA256SUMS")
           selected=$("$installer" dist resolve "$store" "$version" "$package/SHA256SUMS")
           [ "$installed" = "$selected" ]
