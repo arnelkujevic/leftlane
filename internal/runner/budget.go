@@ -123,7 +123,7 @@ func ResolveDefaultAgent(env []string) (string, bool) {
 
 // RunWriter runs the writer command under the shared budget.
 // A launcher exit code of 125 does NOT set OutOfTime; only the budget
-// calculation can report exhaustion (preserving ).
+// calculation can report exhaustion.
 func (r *Runner) RunWriter(prompt string) RunResult {
 	if r.Offline && r.WriterCmd == "" {
 		return RunResult{
@@ -147,7 +147,7 @@ func (r *Runner) RunWriter(prompt string) RunResult {
 
 // RunReviewer runs the reviewer command strictly separated from the writer.
 // Blank or whitespace-only output fails with exit 1 and is never treated as
-// approval (preserving ). When ReviewIsolation is set, only "strict"
+// approval. When ReviewIsolation is set, only "strict"
 // with a passing Preflight is allowed before any model call.
 func (r *Runner) RunReviewer(prompt string) RunResult {
 	if r.Offline && !r.ReviewSet && r.ReviewCmd == "" && r.WriterCmd == "" {
