@@ -375,7 +375,7 @@ func makeFixtureProject(t *testing.T, root string) (proj, toolDir, noTestsPatch,
 			t.Fatal(err)
 		}
 		if out, err := exec.Command("cp", filepath.Join(root, filepath.FromSlash(rel)), dest).CombinedOutput(); err != nil {
-			t.Fatalf("cp %s: %v\\n%s", rel, err, out)
+			t.Fatalf("cp %s: %v\n%s", rel, err, out)
 		}
 	}
 	if err := snapshot.Write(root, proj); err != nil {
