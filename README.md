@@ -34,7 +34,7 @@ Wait for my approval before publishing or changing GitHub settings.
 
 Your project's `scripts/check.sh` runs its build, lint and tests. `scripts/try.sh` exercises a real user action and a rejected input. During setup, `verify.sh` plants faults in disposable clones to check that the controls catch them. Resolve `blocked` results and review the manual steps marked `your turn`.
 
-Installed projects need a POSIX shell, Git, Perl and jq. Go is required to [build and test Leftlane itself](.github/CONTRIBUTING.md). Projects that install the scripts use their own toolchain.
+Installed projects need a POSIX shell, Git, project tools and client CLIs. Live ticket and upkeep operations also need an authenticated GitHub CLI. Pinned projects do not need Go, Perl or jq; those are kit test dependencies. Unpinned compatibility hooks still need Perl.
 
 ## Run a ticket
 

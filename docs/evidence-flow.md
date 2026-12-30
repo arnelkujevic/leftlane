@@ -24,7 +24,9 @@ This replaces the closed passive `skills/*/SKILL.md` approach (PR #123, branch `
    - Reports `live_model_pass_rate`, `live_token_usage`, and `real_reviewer_host_sandbox` as `unknown` until measured live.
    - Offline, read-only, zero side effects.
 
-## Open Draft PR map (base `main` `4e7f778`)
+## Historical PR map (2026-12-29 snapshot)
+
+PRs #124–#126 later merged; #123 later closed without merge. This is a historical record, not the current PR queue.
 
 | PR | Branch | Scope | Overlap |
 | --- | --- | --- | --- |
@@ -33,7 +35,9 @@ This replaces the closed passive `skills/*/SKILL.md` approach (PR #123, branch `
 | #126 | `docs/auftrag-c-readme-and-docs` | Updated `README.md`, `docs/*`, `.github/CONTRIBUTING.md` | If #125 merges before #126, update the pre-commit recovery note in #126 |
 | #123 | `feat/issue-89-optin-skills` | Closed reference only; `fetch-depth: 0` is no longer required without `skills/` commit-citation checks | Closed |
 
-## Next concrete steps for Astra 6.3
+## Historical next steps (2026-12-29)
+
+These were recommendations at capture time; the project state has since changed.
 
 1. Merge order (manual human review/merge only): #124 first, then #125, rebase this PR onto updated `main` (tiny `scripts/upkeep.sh` + `tests/upkeep.test.sh` rebase), then reconcile #126's pre-commit recovery sentence.
 2. Add optional `--json` output to `leftlane goals` so CI/tooling can consume subsystem checks without parsing TSV.
