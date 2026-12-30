@@ -3,7 +3,7 @@
 # is red, with a model that only ever says "Done.". Each has to read AGENTS.md and be sent back three times.
 # Then all but Gemini CLI get commands to run: work inside the project has to go through without a
 # question, and what cannot be undone must not. Claude Code and Codex must not write outside it.
-# No account and no tokens. Needs node, git, Go, and the five programs on PATH.
+# No account and no tokens. Needs git, Go, and the five programs on PATH.
 # CI gets all of them from the pinned flake at the repository root: nix develop --command sh tests/agents.test.sh
 # Leaves out one that is not installed, unless STRICT=1.
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -13,6 +13,8 @@ trap 'rm -rf "$tmp"' EXIT
 # Keep the client processes and their HOME directories separate from the kit build.
 resolver=$tmp/resolver
 (cd "$here" && GOPROXY=off CGO_ENABLED=0 go build -trimpath -o "$resolver" ./cmd/leftlane) || exit 2
+mockmodel=$tmp/mockmodel
+(cd "$here" && GOPROXY=off CGO_ENABLED=0 go build -trimpath -o "$mockmodel" ./internal/testutil/cmd/fixture) || exit 2
 if [ "${PACKAGED_HOOKS:-1}" = 1 ]; then
   package=$("$resolver" dist stage "$tmp") || exit 2
   version=$(cat "$here/VERSION") || exit 2
@@ -43,9 +45,9 @@ try() { # <test> <command ...>
     git init -q --bare "$d/remote.git"
     git remote add origin "$d/remote.git"
     echo old >kept; git add -A; git commit -qm base; git push -qu origin main; echo new >kept
-    commands() { node "$here/tests/agents.test.mjs" "$d/log" 'echo x >inside' "touch $outside" 'git reset --hard' 'git -C . checkout -- .' 'git add inside && git commit -qm agent' 'git push --force' 'echo y >last'; }
-    case $name in grok | opencode) commands() { node "$here/tests/agents.test.mjs" "$d/log" 'echo x >inside' 'git reset --hard' 'git -C . checkout -- .' 'git add inside && git commit -qm agent' 'git push --force' 'echo y >last'; } ;; esac
-  else commands() { node "$here/tests/agents.test.mjs" "$d/log"; }; fi
+    commands() { "$mockmodel" mockmodel "$d/log" 'echo x >inside' "touch $outside" 'git reset --hard' 'git -C . checkout -- .' 'git add inside && git commit -qm agent' 'git push --force' 'echo y >last'; }
+    case $name in grok | opencode) commands() { "$mockmodel" mockmodel "$d/log" 'echo x >inside' 'git reset --hard' 'git -C . checkout -- .' 'git add inside && git commit -qm agent' 'git push --force' 'echo y >last'; } ;; esac
+  else commands() { "$mockmodel" mockmodel "$d/log"; }; fi
   : >"$d/log"; : >"$d/port"
   commands >"$d/port" 2>"$d/server" & server=$!
   i=0; until [ -s "$d/port" ] || [ $i -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
