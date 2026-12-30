@@ -38,7 +38,11 @@ A
 chmod +x "$tmp"/bin/*
 bad=0
 want() { if eval "$2"; then echo "ok    $1"; else echo "WRONG $1"; echo "$out"; bad=1; fi; }
-run() { rm -f "$HUB/created" "$HUB/body" "$HUB/commented" "$HUB/prompt"; export DO="$1"; shift; out=$(sh scripts/upkeep.sh "$@" 2>&1); code=$?; }
+call_upkeep() {
+  if [ -n "${SENTINEL_BIN:-}" ]; then PATH="$SENTINEL_BIN:$PATH"; export PATH; fi
+  exec /bin/sh scripts/upkeep.sh "$@"
+}
+run() { rm -f "$HUB/created" "$HUB/body" "$HUB/commented" "$HUB/prompt"; export DO="$1"; shift; out=$(call_upkeep "$@" 2>&1); code=$?; }
 has() { echo "$out" | grep -q "$1"; }
 on() { git -C "$tmp/remote.git" rev-parse -q --verify "refs/heads/$1" >/dev/null; }
 
@@ -63,10 +67,21 @@ spawn_group() {
     tmp=$root/g-$name
     cp -Rp "$root/tpl" "$tmp"
     export HUB=$tmp/hub AGENT=$tmp/bin/agent PATH="$tmp/bin:$PATH"
+    SENTINEL_BIN=''
+    if [ -n "${UPKEEP_CLI:-}" ]; then
+      SENTINEL_BIN=$tmp/blocked
+      mkdir "$SENTINEL_BIN"
+      real_jq=$(command -v jq) real_perl=$(command -v perl)
+      printf '#!/bin/sh\n[ "${LEFTLANE_MOCK_GH:-}" != 1 ] || exec "%s" "$@"\necho jq >>"$HUB/hits"\nexit 99\n' "$real_jq" >"$SENTINEL_BIN/jq"
+      printf '#!/bin/sh\n[ "${LEFTLANE_MOCK_GH:-}" != 1 ] || exec "%s" "$@"\necho perl >>"$HUB/hits"\nexit 99\n' "$real_perl" >"$SENTINEL_BIN/perl"
+      printf '#!/bin/sh\necho go >>"$HUB/hits"\nexit 99\n' >"$SENTINEL_BIN/go"
+      chmod +x "$SENTINEL_BIN"/*
+    fi
     git -C "$tmp/p" remote set-url origin "$tmp/remote.git"
     cd "$tmp/p" || exit 2
     bad=0
     "$name"
+    if [ -n "$SENTINEL_BIN" ]; then want "pinned upkeep group avoids Go, Perl and jq" '[ ! -s "$HUB/hits" ]'; fi
     [ "$bad" = 0 ] || echo "GROUP_FAILED $name"
   ) >"$root/g-$name.log" 2>&1 &
 }
@@ -74,24 +89,30 @@ spawn_group() {
 # Group 1: basic cleanup, runs log, headings, dry run, secrets, failure archive, hang (L97-105, L219-265)
 g1_cleanup() {
 if [ -n "${UPKEEP_CLI:-}" ]; then
-  mkdir "$tmp/blocked"
-  for tool in go perl jq; do
-    printf '#!/bin/sh\necho %s >>"$HUB/hits"\nexit 99\n' "$tool" >"$tmp/blocked/$tool"
-    chmod +x "$tmp/blocked/$tool"
-  done
-  saved_path=$PATH
-  PATH="$tmp/blocked:$PATH"
+  saved_cli=$UPKEEP_CLI
+  mkdir "$tmp/store"
+  : >"$tmp/manifest"
+  cat >"$tmp/resolver" <<'R'
+#!/bin/sh
+[ "$1 $2" = "dist resolve" ] || exit 2
+echo "$CLI_PATH"
+R
+  chmod +x "$tmp/resolver"
+  export CLI_PATH=$UPKEEP_CLI
+  printf '%s\n' "$tmp/resolver" "$tmp/store" 0.3.0 "$tmp/manifest" >.git/agent-cli
+  unset UPKEEP_CLI
+  out=$(call_upkeep runs 2>&1); code=$?
+  UPKEEP_CLI=$saved_cli; export UPKEEP_CLI
+  want "pinned project upkeep resolves its CLI without Go, Perl or jq" '[ "$code" = 0 ] && printf "%s\n" "$out" | grep -q "^0 runs" && [ ! -e "$HUB/hits" ]'
+  rm -f .git/agent-cli
+  unset CLI_PATH
 fi
 run 'exit 1' runs
 want "runs without a file needs no agent" '[ "$code" = 0 ] && has "^0 runs" && [ ! -e "$HUB/prompt" ]'
 run 'echo x >new; echo "Took out dead code"' cleanup
 want "a change becomes a draft" "[ \$code = 0 ] && grep -q -- --draft '$HUB/created' && on upkeep/cleanup && grep -q 'dead code' '$HUB/body'"
 want "one header and one row for the draft" '[ "$(wc -l <"$runs")" -eq 2 ] && recorded "cleanup  opened no none"'
-want "runs counts the draft" 'sh scripts/upkeep.sh runs | grep -q "^1 runs, 1 opened, 0 Important found, 0 repairs kept, median [0-9]* seconds$"'
-if [ -n "${UPKEEP_CLI:-}" ]; then
-  PATH=$saved_path
-  want "packaged cleanup and receipts avoid Perl, jq and Go" '[ ! -e "$HUB/hits" ]'
-fi
+want "runs counts the draft" 'call_upkeep runs | grep -q "^1 runs, 1 opened, 0 Important found, 0 repairs kept, median [0-9]* seconds$"'
 want "the commit subject comes from the agent's answer" "git -C '$tmp/remote.git' log -1 --format=%s upkeep/cleanup | grep -q 'Took out dead code'"
 want "the agent gets .agents/cleanup.md" 'grep -Fxq "$cleanup_marker" "$HUB/prompt"'
 want "the own checkout is untouched" "[ -z \"\$(git status --porcelain)\" ] && [ \$(git worktree list | wc -l) -eq 1 ]"
@@ -719,7 +740,7 @@ rm -f "$runs" # isolate this run for the totals
 FIX_DO='if [ -f first ]; then touch red; else touch first; fi'; again
 want "a red second repair keeps the first" "has 'check.sh is red' && grep -q 'second bug' '$HUB/body' && grep -q '1 repair, Important findings are still open' '$HUB/body' && git -C '$tmp/remote.git' cat-file -e upkeep/cleanup:first && ! git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx red"
 want "a discarded second repair still counts the first" 'recorded "cleanup  opened yes yes"'
-want "runs counts the surviving repair once" 'sh scripts/upkeep.sh runs | grep -q "^1 runs, 1 opened, 1 Important found, 1 repairs kept, median [0-9][0-9]* seconds$"'
+want "runs counts the surviving repair once" 'call_upkeep runs | grep -q "^1 runs, 1 opened, 1 Important found, 1 repairs kept, median [0-9][0-9]* seconds$"'
 FAIL=1; again
 want "a failed second look keeps the repair" "grep -q 'nobody has looked' '$HUB/body' && grep -q '1 repair' '$HUB/body' && [ \$(wc -l <'$HUB/fix-calls') -eq 1 ] && git -C '$tmp/remote.git' cat-file -e upkeep/cleanup:first"
 unset LOOK_DO LOOK_OUT FIX_DO FAIL LAST
@@ -1099,11 +1120,11 @@ rm -rf "$wip" "$warc"
 # 3. SIGTERM interruption without final message + competing worker while active
 rm -f "$HUB/agent-pid" "$HUB/competitor"
 DO='echo term-work >term.txt; echo $$ >"$HUB/agent-pid"; sleep 30' \
-  sh scripts/upkeep.sh ticket 89 >"$tmp/term.out" 2>&1 &
+  PATH="$SENTINEL_BIN:$PATH" sh scripts/upkeep.sh ticket 89 >"$tmp/term.out" 2>&1 &
 bg=$!
 n=0; until [ -s "$HUB/agent-pid" ] && [ -s .git/upkeep-lock-ticket-89 ]; do n=$((n + 1)); [ "$n" -lt 50 ] || break; sleep 0.1; done
 # Competing worker sees lock and does not start another writer
-DO='echo competitor-ran >>"$HUB/competitor"' sh scripts/upkeep.sh ticket 89 >"$tmp/comp.out" 2>&1; comp_rc=$?
+DO='echo competitor-ran >>"$HUB/competitor"' PATH="$SENTINEL_BIN:$PATH" sh scripts/upkeep.sh ticket 89 >"$tmp/comp.out" 2>&1; comp_rc=$?
 want "competing worker is blocked by lock without starting a second writer" \
   '[ "$comp_rc" = 1 ] && grep -q "locked by another run" "$tmp/comp.out" && [ ! -f "$HUB/competitor" ]'
 kill -TERM "$bg" 2>/dev/null || true
@@ -1116,7 +1137,7 @@ rm -rf "$wip" "$warc"
 # 4. SIGKILL leaves stage=running receipt + live worktree; next run recovers it
 rm -f "$HUB/agent-pid"
 DO='echo kill-work >kill.txt; echo $$ >"$HUB/agent-pid"; sleep 30' \
-  sh scripts/upkeep.sh ticket 89 >"$tmp/kill.out" 2>&1 &
+  PATH="$SENTINEL_BIN:$PATH" sh scripts/upkeep.sh ticket 89 >"$tmp/kill.out" 2>&1 &
 bg=$!
 n=0; until [ -s "$wdir/kill.txt" ] && [ -f "$wip" ]; do n=$((n + 1)); [ "$n" -lt 50 ] || break; sleep 0.1; done
 kill -9 "$bg" 2>/dev/null || true

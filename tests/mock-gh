@@ -1,4 +1,5 @@
 #!/bin/sh
+export LEFTLANE_MOCK_GH=1
 case "$INTERRUPT $*" in
 "lock issue view 40 --json title"*|"push pr create "*)
   kill -9 "$(cat "$HUB/../p/.git/upkeep-lock-ticket-40")"; exit 1 ;;

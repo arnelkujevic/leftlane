@@ -1,5 +1,6 @@
 #!/bin/sh
 # Tests land.sh against a local remote and a gh that only pretends. Needs git.
+if [ -n "$1" ]; then export LAND_CLI=$1; fi
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
@@ -164,13 +165,19 @@ want "GitHub does not say how main is: stops too" "[ \$code = 1 ] && has 'cannot
 rm -f "$GH/main-fail"
 echo cancelled >"$GH/main-check"; out=$(sh "$here/scripts/land.sh" 28 2>&1); code=$?; rm "$GH/main-check"
 want "a cancelled check on main is not red: merges" "[ \$code = 0 ] && merged 28"
-if command -v go >/dev/null && [ -f "$here/go.mod" ]; then
+cli=${LAND_CLI:-}
+if [ -z "$cli" ] && command -v go >/dev/null && [ -f "$here/go.mod" ]; then
   (cd "$here" && GOPROXY=off go build -trimpath -o "$tmp/cli" ./cmd/leftlane) || exit 1
+  cli=$tmp/cli
+fi
+if [ -n "$cli" ]; then
   git fetch -q origin; git reset -q --hard origin/main
   pr 36 approved.txt yes
-  printf '#!/bin/sh\necho perl >>"$GH/hits"\nexit 99\n' >"$tmp/bin/perl"
-  chmod +x "$tmp/bin/perl"
-  export LAND_CLI="$tmp/cli" REQUIRE_APPROVAL=1
+  for tool in go perl jq; do
+    printf '#!/bin/sh\necho %s >>"$GH/hits"\nexit 99\n' "$tool" >"$tmp/bin/$tool"
+    chmod +x "$tmp/bin/$tool"
+  done
+  export LAND_CLI="$cli" REQUIRE_APPROVAL=1
   out=$(sh "$here/scripts/land.sh" 36 2>&1)
   want "missing approval leaves the branch for retry" "! merged 36 && has 'final check refused merge'"
   echo APPROVED >"$GH/36/review"; touch "$GH/36/stale"
@@ -179,5 +186,20 @@ if command -v go >/dev/null && [ -f "$here/go.mod" ]; then
   rm "$GH/36/stale"
   out=$(sh "$here/scripts/land.sh" 36 2>&1)
   want "approved retry merges with the CLI and no Perl" 'merged 36 && [ ! -e "$GH/hits" ]'
+
+  cat >"$tmp/resolver" <<'R'
+#!/bin/sh
+[ "$1" = dist ] || exit 2
+echo "$CLI_PATH"
+R
+  chmod +x "$tmp/resolver"
+  mkdir "$tmp/store"; : >"$tmp/pin"
+  pr 37 pinned.txt yes; echo APPROVED >"$GH/37/review"
+  printf '%s\n' "$tmp/resolver" "$tmp/store" 0.3.0 "$tmp/pin" >.git/agent-cli
+  export CLI_PATH="$cli"; unset LAND_CLI
+  out=$(sh "$here/scripts/land.sh" 37 2>&1)
+  want "pinned project lands with no Go, Perl or jq" 'merged 37 && [ ! -e "$GH/hits" ]'
 fi
+out=$(LAND_CLI="$tmp/missing-cli" sh "$here/scripts/land.sh" 38 2>&1); code=$?
+want "missing CLI stops before landing with a clear error" '[ "$code" = 2 ] && has "leftlane CLI is missing or not executable"'
 exit $bad

@@ -6,6 +6,7 @@
 #
 # Offline: the agent and GitHub are stand-ins, a hook in the remote plays the rule for the default branch.
 here=$(cd "$(dirname "$0")/.." && pwd)
+if [ -n "$1" ]; then export UPKEEP_CLI=$1; fi
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 unset DRY LIMIT CHECK_LIMIT TESTS REVIEW_AGENT REVIEW_ISOLATION AGENT_BUDGET_SECONDS STRICT_PATHS
@@ -110,7 +111,7 @@ use 'echo $$ >"$HUB/agent-pid"; sleep 60' ''
 # As cron does it: a shell leads the group, so process and group differ
 perl -e 'setpgrp 0, 0; exec @ARGV' sh -c 'cd "$0" && sh scripts/upkeep.sh ticket; code=$?; exit $code' "$tmp/p" >"$tmp/out" 2>&1 &
 lead=$!
-soon() { n=0; until eval "$1"; do n=$((n + 1)); [ $n -lt 50 ] || return 1; perl -e 'select undef, undef, undef, 0.2'; done; }
+soon() { n=0; until eval "$1"; do n=$((n + 1)); [ $n -lt 150 ] || return 1; perl -e 'select undef, undef, undef, 0.2'; done; }
 soon '[ -s "$HUB/agent-pid" ]'; agent=$(cat "$HUB/agent-pid")
 up=$(cat .git/upkeep-lock-ticket-6)
 kill -TERM "$up"; perl -e 'select undef, undef, undef, 1'

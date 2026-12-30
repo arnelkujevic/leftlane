@@ -30,7 +30,7 @@ project=$(cd "$1" && pwd) && cd "$(dirname "$0")" || exit 2
 set --
 # Shared with internal/snapshot. Keep this a literal list of kit-relative patterns.
 inventory='
-scripts/limit scripts/stop.sh scripts/agent scripts/land.sh scripts/upkeep.sh .githooks/* .agents/*.md
+scripts/limit scripts/stop.sh scripts/agent scripts/land.sh scripts/upkeep.sh scripts/resolve-cli.sh .githooks/* .agents/*.md
   .github/PULL_REQUEST_TEMPLATE.md
   .github/ISSUE_TEMPLATE/task.yml .github/ISSUE_TEMPLATE/bug.yml .github/ISSUE_TEMPLATE/epic.yml
   .claude/settings.json .codex/config.toml .codex/hooks.json .codex/rules/* .gemini/settings.json opencode.json

@@ -2,7 +2,7 @@
 
 Agent specification for installing Leftlane into a target repository (see [architecture.md](architecture.md) for how the controls work). Run on a new branch. `<kit>` is a local clone of Leftlane outside the target repository. Abort if unrelated uncommitted changes exist. Preserve working existing controls.
 
-The installed scripts use a POSIX shell, Git, Perl and jq. Use the project's own toolchain for checks. Ticket and merge operations also need an authenticated GitHub CLI. Leftlane's own Go CLI build belongs to the kit repository.
+Pinned projects use a POSIX shell, Git, the verified Leftlane CLI, project tools and client CLIs. Live ticket, upkeep and merge operations also need an authenticated GitHub CLI. Go, Perl and jq remain kit test dependencies; pinned project operations do not need them.
 
 ## 1. Inspect, then ask only what code cannot answer
 
@@ -25,7 +25,7 @@ Edge cases:
 
 ```sh
 mkdir -p scripts .github/ISSUE_TEMPLATE .github/workflows
-for f in limit stop.sh agent land.sh upkeep.sh; do cp -p <kit>/scripts/$f scripts/; done
+for f in limit stop.sh agent land.sh upkeep.sh resolve-cli.sh; do cp -p <kit>/scripts/$f scripts/; done
 cp -Rp <kit>/.githooks <kit>/.agents .
 cp -p <kit>/.github/PULL_REQUEST_TEMPLATE.md .github/
 for f in task bug epic; do cp -p <kit>/.github/ISSUE_TEMPLATE/$f.yml .github/ISSUE_TEMPLATE/; done
@@ -62,7 +62,7 @@ scripts/agent text eol=lf
 
 ## 3. Write project-specific gates
 
-- **`scripts/check.sh`** (only language-aware script): runs build, format, lint, typecheck, and tests in a fresh clone (<2 min), printing failing steps and fixes. Fails if any step or tool is missing, if zero tests pass (parsed from runner output), or if tracked/new files contain a key. Wrap hang-prone commands with `perl scripts/limit <seconds>`.
+- **`scripts/check.sh`** (only language-aware script): runs build, format, lint, typecheck, and tests in a fresh clone (<2 min), printing failing steps and fixes. Fails if any step or tool is missing, if zero tests pass (parsed from runner output), or if tracked/new files contain a key. In a pinned project, wrap hang-prone commands with `"$LEFTLANE_CLI" limit <seconds> ...`.
 - **`scripts/try.sh`**: starts the real program/service (or small library consumer) in a temp dir on a free port, verifies one happy path and one rejected invalid input, cleans up, and uses no live data or external services.
 - **CLIs over MCP**: remove unused MCP servers; document each kept server in `AGENTS.md` (`MCP server \`name\`: purpose`).
 - **Second look**. Confirm whether to enable `.agents/review.md`. Omit it if declined. The same agent command runs reviews unless the operator sets `REVIEW_AGENT`. A second invocation does not provide independent approval.
@@ -157,14 +157,19 @@ The command refuses to overwrite an existing pin.
 ```
 
 The packaged hooks use sh, dirname, Git, the resolver, the installed CLI and
-whatever the project check runs. A broken pin blocks pushes. Test with
+whatever the project check runs. A broken pin blocks pushes. `scripts/land.sh`
+and `scripts/upkeep.sh` resolve the same pin automatically. Set
+`LAND_CLI="$selected"` or `UPKEEP_CLI="$selected"` to select the verified executable directly. Test with
 `echo '{}' | sh scripts/stop.sh` from the project root and inspect the response.
-Unpinned projects retain the shell hooks. The package does not remove all
-interpreter requirements. The land script uses the verified CLI for timeouts and final PR validation when
-`LAND_CLI` is its absolute path. Set `REQUIRE_APPROVAL=1` to require approval
-at the final read. The default land path and upkeep still call Perl, as does
-verification of ticket forms when upkeep is installed. Kit tests still need
-Go, Perl and jq.
+Pinned runtime executables are sh, Git, the resolver and the verified CLI;
+live ticket, upkeep and land operations also use authenticated `gh`, the
+project's own check tools and its selected agent client. A broken pin or an
+invalid explicit CLI paths stop with an error before the operation starts.
+Unpinned projects retain the compatibility shell hooks and need Perl for those
+legacy paths. Pinned land and upkeep runs use the verified CLI for deadlines,
+budget accounting, receipts, ticket context, recovery paths, review findings
+and final PR validation. Set `REQUIRE_APPROVAL=1` to require approval at the
+final read. The GitHub CLI still needs its own authentication for live jobs.
 
 Use the absolute, verified executable returned by `dist resolve` for jobs:
 
@@ -172,7 +177,7 @@ Use the absolute, verified executable returned by `dist resolve` for jobs:
 UPKEEP_CLI="$selected" sh scripts/upkeep.sh runs
 ```
 
-Pass the same variable to each upkeep invocation. This selects Go for deadlines,
-budget accounting, receipts, recovery paths, ticket context and review findings.
-The shell still coordinates the job. Without the variable it uses the original
-helpers. The GitHub CLI still needs its own authentication for live jobs.
+The verified project pin supplies this executable automatically on later
+invocations. The shell coordinates the job while Go handles the installed
+runtime helpers. The test-only suite still uses Go, Perl and jq on the build
+host.

@@ -25,8 +25,13 @@ EOF
 here=$(cd "$(dirname "$0")" && pwd)
 export GIT_TERMINAL_PROMPT=0 # a question nobody sees would hang
 if [ -n "${LAND_CLI:-}" ]; then
-  case $LAND_CLI in /*) ;; *) echo "LAND_CLI needs an absolute path"; exit 2 ;; esac
-  [ -f "$LAND_CLI" ] && [ -x "$LAND_CLI" ] || { echo "LAND_CLI is missing or not executable"; exit 2; }
+  LAND_CLI=$(sh "$here/resolve-cli.sh" "$LAND_CLI") || exit 2
+else
+  LAND_CLI=$(sh "$here/resolve-cli.sh")
+  cli_status=$?
+  [ "$cli_status" = 0 ] || [ "$cli_status" = 1 ] || exit 2
+fi
+if [ -n "$LAND_CLI" ]; then
   run_limit() { "$LAND_CLI" limit "$@"; }
 else
   command -v perl >/dev/null || { echo "perl is missing"; exit 2; }

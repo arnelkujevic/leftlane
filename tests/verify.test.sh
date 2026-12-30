@@ -130,7 +130,7 @@ run='refundtest cases.txt' passed='^[1-9][0-9]* test'
 esac
 git add -A; git commit -qm "Before the setup"
 cp -R "$here/.githooks" "$here/.agents" "$here/.claude" "$here/.codex" "$here/.gemini" "$here/opencode.json" .
-for f in stop.sh limit agent land.sh upkeep.sh; do cp -p "$here/scripts/$f" scripts/; done
+for f in stop.sh limit agent land.sh upkeep.sh resolve-cli.sh; do cp -p "$here/scripts/$f" scripts/; done
 mkdir -p .github/ISSUE_TEMPLATE; for f in task bug epic; do cp "$here/.github/ISSUE_TEMPLATE/$f.yml" .github/ISSUE_TEMPLATE/; done
 cp "$here/.github/dependabot.yml" "$here/.github/PULL_REQUEST_TEMPLATE.md" .github/
 sh "$here/snapshot.sh" .

@@ -29,8 +29,13 @@ EOF
 }
 job=$1 requested=''
 if [ -n "${UPKEEP_CLI:-}" ]; then
-  case $UPKEEP_CLI in /*) ;; *) echo "UPKEEP_CLI needs an absolute path" >&2; exit 2 ;; esac
-  [ -f "$UPKEEP_CLI" ] && [ -x "$UPKEEP_CLI" ] || { echo "UPKEEP_CLI missing or not executable" >&2; exit 2; }
+  UPKEEP_CLI=$(sh "$here/resolve-cli.sh" "$UPKEEP_CLI") || exit 2
+else
+  UPKEEP_CLI=$(sh "$here/resolve-cli.sh")
+  cli_status=$?
+  [ "$cli_status" = 0 ] || [ "$cli_status" = 1 ] || exit 2
+fi
+if [ -n "$UPKEEP_CLI" ]; then
   run_limit() { "$UPKEEP_CLI" limit "$@"; }
   now() { "$UPKEEP_CLI" upkeep time; }
   millis() { "$UPKEEP_CLI" upkeep time ms; }
