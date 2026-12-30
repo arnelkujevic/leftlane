@@ -2,6 +2,7 @@ package quality
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -17,7 +18,7 @@ import (
 
 const execExceptionsPath = ".quality/exec-command-exceptions.txt"
 
-// CheckExecCommands permits only listed legacy calls outside the command packages.
+// CheckExecCommands permits only listed, unchanged legacy calls outside the command packages.
 func CheckExecCommands(input io.Reader, root string, output io.Writer) error {
 	paths, err := readNULPaths(input)
 	if err != nil {
@@ -40,7 +41,11 @@ func CheckExecCommands(input io.Reader, root string, output io.Writer) error {
 	var problems []string
 	for site := range actual {
 		if _, ok := listed[site]; !ok {
-			problems = append(problems, "unlisted exec.Command: "+site)
+			kind := "exec.Command"
+			if strings.Contains(site, "#value#") {
+				kind = "exec.Command function value"
+			}
+			problems = append(problems, "unlisted "+kind+": "+site)
 		}
 	}
 	for site := range listed {
@@ -76,28 +81,71 @@ func collectCommandSites(root string, paths []string) ([]string, error) {
 			if !ok || fn.Body == nil {
 				continue
 			}
-			index := 0
-			ast.Inspect(fn.Body, func(node ast.Node) bool {
-				if isExecCommand(node, alias) {
-					index++
-					sites = append(sites, commandSite(path, declarationName(fset, fn), index))
-				}
-				return true
-			})
+			found, err := collectCommandSitesInNode(fset, fn.Body, alias, path, declarationName(fset, fn), false)
+			if err != nil {
+				return nil, err
+			}
+			sites = append(sites, found...)
 		}
-		packageIndex := 0
-		ast.Inspect(file, func(node ast.Node) bool {
+		found, err := collectCommandSitesInNode(fset, file, alias, path, "<package>", true)
+		if err != nil {
+			return nil, err
+		}
+		sites = append(sites, found...)
+	}
+	sort.Strings(sites)
+	return sites, nil
+}
+
+func collectCommandSitesInNode(fset *token.FileSet, root ast.Node, alias, path, function string, skipFuncDecls bool) ([]string, error) {
+	var calls []*ast.CallExpr
+	directReferences := make(map[ast.Node]struct{})
+	ast.Inspect(root, func(node ast.Node) bool {
+		if skipFuncDecls {
 			if _, ok := node.(*ast.FuncDecl); ok {
 				return false
 			}
-			if isExecCommand(node, alias) {
-				packageIndex++
-				sites = append(sites, commandSite(path, "<package>", packageIndex))
-			}
-			return true
-		})
+		}
+		call, ok := node.(*ast.CallExpr)
+		if ok && isExecCommandCall(call, alias) {
+			calls = append(calls, call)
+			directReferences[call.Fun] = struct{}{}
+		}
+		return true
+	})
+
+	sites := make([]string, 0, len(calls))
+	for index, call := range calls {
+		fingerprint, err := commandFingerprint(fset, call)
+		if err != nil {
+			return nil, fmt.Errorf("format exec.Command in %s: %w", path, err)
+		}
+		sites = append(sites, commandSite(path, function, "call", index+1, fingerprint))
 	}
-	sort.Strings(sites)
+
+	var values []ast.Node
+	ast.Inspect(root, func(node ast.Node) bool {
+		if skipFuncDecls {
+			if _, ok := node.(*ast.FuncDecl); ok {
+				return false
+			}
+		}
+		if !isExecCommandReference(node, alias) {
+			return true
+		}
+		if _, direct := directReferences[node]; direct {
+			return true
+		}
+		values = append(values, node)
+		return true
+	})
+	for index, value := range values {
+		fingerprint, err := commandFingerprint(fset, value)
+		if err != nil {
+			return nil, fmt.Errorf("format exec.Command function value in %s: %w", path, err)
+		}
+		sites = append(sites, commandSite(path, function, "value", index+1, fingerprint))
+	}
 	return sites, nil
 }
 
@@ -108,6 +156,9 @@ func execImportAlias(file *ast.File) string {
 			continue
 		}
 		if spec.Name != nil {
+			if spec.Name.Name == "_" {
+				return ""
+			}
 			return spec.Name.Name
 		}
 		return "exec"
@@ -115,17 +166,32 @@ func execImportAlias(file *ast.File) string {
 	return ""
 }
 
-func isExecCommand(node ast.Node, alias string) bool {
-	call, ok := node.(*ast.CallExpr)
-	if !ok {
+func isExecCommandCall(call *ast.CallExpr, alias string) bool {
+	return isExecCommandReference(call.Fun, alias)
+}
+
+func isExecCommandReference(node ast.Node, alias string) bool {
+	switch reference := node.(type) {
+	case *ast.SelectorExpr:
+		if alias == "." || reference.Sel.Name != "Command" {
+			return false
+		}
+		ident, ok := reference.X.(*ast.Ident)
+		return ok && ident.Name == alias
+	case *ast.Ident:
+		return alias == "." && reference.Name == "Command"
+	default:
 		return false
 	}
-	selector, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || selector.Sel.Name != "Command" {
-		return false
+}
+
+func commandFingerprint(fset *token.FileSet, node ast.Node) (string, error) {
+	// Bind each exception to its normalized Go expression, not just its ordinal.
+	var source bytes.Buffer
+	if err := format.Node(&source, fset, node); err != nil {
+		return "", err
 	}
-	ident, ok := selector.X.(*ast.Ident)
-	return ok && ident.Name == alias
+	return fmt.Sprintf("%x", sha256.Sum256(source.Bytes())), nil
 }
 
 func declarationName(fset *token.FileSet, fn *ast.FuncDecl) string {
@@ -139,8 +205,8 @@ func declarationName(fset *token.FileSet, fn *ast.FuncDecl) string {
 	return receiver.String() + "." + fn.Name.Name
 }
 
-func commandSite(path, function string, index int) string {
-	return filepath.ToSlash(path) + "#" + function + "#" + strconv.Itoa(index)
+func commandSite(path, function, kind string, index int, fingerprint string) string {
+	return filepath.ToSlash(path) + "#" + function + "#" + kind + "#" + strconv.Itoa(index) + "#" + fingerprint
 }
 
 func allowedCommandPath(site string) bool {

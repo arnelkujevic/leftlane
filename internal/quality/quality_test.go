@@ -9,15 +9,17 @@ import (
 	"testing"
 )
 
+const listedGitCommand = "internal/cli/work.go#work#call#1#4324655151e6b24265b886c4faef3d12df74354e9696dc49454f912bc8eb957b"
+
 func TestExecCommandRequiresListedLegacySite(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "internal/cli/work.go", "package cli\nimport \"os/exec\"\nfunc work() { _ = exec.Command(\"git\") }\n")
 	writeFile(t, root, execExceptionsPath, "")
 	paths := strings.NewReader("internal/cli/work.go\x00")
-	if err := CheckExecCommands(paths, root, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "internal/cli/work.go#work#1") {
+	if err := CheckExecCommands(paths, root, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "internal/cli/work.go#work#call#1#") {
 		t.Fatalf("expected the new call site to fail, got %v", err)
 	}
-	writeFile(t, root, execExceptionsPath, "internal/cli/work.go#work#1\n")
+	writeFile(t, root, execExceptionsPath, listedGitCommand+"\n")
 	if err := CheckExecCommands(strings.NewReader("internal/cli/work.go\x00"), root, &bytes.Buffer{}); err != nil {
 		t.Fatalf("listed legacy call failed: %v", err)
 	}
@@ -27,10 +29,51 @@ func TestExecCommandRejectsAdditionalSiteInLegacyFunction(t *testing.T) {
 	root := t.TempDir()
 	source := "package cli\nimport \"os/exec\"\nfunc work() { _ = exec.Command(\"git\"); _ = exec.Command(\"git\") }\n"
 	writeFile(t, root, "internal/cli/work.go", source)
-	writeFile(t, root, execExceptionsPath, "internal/cli/work.go#work#1\n")
+	writeFile(t, root, execExceptionsPath, listedGitCommand+"\n")
 	err := CheckExecCommands(strings.NewReader("internal/cli/work.go\x00"), root, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "internal/cli/work.go#work#2") {
+	if err == nil || !strings.Contains(err.Error(), "internal/cli/work.go#work#call#2#") {
 		t.Fatalf("expected the additional call site to fail, got %v", err)
+	}
+}
+
+func TestExecCommandRejectsFunctionValueEscape(t *testing.T) {
+	root := t.TempDir()
+	source := "package cli\nimport \"os/exec\"\nvar launch = exec.Command\nfunc work() { _ = launch(\"sh\", \"-c\", \"true\") }\n"
+	writeFile(t, root, "internal/cli/work.go", source)
+	writeFile(t, root, execExceptionsPath, "")
+	err := CheckExecCommands(strings.NewReader("internal/cli/work.go\x00"), root, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "exec.Command function value") {
+		t.Fatalf("expected exec.Command function value to fail, got %v", err)
+	}
+}
+
+func TestExecCommandDotImportRequiresListedSite(t *testing.T) {
+	root := t.TempDir()
+	source := "package cli\nimport . \"os/exec\"\nfunc work() { _ = Command(\"git\") }\n"
+	writeFile(t, root, "internal/cli/work.go", source)
+	writeFile(t, root, execExceptionsPath, "")
+	err := CheckExecCommands(strings.NewReader("internal/cli/work.go\x00"), root, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "internal/cli/work.go#work#call#1#") {
+		t.Fatalf("expected the dot-imported command to fail, got %v", err)
+	}
+}
+
+func TestExecCommandExceptionBindsInvocation(t *testing.T) {
+	root := t.TempDir()
+	path := "internal/cli/work.go"
+	writeFile(t, root, path, "package cli\nimport \"os/exec\"\nfunc work() { _ = exec.Command(\"git\") }\n")
+	sites, err := collectCommandSites(root, []string{path})
+	if err != nil || len(sites) != 1 {
+		t.Fatalf("expected one command site, got %v, %v", sites, err)
+	}
+	writeFile(t, root, execExceptionsPath, sites[0]+"\n")
+	if err := CheckExecCommands(strings.NewReader(path+"\x00"), root, &bytes.Buffer{}); err != nil {
+		t.Fatalf("unchanged listed command failed: %v", err)
+	}
+	writeFile(t, root, path, "package cli\nimport \"os/exec\"\nfunc work() { _ = exec.Command(\"sh\", \"-c\", \"true\") }\n")
+	err = CheckExecCommands(strings.NewReader(path+"\x00"), root, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "unlisted exec.Command:") {
+		t.Fatalf("expected a changed command at an exception site to fail, got %v", err)
 	}
 }
 
