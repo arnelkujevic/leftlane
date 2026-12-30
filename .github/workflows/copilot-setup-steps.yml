@@ -1,0 +1,43 @@
+name: Copilot Setup Steps
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4.1.1
+      - name: Install the pinned project CLI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KIT_RELEASE_REPOSITORY: ${{ vars.KIT_RELEASE_REPOSITORY }}
+        run: |
+          set -eu
+          case "$KIT_RELEASE_REPOSITORY" in
+            */*) ;;
+            *) echo "Set the KIT_RELEASE_REPOSITORY repository variable to owner/name." >&2; exit 1 ;;
+          esac
+          version=$(awk 'NR == 1 { print $2 }' .agents/installed)
+          case "$version" in
+            ''|*[!0-9A-Za-z.+-]*) echo "Invalid installed version." >&2; exit 1 ;;
+          esac
+          artifact="*-${version}-linux-amd64"
+          package="$RUNNER_TEMP/kit-package"
+          store="$RUNNER_TEMP/kit-store"
+          bin="$RUNNER_TEMP/kit-bin"
+          mkdir -p "$package" "$store" "$bin"
+          gh release download "v$version" --repo "$KIT_RELEASE_REPOSITORY" \
+            --pattern "$artifact" --pattern SHA256SUMS --dir "$package"
+          (cd "$package" && sha256sum --check SHA256SUMS)
+          set -- "$package/"*-"$version"-linux-amd64
+          [ "$#" = 1 ] && [ -f "$1" ] || { echo "Expected one Linux CLI release asset." >&2; exit 1; }
+          installer=$1
+          installed=$("$installer" dist install "$package" "$store" "$version" "$package/SHA256SUMS")
+          selected=$("$installer" dist resolve "$store" "$version" "$package/SHA256SUMS")
+          [ "$installed" = "$selected" ]
+          ln -s "$selected" "$bin/kitctl"
+          echo "$bin" >>"$GITHUB_PATH"
+          echo "KITCTL=$selected" >>"$GITHUB_ENV"

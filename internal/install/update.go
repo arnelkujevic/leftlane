@@ -33,6 +33,7 @@ func git(root string, args ...string) (string, error) {
 type change struct {
 	rel, old, new string
 	before, after file
+	beforeExists, afterExists bool
 }
 
 type update struct {
@@ -86,21 +87,23 @@ func Update(kit, project string, undo bool, out io.Writer) error {
 		return err
 	}
 	hashes := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(next)), "\n")[1:] {
+	lines := strings.Split(strings.TrimSuffix(string(next), "\n"), "\n")
+	for _, line := range lines[1:] {
 		hash, rel, _ := strings.Cut(line, " ")
 		hashes[rel] = hash
 	}
+	oldPaths := map[string]bool{}
 	var changes []change
 	for _, line := range strings.Split(strings.TrimSuffix(string(prev.data), "\n"), "\n")[1:] {
 		old, rel, ok := strings.Cut(line, " ")
 		if !ok {
 			return fmt.Errorf("invalid installation entry")
 		}
+		oldPaths[rel] = true
 		new, ok := hashes[rel]
 		if !ok {
 			continue
 		}
-		delete(hashes, rel)
 		dest, err := target(root, rel)
 		if err != nil {
 			return err
@@ -122,13 +125,51 @@ func Update(kit, project string, undo bool, out io.Writer) error {
 			if blob(src.data, len(new)) != new {
 				return fmt.Errorf("kit changed while planning %s", rel)
 			}
-			changes = append(changes, change{rel, old, new, cur, src})
+			changes = append(changes, change{rel: rel, old: old, new: new, before: cur, after: src, beforeExists: true, afterExists: true})
 		}
+	}
+	inventory, err := snapshot.Inventory(kit)
+	if err != nil {
+		return err
+	}
+	additions := map[string]string{}
+	for _, rel := range inventory {
+		if oldPaths[rel] || (rel != ".github/workflows/copilot-setup-steps.yml" && rel != ".github/agents/maintainer.agent.md" && rel != ".github/copilot-instructions.md") {
+			continue
+		}
+		dest, err := target(root, rel)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Lstat(dest); err == nil {
+			fmt.Fprintf(out, "kept     %s (already exists)\n", rel)
+			continue
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		src, err := read(filepath.Join(kit, rel))
+		if err != nil {
+			return err
+		}
+		new := blob(src.data, 40)
+		additions[rel] = new
+		hashes[rel] = new
+		changes = append(changes, change{rel: rel, old: "-", new: new, after: src, beforeExists: false, afterExists: true})
+	}
+	if len(additions) > 0 {
+		var manifest strings.Builder
+		fmt.Fprintf(&manifest, "%s\n", lines[0])
+		for _, rel := range inventory {
+			if hash, ok := hashes[rel]; ok {
+				fmt.Fprintf(&manifest, "%s %s\n", hash, rel)
+			}
+		}
+		next = []byte(manifest.String())
 	}
 	if len(changes) == 0 && bytes.Equal(prev.data, next) {
 		return nil
 	}
-	changes = append(changes, change{list, blob(prev.data, 40), blob(next, 40), prev, file{next, 0600}})
+	changes = append(changes, change{rel: list, old: blob(prev.data, 40), new: blob(next, 40), before: prev, after: file{next, 0600}, beforeExists: true, afterExists: true})
 	if err := u.backup(changes); err != nil {
 		return err
 	}
@@ -148,12 +189,24 @@ func (u update) replace(c change) error {
 	if err != nil {
 		return err
 	}
-	current, err := read(path)
-	if err != nil {
-		return err
+	if c.afterExists {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			return err
+		}
 	}
-	if !bytes.Equal(current.data, c.before.data) || current.mode != c.before.mode {
+	current, err := read(path)
+	if !c.beforeExists {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("changed during update: %s", c.rel)
+		}
+	} else if err != nil || !bytes.Equal(current.data, c.before.data) || current.mode != c.before.mode {
 		return fmt.Errorf("changed during update: %s", c.rel)
+	}
+	if !c.afterExists {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return os.Remove(path)
 	}
 	return put(path, c.after)
 }
@@ -166,12 +219,14 @@ func (u update) backup(changes []change) error {
 	defer os.RemoveAll(tmp)
 	var journal bytes.Buffer
 	for _, c := range changes {
-		path := filepath.Join(tmp, "old", c.rel)
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			return err
-		}
-		if err := put(path, c.before); err != nil {
-			return err
+		if c.beforeExists {
+			path := filepath.Join(tmp, "old", c.rel)
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				return err
+			}
+			if err := put(path, c.before); err != nil {
+				return err
+			}
 		}
 		fmt.Fprintf(&journal, "%s %s %s\n", c.old, c.new, c.rel)
 	}

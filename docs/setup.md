@@ -4,6 +4,8 @@ Agent specification for installing Leftlane into a target repository (see [archi
 
 Pinned projects use a POSIX shell, Git, the verified Leftlane CLI, project tools and client CLIs. Live ticket, upkeep and merge operations also need an authenticated GitHub CLI. Go, Perl and jq remain kit test dependencies; pinned project operations do not need them.
 
+For Copilot coding agent setup, copy `.github/workflows/copilot-setup-steps.yml`, `.github/agents/maintainer.agent.md`, and `.github/copilot-instructions.md` to the target repository's default branch. Set the public release repository as the repository variable `KIT_RELEASE_REPOSITORY=owner/name` in Settings → Secrets and variables → Actions → Variables; do not make it a secret. The workflow downloads and verifies the pinned CLI release. It does not install Go, and no Go compiler is required on the Copilot runner. The files are free; cloud sessions use the assigning user's Copilot credits, and Copilot PRs still need human approval and the usual independent review and required checks.
+
 ## 1. Inspect, then ask only what code cannot answer
 
 Inspect silently (never read `.env*` or `~/.claude.json`):
@@ -24,10 +26,10 @@ Edge cases:
 ## 2. Copy baseline files and merge client configs
 
 ```sh
-mkdir -p scripts .github/ISSUE_TEMPLATE .github/workflows
+mkdir -p scripts .github/ISSUE_TEMPLATE .github/workflows .github/agents
 for f in limit stop.sh agent land.sh upkeep.sh resolve-cli.sh; do cp -p <kit>/scripts/$f scripts/; done
 cp -Rp <kit>/.githooks <kit>/.agents .
-cp -p <kit>/.github/PULL_REQUEST_TEMPLATE.md .github/
+cp -p <kit>/.github/PULL_REQUEST_TEMPLATE.md .github/\ncp -p <kit>/.github/workflows/copilot-setup-steps.yml .github/workflows/\ncp -p <kit>/.github/agents/maintainer.agent.md .github/agents/\ncp -p <kit>/.github/copilot-instructions.md .github/
 for f in task bug epic; do cp -p <kit>/.github/ISSUE_TEMPLATE/$f.yml .github/ISSUE_TEMPLATE/; done
 git remote set-head origin -a   # if a remote exists
 ```

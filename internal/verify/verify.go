@@ -91,6 +91,7 @@ var requiredProjectFiles = []string{
 	"scripts/check.sh", "scripts/try.sh", "scripts/stop.sh", "scripts/limit",
 	"scripts/agent", "scripts/land.sh", "scripts/upkeep.sh", ".githooks/pre-push",
 	".agents/cleanup.md", ".agents/ticket.md", ".github/workflows/check.yml",
+	".github/workflows/copilot-setup-steps.yml", ".github/agents/maintainer.agent.md", ".github/copilot-instructions.md",
 	".github/dependabot.yml", ".github/PULL_REQUEST_TEMPLATE.md",
 	".github/ISSUE_TEMPLATE/task.yml", ".github/ISSUE_TEMPLATE/bug.yml",
 	".github/ISSUE_TEMPLATE/epic.yml", "AGENTS.md",

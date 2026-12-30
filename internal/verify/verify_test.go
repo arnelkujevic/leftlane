@@ -365,6 +365,19 @@ func makeFixtureProject(t *testing.T, root string) (proj, toolDir, noTestsPatch,
 			t.Fatalf("cp %s: %v\n%s", f, err, out)
 		}
 	}
+	for _, rel := range []string{
+		".github/workflows/copilot-setup-steps.yml",
+		".github/agents/maintainer.agent.md",
+		".github/copilot-instructions.md",
+	} {
+		dest := filepath.Join(proj, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("cp", filepath.Join(root, filepath.FromSlash(rel)), dest).CombinedOutput(); err != nil {
+			t.Fatalf("cp %s: %v\n%s", rel, err, out)
+		}
+	}
 	if err := snapshot.Write(root, proj); err != nil {
 		t.Fatalf("snapshot.Write: %v", err)
 	}

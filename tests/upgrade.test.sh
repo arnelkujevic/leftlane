@@ -266,7 +266,7 @@ want "back: a hook of your own stays and is named, so do links and other files" 
 rm scripts/limit scripts/stop.sh.new; mv limit scripts/limit; cp -p .githooks/pre-push .git/hooks/
 
 # On a branch without the update
-all_files >"$tmp/before"; git add -A; git commit -qm "All"; git checkout -q -b with; go update; git commit -qam "Update"; git checkout -q update; go undo
+all_files >"$tmp/before"; git add -A; git commit -qm "All"; git checkout -q -b with; go update; git add -A; git commit -qm "Update"; git checkout -q update; go undo
 want "on another branch there is nothing to do, and nothing is forgotten" '[ $code != 0 ] && back && git checkout -q with && go undo && [ $code = 0 ] && back'
 git checkout -q -f update
 
