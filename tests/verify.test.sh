@@ -170,6 +170,36 @@ grep -qE 'uses: actions/checkout@[0-9a-f]{40}' "$workflow" &&
 grep -qF '  contents: read' "$workflow" &&
 ! grep -Eq 'setup-go|go install|go build' "$workflow" ||
   { echo "WRONG Copilot setup must verify a pinned release without Go"; exit 1; }
+echo "ok    Copilot setup is pinned, read-only, and does not install Go"
+sed -n '/^templates() {/,/^}/p' "$here/scripts/check.sh" >"$tmp/copilot-templates.fn"
+copilot_template_check() {
+  (cd "$good" && . "$tmp/copilot-templates.fn" && templates)
+}
+if copilot_template_check >"$tmp/copilot-templates.out" 2>&1; then
+  echo "ok    Copilot artifacts pass the repository portability check"
+else
+  echo "WRONG Copilot artifacts failed the repository portability check"
+  cat "$tmp/copilot-templates.out"
+  exit 1
+fi
+for f in .github/workflows/copilot-setup-steps.yml .github/agents/maintainer.agent.md .github/copilot-instructions.md; do
+  cp "$good/$f" "$tmp/copilot-template.saved" || exit 2
+  printf '\\nleftlane portability regression marker\\n' >>"$good/$f"
+  if copilot_template_check >"$tmp/copilot-templates.out" 2>&1; then
+    mv "$tmp/copilot-template.saved" "$good/$f"
+    echo "WRONG repository portability checker ignored $f"
+    exit 1
+  fi
+  if grep -qF "$f:" "$tmp/copilot-templates.out"; then
+    echo "ok    repository portability checker covers $f"
+  else
+    mv "$tmp/copilot-template.saved" "$good/$f"
+    echo "WRONG repository portability checker failed for $f unexpectedly"
+    cat "$tmp/copilot-templates.out"
+    exit 1
+  fi
+  mv "$tmp/copilot-template.saved" "$good/$f"
+done
 grep -qF 'Follow `AGENTS.md`' .github/copilot-instructions.md ||
   { echo "WRONG Copilot instructions must point to AGENTS.md"; exit 1; }
 sh "$here/snapshot.sh" . || { echo "WRONG snapshot setup failed"; exit 1; }
