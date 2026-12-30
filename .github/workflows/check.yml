@@ -58,8 +58,18 @@ jobs:
           git ls-files -z -- '*.go' | "$RUNNER_TEMP/leftlane" quality exec-command
           git ls-files -z | "$RUNNER_TEMP/leftlane" quality file-size
           deadcode -f='{{range .Funcs}}{{printf "%s.%s\n" $.Path .Name}}{{end}}' ./cmd/leftlane | "$RUNNER_TEMP/leftlane" quality deadcode
-      - name: Summarize quality bar
+      - name: Prepare check timings
+        run: mkdir -p "$RUNNER_TEMP/leftlane-check-timings"
+      - name: check
+        env:
+          LEFTLANE_TIMINGS: ${{ runner.temp }}/leftlane-check-timings
+        run: sh scripts/check.sh
+      - run: sh scripts/try.sh
+      - name: Summarize check timings
         if: always()
+        continue-on-error: true
+        env:
+          TIMINGS_DIR: ${{ runner.temp }}/leftlane-check-timings
         run: |
           cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
           ## Leftlane quality bar
@@ -77,19 +87,6 @@ jobs:
           | Words in README and docs | 7,816 |  |  | 3,000 | 3,000 |
           | Live results against the bare client | none |  |  |  | published |
           EOF
-      - name: Prepare check timings
-        run: mkdir -p "$RUNNER_TEMP/leftlane-check-timings"
-      - name: check
-        env:
-          LEFTLANE_TIMINGS: ${{ runner.temp }}/leftlane-check-timings
-        run: sh scripts/check.sh
-      - run: sh scripts/try.sh
-      - name: Summarize check timings
-        if: always()
-        continue-on-error: true
-        env:
-          TIMINGS_DIR: ${{ runner.temp }}/leftlane-check-timings
-        run: |
           {
             echo '## Five slowest suites'
             if [ ! -s "$TIMINGS_DIR/steps.tsv" ] || [ ! -s "$TIMINGS_DIR/suites.tsv" ]; then
