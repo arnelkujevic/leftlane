@@ -1,0 +1,28 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - staticcheck
+    - unused
+    - exhaustive
+    - gochecksumtype
+    - gocyclo
+    - funlen
+    - dupl
+    - revive
+    - nolintlint
+  settings:
+    funlen:
+      lines: 80
+    gocyclo:
+      min-complexity: 15
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      rules:
+        - name: file-length-limit
+          arguments:
+            - max: 500
