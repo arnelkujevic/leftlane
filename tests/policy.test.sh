@@ -48,10 +48,11 @@ agents=.github/workflows/agents.yml
 grep -Fqx '      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23' "$agents" || { echo "FAIL  agents installs Nix"; exit 1; }
 echo "ok    agents installs Nix"
 grep -Fqx "      - run: nix --extra-experimental-features 'nix-command flakes' develop .#\${{ matrix.shell }} --command sh -c 'set -e; \"\$1\" --version; env AGENTS_ONLY=\"\$1\" PACKAGED_HOOKS=\"\$2\" STRICT=1 sh tests/agents.test.sh' sh \${{ matrix.client }} \${{ matrix.packaged }}" "$agents" || { echo "FAIL  agents tests select one strict client in its flake shell"; exit 1; }
-echo "ok    agents tests select one strict client in its flake shell"
-grep -Fqx "    if: github.event_name != 'pull_request' || matrix.hooks == 'packaged'" "$agents" || { echo "FAIL  source hooks run outside pull requests"; exit 1; }
+grep -Fqx "      - run: nix --extra-experimental-features 'nix-command flakes' develop .#\${{ matrix.shell }} --command sh -c 'set -e; \"\$1\" --version; env AGENTS_ONLY=\"\$1\" PACKAGED_HOOKS=0 STRICT=1 sh tests/agents.test.sh' sh \${{ matrix.client }}" "$agents" || { echo "FAIL  source hook tests select one strict client"; exit 1; }
+echo "ok    agents tests select one strict client in each flake shell"
+grep -Fqx "    if: github.event_name != 'pull_request'" "$agents" || { echo "FAIL  source hooks stay off pull requests"; exit 1; }
 for client in claude codex gemini grok opencode; do
-  grep -Fqx "          - client: $client" "$agents" || { echo "FAIL  agents matrix includes $client"; exit 1; }
+  [ "$(grep -Fxc "          - client: $client" "$agents")" = 2 ] || { echo "FAIL  both agents matrices include $client"; exit 1; }
   grep -Fqx "            shell: $client-packaged" "$agents" || { echo "FAIL  agents matrix has packaged $client shell"; exit 1; }
   grep -Fqx "            shell: $client-source" "$agents" || { echo "FAIL  agents matrix has source $client shell"; exit 1; }
 done

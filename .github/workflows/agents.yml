@@ -12,8 +12,7 @@ permissions:
   contents: read
 jobs:
   agents:
-    name: agents (${{ matrix.client }}, hooks=${{ matrix.hooks }})
-    if: github.event_name != 'pull_request' || matrix.hooks == 'packaged'
+    name: agents (${{ matrix.client }}, packaged hooks)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -21,45 +20,20 @@ jobs:
       matrix:
         include:
           - client: claude
-            hooks: packaged
             shell: claude-packaged
             packaged: "1"
-          - client: claude
-            hooks: source
-            shell: claude-source
-            packaged: "0"
           - client: codex
-            hooks: packaged
             shell: codex-packaged
             packaged: "1"
-          - client: codex
-            hooks: source
-            shell: codex-source
-            packaged: "0"
           - client: gemini
-            hooks: packaged
             shell: gemini-packaged
             packaged: "1"
-          - client: gemini
-            hooks: source
-            shell: gemini-source
-            packaged: "0"
           - client: grok
-            hooks: packaged
             shell: grok-packaged
             packaged: "1"
-          - client: grok
-            hooks: source
-            shell: grok-source
-            packaged: "0"
           - client: opencode
-            hooks: packaged
             shell: opencode-packaged
             packaged: "1"
-          - client: opencode
-            hooks: source
-            shell: opencode-source
-            packaged: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
@@ -74,3 +48,35 @@ jobs:
       - if: github.event_name == 'schedule'
         run: nix --extra-experimental-features 'nix-command flakes' flake update
       - run: nix --extra-experimental-features 'nix-command flakes' develop .#${{ matrix.shell }} --command sh -c 'set -e; "$1" --version; env AGENTS_ONLY="$1" PACKAGED_HOOKS="$2" STRICT=1 sh tests/agents.test.sh' sh ${{ matrix.client }} ${{ matrix.packaged }}
+  agents-source:
+    name: agents (${{ matrix.client }}, source hooks)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - client: claude
+            shell: claude-source
+          - client: codex
+            shell: codex-source
+          - client: gemini
+            shell: gemini-source
+          - client: grok
+            shell: grok-source
+          - client: opencode
+            shell: opencode-source
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            extra-substituters = https://cache.numtide.com
+            extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=
+      - run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          for p in /etc/apparmor.d/bwrap*; do [ ! -f "$p" ] || sudo apparmor_parser -R "$p"; done
+      - if: github.event_name == 'schedule'
+        run: nix --extra-experimental-features 'nix-command flakes' flake update
+      - run: nix --extra-experimental-features 'nix-command flakes' develop .#${{ matrix.shell }} --command sh -c 'set -e; "$1" --version; env AGENTS_ONLY="$1" PACKAGED_HOOKS=0 STRICT=1 sh tests/agents.test.sh' sh ${{ matrix.client }}
