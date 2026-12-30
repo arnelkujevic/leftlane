@@ -104,7 +104,6 @@ func Update(kit, project string, undo bool, out io.Writer) error {
 		if !ok {
 			continue
 		}
-		delete(hashes, rel)
 		dest, err := target(root, rel)
 		if err != nil {
 			return err
