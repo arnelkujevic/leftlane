@@ -2,7 +2,6 @@
 
 ## 0.4.1, 2026-12-30
 
-- Reviewer output containing only Unicode whitespace is rejected, including nonbreaking and ideographic spaces.
 - Gemini CLI workspace session retention is configured for 184 days.
 - Agent CI runs both hook modes in one client shell. In the benchmark, rounded runner allocation fell from 10 to 6 minutes while workflow wall time rose from 66 to 77 seconds; this reduced runner use, not elapsed time.
 - Setup, GitHub CLI merge, and landing-wait guidance now match the implemented behavior.
