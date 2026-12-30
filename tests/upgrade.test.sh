@@ -209,7 +209,7 @@ echo 'grep -q right app.txt && echo "1 passed"' >scripts/check.sh
 echo right >app.txt; echo notes >notes.txt; echo .gemini/ >.gitignore # a file of the kit that git does not see
 echo '# mine' >>scripts/agent
 rm opencode.json
-git add -A; git commit -qm "Set up with 0.1.0"
+git add -A; git add -f .gemini/settings.json; git commit -qm "Set up with 0.1.0"
 cp -p .githooks/* .git/hooks/; git push -q origin main; git remote set-head origin -a >/dev/null
 git checkout -q -b update; git commit -q --allow-empty -m "Something to push"
 before=$(git rev-parse HEAD)
