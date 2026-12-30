@@ -48,7 +48,7 @@ func TestParseBudgetAndDefaultOrder(t *testing.T) {
 }
 
 func TestLauncherExit125AndBlankReviewNegativeCases(t *testing.T) {
-	// Preserves d81cd1b: launcher exit 125 must NOT be reported as budget exhaustion.
+	// Launcher exit 125 must NOT be reported as budget exhaustion.
 	tmp := t.TempDir()
 	exit125 := filepath.Join(tmp, "exit125.sh")
 	_ = os.WriteFile(exit125, []byte("#!/bin/sh\nexit 125\n"), 0o755)
@@ -68,7 +68,7 @@ func TestLauncherExit125AndBlankReviewNegativeCases(t *testing.T) {
 		}
 	}
 
-	// Preserves 4616a01: empty or whitespace-only reviewer answer fails with zero writer fallback.
+	// Empty or whitespace-only reviewer answer fails with zero writer fallback.
 	blank := filepath.Join(tmp, "blank.sh")
 	_ = os.WriteFile(blank, []byte("#!/bin/sh\nprintf ' \\t\\n'\n"), 0o755)
 	writer := filepath.Join(tmp, "writer.sh")
