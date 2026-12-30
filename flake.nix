@@ -29,30 +29,40 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           agents = llm-agents.packages.${system};
+          # The v2 package installs its binary as `opencode2`. The test
+          # harness and user projects call it `opencode`.
+          opencode = pkgs.writeShellScriptBin "opencode" ''
+            exec ${agents.opencode2}/bin/opencode2 "$@"
+          '';
+          common = [
+            pkgs.bubblewrap
+            pkgs.git
+            pkgs.go
+            # Source hooks still call Perl and jq until #111 removes them
+            # from the fixtures. The packaged CLI needs neither.
+            pkgs.perl
+            pkgs.jq
+            pkgs.socat
+          ];
+          shell = packages: pkgs.mkShell { packages = packages ++ common; };
         in
         {
-          default = pkgs.mkShell {
-            packages = [
-              agents.claude-code
-              agents.codex
-              agents.gemini-cli
-              agents.grok
-              # The v2 package installs its binary as `opencode2`. The test
-              # harness and user projects call it `opencode`.
-              (pkgs.writeShellScriptBin "opencode" ''
-                exec ${agents.opencode2}/bin/opencode2 "$@"
-              '')
-              agents.opencode2
-              pkgs.bubblewrap
-              pkgs.git
-              pkgs.go
-              # Source hooks still call Perl and jq until #111 removes them
-              # from the fixtures. The packaged CLI needs neither.
-              pkgs.perl
-              pkgs.jq
-              pkgs.socat
-            ];
-          };
+          default = shell [
+            agents.claude-code
+            agents.codex
+            agents.gemini-cli
+            agents.grok
+            opencode
+            agents.opencode2
+          ];
+          claude = shell [ agents.claude-code ];
+          codex = shell [ agents.codex ];
+          gemini = shell [ agents.gemini-cli ];
+          grok = shell [ agents.grok ];
+          opencode = shell [
+            opencode
+            agents.opencode2
+          ];
         }
       );
     };

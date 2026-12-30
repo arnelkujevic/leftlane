@@ -47,11 +47,13 @@ echo "ok    check has no event filters"
 agents=.github/workflows/agents.yml
 grep -Fqx '      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23' "$agents" || { echo "FAIL  agents installs Nix"; exit 1; }
 echo "ok    agents installs Nix"
-grep -Fqx "      - run: nix --extra-experimental-features 'nix-command flakes' develop --command env PACKAGED_HOOKS=\${{ matrix.packaged }} STRICT=1 sh tests/agents.test.sh" "$agents" || { echo "FAIL  agents tests run inside the flake shell"; exit 1; }
-echo "ok    agents tests run inside the flake shell"
-grep -Fqx '          - packaged: "1"' "$agents" || { echo "FAIL  agents matrix has the packaged variant"; exit 1; }
-grep -Fqx '          - packaged: "0"' "$agents" || { echo "FAIL  agents matrix has the source variant"; exit 1; }
-echo "ok    agents variants run as parallel matrix legs"
+grep -Fqx "      - run: nix --extra-experimental-features 'nix-command flakes' develop .#\${{ matrix.client }} --command env AGENTS_ONLY=\${{ matrix.client }} PACKAGED_HOOKS=\${{ matrix.packaged }} STRICT=1 sh tests/agents.test.sh" "$agents" || { echo "FAIL  agents tests run inside the per-client flake shell"; exit 1; }
+echo "ok    agents tests run inside the per-client flake shell"
+if [ "$(grep -c -- '- client:' "$agents")" != 10 ]; then
+  echo "FAIL  agents matrix has five clients in both variants"
+  exit 1
+fi
+echo "ok    agents matrix has five clients in both variants"
 expect_workflow_line '      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0' 'check caches the Go build cache'
 expect_workflow_line '          path: ~/.cache/go-build' 'Go build cache lives in the default cache dir'
 if grep -Fq 'npm install' "$agents" .github/workflows/check.yml; then
