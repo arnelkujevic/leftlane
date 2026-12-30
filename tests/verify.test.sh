@@ -167,7 +167,11 @@ grep -qF 'GH_TOKEN: ${{ github.token }}' "$workflow" &&
 grep -qF 'KIT_RELEASE_REPOSITORY: ${{ vars.KIT_RELEASE_REPOSITORY }}' "$workflow" &&
 grep -qF 'sha256sum --check SHA256SUMS' "$workflow" &&
 grep -qE 'uses: actions/checkout@[0-9a-f]{40}' "$workflow" &&
-grep -qE '^  contents: read
+grep -qF '  contents: read' "$workflow" &&
+! grep -Eq 'setup-go|go install|go build' "$workflow" ||
+  { echo "WRONG Copilot setup must verify a pinned release without Go"; exit 1; }
+grep -qF 'Follow `AGENTS.md`' .github/copilot-instructions.md ||
+  { echo "WRONG Copilot instructions must point to AGENTS.md"; exit 1; }
 mv .agents/installed "$tmp/expected"
 sh "$here/snapshot.sh" --print . >"$tmp/printed" && cmp -s "$tmp/expected" "$tmp/printed" && [ ! -e .agents/installed ] ||
   { echo "WRONG printing a snapshot should produce the same list without installing it"; exit 1; }
