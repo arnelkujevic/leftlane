@@ -345,7 +345,7 @@ func makeFixtureProject(t *testing.T, root string) (proj, toolDir, noTestsPatch,
 	if out, err := exec.Command("cp", cpArgs...).CombinedOutput(); err != nil {
 		t.Fatalf("cp setup: %v\n%s", err, out)
 	}
-	for _, f := range []string{"stop.sh", "limit", "agent", "land.sh", "upkeep.sh"} {
+	for _, f := range []string{"stop.sh", "limit", "agent", "land.sh", "upkeep.sh", "resolve-cli.sh"} {
 		if out, err := exec.Command("cp", "-p", filepath.Join(root, "scripts", f), filepath.Join(proj, "scripts")).CombinedOutput(); err != nil {
 			t.Fatalf("cp %s: %v\n%s", f, err, out)
 		}

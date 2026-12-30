@@ -25,7 +25,8 @@ func TestSuiteVerdicts(t *testing.T) {
 	t.Setenv("LEFTLANE_TIMINGS", "must not leak")
 	for name, script := range map[string]string{
 		"agents": "echo WRONG >launched",
-		"land":   "echo ok; exit 1",
+		"drill":  `[ "$1" = "/fixture/cli" ] && echo 'ok    drill cli argument' || { echo drill-missing; exit 1; }`,
+		"land":   `[ "$1" = "/fixture/cli" ] && echo 'ok    land cli argument' || { echo land-missing; exit 1; }`,
 		"stop":   "echo nothing",
 		"upkeep": "echo ok; exec sleep 10",
 		"policy": `[ "$1" = "/fixture/cli" ] && [ -z "$LEFTLANE_TIMINGS" ] && echo ok`,
@@ -34,7 +35,7 @@ func TestSuiteVerdicts(t *testing.T) {
 		write(t, "tests/"+name+".test.sh", script)
 	}
 	names, err := suites()
-	if err != nil || strings.Join(names, ",") != "extra,land,policy,stop,upkeep,verify" {
+	if err != nil || strings.Join(names, ",") != "drill,extra,land,policy,stop,upkeep,verify" {
 		t.Fatalf("manifest %v: %v", names, err)
 	}
 	timing := t.TempDir()
@@ -53,7 +54,7 @@ func TestSuiteVerdicts(t *testing.T) {
 			red = append(red, strings.SplitN(line, ".", 2)[0])
 		}
 	}
-	if strings.Join(red, ",") != "land,stop,upkeep,verify" {
+	if strings.Join(red, ",") != "stop,upkeep,verify" || !strings.Contains(out.String(), "ok    drill cli argument\n") || !strings.Contains(out.String(), "ok    land cli argument\n") {
 		t.Fatal(out.String())
 	}
 	data, err := os.ReadFile(log)
@@ -64,7 +65,7 @@ func TestSuiteVerdicts(t *testing.T) {
 	if len(rows) != len(names) {
 		t.Fatal(string(data))
 	}
-	for i, want := range []string{"0,2", "1,1", "0,1", "0,0", "124,1", "2,0"} {
+	for i, want := range []string{"0,1", "0,2", "0,1", "0,1", "0,0", "124,1", "2,0"} {
 		fields := strings.Split(rows[i], "\t")
 		if len(fields) != 7 || fields[0] != names[i] || strings.Join(fields[4:6], ",") != want || fields[6] != "1" {
 			t.Errorf("unexpected timing row %s", rows[i])
