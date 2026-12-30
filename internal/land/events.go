@@ -126,12 +126,21 @@ func (g *GHEventListener) Listen(ctx context.Context, prURL string, events []str
 		}
 		pgid := cmd.Process.Pid
 		stopCh := make(chan struct{})
+		watchDone := make(chan struct{})
 		go func() {
+			defer close(watchDone)
 			select {
 			case <-ctx.Done():
-				_ = syscall.Kill(-pgid, syscall.SIGTERM)
 			case <-stopCh:
+				if ctx.Err() == nil {
+					return
+				}
 			}
+			_ = syscall.Kill(-pgid, syscall.SIGTERM)
+			timer := time.NewTimer(250 * time.Millisecond)
+			defer timer.Stop()
+			<-timer.C
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
 		}()
 
 		scanner := bufio.NewScanner(stdout)
@@ -148,14 +157,15 @@ func (g *GHEventListener) Listen(ctx context.Context, prURL string, events []str
 			select {
 			case ch <- wu:
 			case <-ctx.Done():
-				close(stopCh)
 				_ = cmd.Wait()
+				<-watchDone
 				errCh <- ctx.Err()
 				return
 			}
 		}
 		close(stopCh)
 		waitErr := cmd.Wait()
+		<-watchDone
 		if ctx.Err() != nil {
 			errCh <- ctx.Err()
 			return
