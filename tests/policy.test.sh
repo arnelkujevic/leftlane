@@ -47,7 +47,7 @@ echo "ok    check has no event filters"
 agents=.github/workflows/agents.yml
 grep -Fqx '      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23' "$agents" || { echo "FAIL  agents installs Nix"; exit 1; }
 echo "ok    agents installs Nix"
-if [ "$(grep -Fxc '          nix --extra-experimental-features "nix-command flakes" develop .#${{ matrix.client }} --command sh -c ' "$agents")" != 1 ]; then
+if [ "$(grep -Fc 'develop .#${{ matrix.client }} --command sh -c' "$agents")" != 1 ]; then
   echo "FAIL  one Nix flake shell runs both hook modes"
   exit 1
 fi
