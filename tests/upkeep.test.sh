@@ -951,6 +951,48 @@ echo "Keep whole cents" >"$HUB/said"
 run 'echo fixed >repaired' ticket
 want "the reviewer sees the prior repair comment" "grep -q 'Keep whole cents' '$HUB/review-prompt'"
 rm -f "$HUB/said"
+
+# A sweep must check candidate PR comments, but only fetch review content for the selected repair.
+for n in 7 11 13 14; do
+  git checkout -q -B "ticket/$n" origin/trunk
+  echo "$n" >fee; git add fee; git commit -qm "Initial fee $n"; git push -q -f origin "ticket/$n"
+done
+cp "$tmp/bin/gh" "$HUB/gh.real"
+cat >"$tmp/bin/gh" <<'GH'
+#!/bin/sh
+if [ "$1 $2" = "pr view" ] && [ "$5" = comments ]; then
+  echo "$*" >>"$HUB/log"
+  cat "$HUB/said-$3"
+  exit
+fi
+exec "$HUB/gh.real" "$@"
+GH
+chmod +x "$tmp/bin/gh"
+cat >"$HUB/prs" <<'J'
+[
+  {"number":7,"headRefName":"ticket/7","isCrossRepository":true,"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviews":[]},
+  {"number":11,"headRefName":"ticket/11","isCrossRepository":false,"statusCheckRollup":[{"conclusion":"FAILURE"}],"reviews":[]},
+  {"number":8,"headRefName":"ticket/12","isCrossRepository":false,"statusCheckRollup":[],"reviews":[{"author":{"login":"me"},"state":"COMMENTED"}]},
+  {"number":9,"headRefName":"ticket/13","isCrossRepository":false,"statusCheckRollup":[],"reviews":[{"author":{"login":"me"},"state":"COMMENTED"}]},
+  {"number":10,"headRefName":"ticket/14","isCrossRepository":false,"statusCheckRollup":[],"reviews":[{"author":{"login":"me"},"state":"COMMENTED"}]},
+  {"number":12,"headRefName":"ticket/15","isCrossRepository":false,"statusCheckRollup":[],"reviews":[{"author":{"login":"stranger"},"state":"CHANGES_REQUESTED"}]}
+]
+J
+echo 'Question: wait for the owner' >"$HUB/said-11"
+echo 'Question: wait for the owner' >"$HUB/said-8"
+echo 'Question: wait for the owner' >"$HUB/said-9"
+: >"$HUB/said-10"
+review me; before=$(wc -l <"$HUB/log")
+run 'echo repaired >fee; echo "Addressed review"' cleanup
+sed -n "$((before + 1)),\$p" "$HUB/log" >"$HUB/sweep"
+list=$(grep -c '^pr list --author ' "$HUB/sweep")
+views=$(grep -c '^pr view ' "$HUB/sweep")
+reviews=$(grep -c '/reviews?per_page=100' "$HUB/sweep")
+comments=$(grep -c '/comments?per_page=100' "$HUB/sweep")
+checks=$(grep -c 'check-runs?check_name=check' "$HUB/sweep")
+echo "SWEEP after list=$list view=$views reviews=$reviews comments=$comments checks=$checks selected=$(sed -n 's/^pr view 10 --json title,body.*/10/p' "$HUB/sweep")"
+want "sweep preserves priority, owner and fork decisions and repairs PR 10" "[ \"\$list \$views \$reviews \$comments \$checks\" = '1 5 4 1 1' ] && grep -q '^pr view 11 --json comments' '$HUB/sweep' && grep -q '^pr view 10 --json title,body' '$HUB/sweep' && ! grep -q '^pr view 7 ' '$HUB/sweep' && ! grep -q '^pr view 12 ' '$HUB/sweep' && grep -q 'Use integer math' '$HUB/prompt' && [ \"\$(git -C '$tmp/remote.git' show ticket/14:fee)\" = repaired ]"
+
 rm -f "$HUB/open-upkeep-cleanup" "$HUB/prs" "$HUB/reviews" "$HUB/rcomments" "$HUB/red"
 }
 

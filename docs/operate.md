@@ -200,6 +200,22 @@ required check are always re-queried after every wakeup. On hosts where
 waiting falls back to bounded polling. Listeners run in their own process group
 and are terminated on exit or cancellation.
 
+### Pull request sweep API budget
+
+The seeded fixture has a higher-priority red PR held by an owner question, two
+review PRs on hold, one cross-repository red PR, and one review from someone
+else. It selects and repairs PR #10. Before moving review-content reads behind
+selection, a sweep made 1 PR list call, 5 PR view calls, 6 review calls, 3
+review-comment calls and 1 check call (16 total). After the change it made 1,
+5, 4, 1 and 1 (12 total); priority, fork and owner-review decisions were
+unchanged. In a 30-review-candidate sweep with the same shape, the estimated
+cost is 125 calls before and 65 after, excluding the identity lookup.
+
+Consider a separate GitHub App only if measured sweeps at the actual open-PR
+count still exhaust the operator account's API budget or get rate-limited after
+this reduction. Confirm the need and the app's separate budget with the owner;
+this kit does not create an app or store its credentials.
+
 ### Agent client toolchain in CI
 
 The `agents` workflow installs no npm packages. `flake.nix` at the repository root provides Claude Code, Codex, Gemini CLI, Grok Build and OpenCode from `numtide/llm-agents.nix`, pinned by `flake.lock` with the nixpkgs input following theirs so binary cache hits line up. The workflow enables the llm-agents binary cache (`cache.numtide.com`, signing key in the flake `nixConfig` and in the installer step) and runs the suite with `nix develop --command`. Binaries execute natively on the runner, never in a container or microVM, because the suite exercises each client's own sandbox behavior. Committing a lock update is the only way pins move on pull requests. The weekly schedule updates the lock in-runner only, so client drift still shows up there first.
