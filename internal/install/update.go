@@ -190,6 +190,11 @@ func (u update) replace(c change) error {
 	if err != nil {
 		return err
 	}
+	if c.afterExists {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			return err
+		}
+	}
 	current, err := read(path)
 	if !c.beforeExists {
 		if !os.IsNotExist(err) {
