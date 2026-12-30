@@ -2,6 +2,15 @@
 
 What changes for people who use Leftlane, newest first. Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new minor version may change what the setup copies.
 
+## 0.4.0, 2026-12-30
+
+- `upkeep`, `verify`, and `land` use the pinned Go CLI runtime for receipts, deadlines, recovery, summaries, and dry-run/land flow.
+- Upkeep is harder to derail: failed probes and protected-rate edits are rejected, writer/publication counts are checked, exhausted work is kept in the offline drill, and SIGTERM handling no longer hangs the term case.
+- CI is faster and more observable: agent runs use a per-client matrix with per-client shells, the check job caches the Go build cache, agent variants run in parallel, gate timing artifacts are published, agent clients come from a pinned Nix flake, and the fake model server runs in Go (no Node in the agents job).
+- Review fetches less from GitHub by deferring review contents until PR selection.
+- `verify.sh --team .` also audits team repository security posture, with Go parity.
+- The Copilot CLI bootstrap no longer needs Go.
+
 ## 0.3.0, 2026-12-28
 
 - `sh scripts/upkeep.sh ticket 12` does issue 12 instead of the oldest one.
