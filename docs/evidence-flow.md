@@ -24,7 +24,9 @@ This replaces the closed passive `skills/*/SKILL.md` approach (PR #123, branch `
    - Reports `live_model_pass_rate`, `live_token_usage`, and `real_reviewer_host_sandbox` as `unknown` until measured live.
    - Offline, read-only, zero side effects.
 
-## Open Draft PR map (base `main` `4e7f778`)
+## Historical PR map (2026-12-29 snapshot)
+
+PRs #124–#126 later merged; #123 later closed without merge. This is a historical record, not the current PR queue.
 
 | PR | Branch | Scope | Overlap |
 | --- | --- | --- | --- |
