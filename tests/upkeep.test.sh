@@ -648,6 +648,7 @@ want "a branch cannot turn off its own second look" "grep -q 'Found: line 3' '$H
 cat >"$tmp/bin/reviewer" <<'R'
 #!/bin/sh
 case "$1" in *"git diff "*) echo review >>"$HUB/routes" ;; *) exit 2 ;; esac
+[ -z "${LOOK_OUT+x}" ] || { printf '%s\n' "$LOOK_OUT"; exit 0; }
 [ "$BLANK" != initial ] || exit 0
 if [ "$BLANK" = followup ] && [ -f fixed ]; then printf ' \t\n'; exit 0; fi
 if [ -f fixed ]; then echo "Nothing found"; else echo "Important: bug"; fi
@@ -680,6 +681,29 @@ for failure in failed missing empty; do
   want "$failure reviewer reports failure without writer fallback" '[ ! -f "$HUB/review-prompt" ] && grep -q "Review: failed" "$HUB/body" && recorded "cleanup  opened failed none"'
 done
 unset REVIEW_AGENT REVIEW_EXIT
+(
+  export LC_ALL=C
+  for reviewer in default custom; do
+    [ "$reviewer" != default ] || unset REVIEW_AGENT
+    [ "$reviewer" != custom ] || export REVIEW_AGENT="sh $tmp/bin/reviewer"
+    for space in U+00A0 U+3000; do
+      case $space in
+        U+00A0) LOOK_OUT=$(printf '\302\240') ;;
+        U+3000) LOOK_OUT=$(printf '\343\200\200') ;;
+      esac
+      export LOOK_OUT
+      run 'touch fee' cleanup
+      out=$(printf '%s\n' "$out"; sed -n '/^- Review: /p' "$HUB/body")
+      want "$reviewer reviewer rejects $space under LC_ALL=C" \
+        '[ "$code" = 0 ] && grep -q "^- Review: failed" "$HUB/body" && grep -q "nobody has looked" "$HUB/body"'
+    done
+    LOOK_OUT=$(printf '\302\240Nothing found\343\200\200')
+    run 'touch fee' cleanup
+    want "$reviewer reviewer keeps text surrounded by Unicode spaces" \
+      '[ "$code" = 0 ] && grep -q "^- Review: clean" "$HUB/body" && grep -Fxq "$LOOK_OUT" "$HUB/body"'
+  done
+  exit "$bad"
+) || bad=1
 export REVIEW_ISOLATION=strict ENDPOINT="$tmp/endpoint"
 echo reachable >"$ENDPOINT"
 cp "$here/tests/isolation-runner" "$tmp/bin/isolated"
