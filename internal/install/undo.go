@@ -41,6 +41,18 @@ func (u update) undo(kit string) error {
 		if err != nil && !os.IsNotExist(err) {
 			return err
 		}
+		if old == "-" {
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil || blob(cur.data, len(new)) != new {
+				fmt.Fprintln(u.out, "changed since the update:", rel)
+				changed = true
+				continue
+			}
+			changes = append(changes, change{rel: rel, old: old, new: new, before: cur, beforeExists: true, afterExists: false})
+			continue
+		}
 		was := err == nil && blob(cur.data, len(old)) == old
 		if !was {
 			replaced = true
@@ -61,7 +73,7 @@ func (u update) undo(kit string) error {
 		if blob(before.data, len(old)) != old {
 			return fmt.Errorf("damaged backup: %s", rel)
 		}
-		changes = append(changes, change{rel, old, new, cur, before})
+		changes = append(changes, change{rel: rel, old: old, new: new, before: cur, after: before, beforeExists: true, afterExists: true})
 	}
 	if changed {
 		return fmt.Errorf("Nothing was taken back. The files from before the update are in %s/old. Copy yours from there, or undo your edit, and run this again.", u.save)
