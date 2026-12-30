@@ -4,10 +4,13 @@ package land
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -257,4 +260,127 @@ func TestDeadlineAndCancellation(t *testing.T) {
 	if !fl.cancelled.Load() {
 		t.Fatal("listener was not stopped on deadline expiration")
 	}
+}
+
+func startTermIgnoringGH(t *testing.T, eventCount int) (<-chan EventWakeup, <-chan error, context.CancelFunc, int, int) {
+	t.Helper()
+	tmp := t.TempDir()
+	pidFile := filepath.Join(tmp, "gh.pids")
+	ghPath := filepath.Join(tmp, "gh-stuck")
+	script := `#!/bin/sh
+printf '%s\n' "$$" > "$PID_FILE"
+trap '' TERM
+(
+	trap '' TERM
+	while :; do sleep 0.1; done
+) &
+printf '%s\n' "$!" >> "$PID_FILE"
+i=0
+while [ "$i" -lt "$EVENT_COUNT" ]; do
+	printf '%s\n' '{"event":"pull_request","action":"synchronize","head_sha":"` + headSHA1 + `"}'
+	i=$((i + 1))
+done
+wait
+`
+	if err := os.WriteFile(ghPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	listener := &GHEventListener{
+		GHPath: ghPath,
+		Env:    append(os.Environ(), "PID_FILE="+pidFile, "EVENT_COUNT="+strconv.Itoa(eventCount)),
+	}
+	events, errCh := listener.Listen(ctx, "https://github.com/o/r/pull/42", []string{"pull_request"}, time.Minute)
+
+	pgid := 0
+	t.Cleanup(func() {
+		cancel()
+		if t.Failed() && pgid > 0 {
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		}
+	})
+
+	startBy := time.Now().Add(time.Second)
+	for {
+		data, err := os.ReadFile(pidFile)
+		if err == nil {
+			fields := strings.Fields(string(data))
+			if len(fields) >= 2 {
+				var parseErr error
+				pgid, parseErr = strconv.Atoi(fields[0])
+				if parseErr != nil {
+					t.Fatal(parseErr)
+				}
+				childPID, parseErr := strconv.Atoi(fields[1])
+				if parseErr != nil {
+					t.Fatal(parseErr)
+				}
+				return events, errCh, cancel, pgid, childPID
+			}
+		}
+		if time.Now().After(startBy) {
+			t.Fatalf("mock gh did not write process IDs: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func waitForListenerCancellation(t *testing.T, errCh <-chan error) {
+	t.Helper()
+	select {
+	case err, ok := <-errCh:
+		if !ok || !errors.Is(err, context.Canceled) {
+			t.Fatalf("got cancellation result %v, open=%v", err, ok)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("listener did not stop after cancellation")
+	}
+}
+
+func assertProcessGroupGone(t *testing.T, pgid, childPID int) {
+	t.Helper()
+	until := time.Now().Add(time.Second)
+	for {
+		groupErr := syscall.Kill(-pgid, 0)
+		childErr := syscall.Kill(childPID, 0)
+		if errors.Is(groupErr, syscall.ESRCH) && errors.Is(childErr, syscall.ESRCH) {
+			return
+		}
+		if time.Now().After(until) {
+			t.Fatalf("processes survived listener cancellation: group=%v child=%v", groupErr, childErr)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestGHEventListenerCancellationKillsChildWhileScannerBlocked(t *testing.T) {
+	events, errCh, cancel, pgid, childPID := startTermIgnoringGH(t, 1)
+	select {
+	case event, ok := <-events:
+		if !ok || event.Event != "pull_request" {
+			t.Fatalf("got event %v, open=%v", event, ok)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("mock gh did not emit an event")
+	}
+
+	cancel()
+	waitForListenerCancellation(t, errCh)
+	assertProcessGroupGone(t, pgid, childPID)
+}
+
+func TestGHEventListenerCancellationKillsChildWithFullBuffer(t *testing.T) {
+	events, errCh, cancel, pgid, childPID := startTermIgnoringGH(t, 9)
+	bufferBy := time.Now().Add(time.Second)
+	for len(events) < cap(events) {
+		if time.Now().After(bufferBy) {
+			t.Fatalf("event buffer filled only to %d/%d", len(events), cap(events))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(10 * time.Millisecond)
+
+	cancel()
+	waitForListenerCancellation(t, errCh)
+	assertProcessGroupGone(t, pgid, childPID)
 }
