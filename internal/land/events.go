@@ -16,12 +16,6 @@ import (
 	"time"
 )
 
-var defaultEvents = []string{
-	"check_suite",
-	"pull_request_review",
-	"pull_request",
-}
-
 // EventWakeup describes one wakeup returned by an event listener.
 // Events never authorize a merge directly — callers always re-query PR state.
 type EventWakeup struct {
