@@ -93,6 +93,105 @@ func TestLandRefusesUnsafePullRequests(t *testing.T) {
 	}
 }
 
+func TestLandProtectsExistingTestsAndNamesChangedTests(t *testing.T) {
+	kit := kitBinary(t)
+	t.Run("deleting a test stays open", func(t *testing.T) {
+		f, env, _ := newLandFixture(t, 16, nil, kit)
+		seedLandTests(t, f, 16)
+		gitRun(t, f.project, "checkout", "-q", "b16")
+		gitRun(t, f.project, "rm", "-q", "tests/two.sh")
+		gitRun(t, f.project, "commit", "-qm", "delete test")
+		gitRun(t, f.project, "push", "-q", "origin", "b16")
+		before := trimLine(string(gitRun(t, f.project, "ls-remote", "origin", "refs/heads/main")))
+		out, code := runLand(t, f, env, 16)
+		if code != 1 || !strings.Contains(string(out), "#16: takes tests away") || !strings.Contains(string(out), "tests/two.sh") {
+			t.Fatalf("test deletion was not identified: exit=%d output=%s", code, out)
+		}
+		if _, err := os.Stat(filepath.Join(f.hub, "16", "merged")); !os.IsNotExist(err) {
+			t.Fatalf("PR deleting a test was merged: %v", err)
+		}
+		after := trimLine(string(gitRun(t, f.project, "ls-remote", "origin", "refs/heads/main")))
+		if after != before {
+			t.Fatalf("refusing the test deletion moved main: %s to %s", before, after)
+		}
+	})
+	t.Run("changed tests are listed", func(t *testing.T) {
+		f, env, _ := newLandFixture(t, 15, nil, kit)
+		seedLandTests(t, f, 15)
+		gitRun(t, f.project, "checkout", "-q", "b15")
+		writeFile(t, f.project, "tests/one.sh", "echo changed\n", 0o644)
+		gitRun(t, f.project, "mv", "tests/two.sh", "tests/three.sh")
+		gitRun(t, f.project, "add", "-A")
+		gitRun(t, f.project, "commit", "-qm", "change tests")
+		gitRun(t, f.project, "push", "-q", "origin", "b15")
+		writeFile(t, f.hub, "15/review", "APPROVED\n", 0o644)
+		out, code := runLand(t, f, env, 15)
+		if code != 0 || !strings.Contains(string(out), "#15, changed existing tests") ||
+			!strings.Contains(string(out), "tests/one.sh") || !strings.Contains(string(out), "tests/three.sh") {
+			t.Fatalf("merged test changes were not named: exit=%d output=%s", code, out)
+		}
+	})
+}
+
+func TestLandRefusesEmptyOrLinkedTests(t *testing.T) {
+	kit := kitBinary(t)
+	cases := []struct {
+		name string
+		link bool
+	}{
+		{name: "empty file"},
+		{name: "symbolic link", link: true},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			number := 40 + i
+			f, env, _ := newLandFixture(t, number, nil, kit)
+			seedLandTests(t, f, number)
+			gitRun(t, f.project, "checkout", "-q", fmt.Sprintf("b%d", number))
+			path := filepath.Join(f.project, "tests", "one.sh")
+			if tc.link {
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("/dev/null", path); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(path, []byte(" \n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gitRun(t, f.project, "add", "-A")
+			gitRun(t, f.project, "commit", "-qm", "disable existing test")
+			gitRun(t, f.project, "push", "-q", "origin", fmt.Sprintf("b%d", number))
+			before := trimLine(string(gitRun(t, f.project, "ls-remote", "origin", "refs/heads/main")))
+			out, code := runLand(t, f, env, number)
+			if code != 1 || !strings.Contains(string(out), fmt.Sprintf("#%d: takes tests away", number)) ||
+				!strings.Contains(string(out), "tests/one.sh") {
+				t.Fatalf("disabled test passed or lacked a reason: exit=%d output=%s", code, out)
+			}
+			if _, err := os.Stat(filepath.Join(f.hub, strconv.Itoa(number), "merged")); !os.IsNotExist(err) {
+				t.Fatalf("PR disabling an existing test was merged: %v", err)
+			}
+			after := trimLine(string(gitRun(t, f.project, "ls-remote", "origin", "refs/heads/main")))
+			if after != before {
+				t.Fatalf("refusing disabled test moved main: %s to %s", before, after)
+			}
+		})
+	}
+}
+
+func seedLandTests(t *testing.T, f *fixture, number int) {
+	t.Helper()
+	gitRun(t, f.project, "checkout", "-q", "main")
+	writeFile(t, f.project, "tests/one.sh", "echo one\n", 0o644)
+	writeFile(t, f.project, "tests/two.sh", "echo two\n", 0o644)
+	gitRun(t, f.project, "add", "-A")
+	gitRun(t, f.project, "commit", "-qm", "add test files")
+	gitRun(t, f.project, "push", "-q", "origin", "main")
+	gitRun(t, f.project, "checkout", "-q", fmt.Sprintf("b%d", number))
+	gitRun(t, f.project, "merge", "-q", "main")
+	gitRun(t, f.project, "push", "-q", "origin", fmt.Sprintf("b%d", number))
+}
+
 func newLandFixture(t *testing.T, number int, settings map[string]string, kit string) (*fixture, map[string]string, string) {
 	t.Helper()
 	f := newFixture(t, "main")
