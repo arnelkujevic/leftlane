@@ -43,8 +43,8 @@ func TestCheckCreatesVerifiedAfterPathsAndCommandsPass(t *testing.T) {
 	if !got.Valid() || got.Base() != baseSHA || got.Candidate() != candidateSHA {
 		t.Fatalf("incomplete verified result: %+v", got)
 	}
-	if !reflect.DeepEqual(got.Checks(), []CheckResult{{Name: "scripts/check.sh"}}) || !reflect.DeepEqual(got.PathWarnings(), client.touched) {
-		t.Fatalf("unexpected evidence: checks=%+v warnings=%v", got.Checks(), got.PathWarnings())
+	if !reflect.DeepEqual(got.checks, []CheckResult{{Name: "scripts/check.sh"}}) || !reflect.DeepEqual(got.PathWarnings(), client.touched) {
+		t.Fatalf("unexpected evidence: checks=%+v warnings=%v", got.checks, got.PathWarnings())
 	}
 	if client.paths != 1 || !reflect.DeepEqual(client.checks, []string{"scripts/check.sh"}) {
 		t.Fatalf("checks were not run exactly once: path=%d checks=%v", client.paths, client.checks)
