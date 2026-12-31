@@ -76,7 +76,7 @@ func TestCheckAcceptanceDetectsSupportedKeyFormats(t *testing.T) {
 		{name: "GitHub token", content: "ghp_" + strings.Repeat("0", 20) + "\n"},
 		{name: "GitHub OAuth token", content: "gho_" + strings.Repeat("0", 20) + "\n"},
 		{name: "binary token", content: "a\x00b\n" + "ghp_" + strings.Repeat("0", 20)},
-		{name: "private key", content: "-----BEGIN PRIVATE KEY-----\nMIIE"},
+		{name: "private key", content: strings.Join([]string{"-----BEGIN", "PRIVATE", "KEY-----\nMIIE"}, " ")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
