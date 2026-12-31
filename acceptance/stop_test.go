@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -348,5 +349,50 @@ exit 0
 	}
 	if got := stopCheckCount(t, env["CHECK_LOG"]); got != 1 {
 		t.Fatalf("changed rule checks = %d runs, want 1", got)
+	}
+}
+
+
+func TestStopAcceptanceLimitExitCodesAndDeadline(t *testing.T) {
+	f := newFixture(t, "main")
+	data, err := os.ReadFile(filepath.Join(repoRoot(), "scripts", "limit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.project, "scripts/limit", string(data), 0o755)
+	entry := shellEntryPoint(f.project)
+	env := f.baseEnv(nil)
+	run := func(args ...string) ([]byte, int) {
+		cmd := entry.command(context.Background(), "limit", args...)
+		cmd.Dir = entry.root
+		cmd.Env = mergedEnv(os.Environ(), env)
+		output, err := cmd.CombinedOutput()
+		return output, shellStatus(err)
+	}
+
+	if _, code := run("5", "sh", "-c", "exit 7"); code != 7 {
+		t.Fatalf("limit exit status = %d, want 7", code)
+	}
+	if _, code := run("5", "leftlane-missing-command"); code != 127 {
+		t.Fatalf("limit missing command status = %d, want 127", code)
+	}
+	if _, code := run("nonsense", "true"); code == 0 {
+		t.Fatal("limit accepted a nonnumeric timeout")
+	}
+	before := time.Now().Unix()
+	output, code := run("30", "sh", "-c", "echo \"$LIMIT_DEADLINE\"")
+	if code != 0 {
+		t.Fatalf("limit deadline command status = %d, output %s", code, output)
+	}
+	deadline, err := strconv.ParseInt(strings.TrimSpace(string(output)), 10, 64)
+	if err != nil || deadline < before {
+		t.Fatalf("limit deadline = %q, want epoch seconds at or after %d", output, before)
+	}
+	started := time.Now()
+	if _, code := run("1", "sh", "-c", "sleep 30"); code != 124 {
+		t.Fatalf("limit timeout status = %d, want 124", code)
+	}
+	if elapsed := time.Since(started); elapsed >= 5*time.Second {
+		t.Fatalf("limit timeout took %s, want under 5 seconds", elapsed)
 	}
 }
