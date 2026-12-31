@@ -199,6 +199,7 @@ func (e entryPoint) command(ctx context.Context, name string, args ...string) *e
 		return proc.CommandContext(ctx, e.binary, append([]string{name}, args...)...)
 	}
 	paths := map[string]string{
+		"check":  "scripts/check.sh",
 		"upkeep": "scripts/upkeep.sh",
 		"land":   "scripts/land.sh",
 		"stop":   "scripts/stop.sh",
