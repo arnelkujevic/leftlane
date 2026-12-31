@@ -343,7 +343,7 @@ func (s *session) phaseFiles() {
 	kitVerBytes, _ := os.ReadFile(filepath.Join(s.kit, "VERSION"))
 	kitVer := strings.TrimSpace(string(kitVerBytes))
 	if fi, err := os.Stat(instPath); err != nil || fi.Size() == 0 {
-		s.fail(fmt.Sprintf("snapshot: .agents/installed is missing. sh %s/snapshot.sh %s", s.kit, s.project), "")
+		s.fail(fmt.Sprintf("snapshot: .agents/installed is missing. Run leftlane snapshot --kit %q %q", s.kit, s.project), "")
 	} else {
 		instBytes, _ := os.ReadFile(instPath)
 		firstLine := strings.SplitN(string(instBytes), "\n", 2)[0]
@@ -352,7 +352,7 @@ func (s *session) phaseFiles() {
 			s.note(fmt.Sprintf("snapshot: installed was %s, this is %s. Not compared", firstLine, kitVer))
 		} else if printed, err := snapshot.Build(s.kit, s.clone); err != nil {
 			_ = os.WriteFile(s.outFile, []byte(err.Error()+"\n"), 0o600)
-			s.fail(fmt.Sprintf("snapshot: cannot rebuild the list. Check the kit and run sh %s/snapshot.sh --print %s", s.kit, s.project), s.outFile)
+			s.fail(fmt.Sprintf("snapshot: cannot rebuild the list. Check the kit and run leftlane snapshot --kit %q --print %q", s.kit, s.project), s.outFile)
 		} else if !bytes.Equal(printed, instBytes) {
 			wrong := diffSnapshotPaths(instBytes, printed)
 			if wrong == "" {

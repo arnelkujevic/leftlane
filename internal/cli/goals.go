@@ -19,8 +19,8 @@ var coreGoals = []goalSpec{
 	{
 		Subsystem: "snapshot",
 		Invariant: "byte parity, atomic manifest write, preserves prior list on error",
-		Proof:     "sh tests/upgrade.test.sh && sh tests/verify.test.sh",
-		Files:     []string{"snapshot.sh", "tests/upgrade.test.sh", "tests/verify.test.sh"},
+		Proof:     "go test ./internal/snapshot ./internal/install",
+		Files:     []string{"internal/snapshot/snapshot.go", "internal/snapshot/snapshot_test.go", "internal/install/update.go", "internal/install/update_test.go"},
 	},
 	{
 		Subsystem: "policy",
