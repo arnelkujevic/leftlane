@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/arnelkujevic/leftlane/internal/proc"
 )
 
 func TestStopAcceptancePinnedHooksUseInstalledCLI(t *testing.T) {
