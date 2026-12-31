@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tests scripts/upkeep.sh against a local remote, with a gh and an agent that only pretend.
-unset REVIEW_AGENT REVIEW_ISOLATION
+unset REVIEW_AGENT REVIEW_ISOLATION LOOK_OUT LOOK_DO FIX_DO
 if [ -n "$1" ]; then export UPKEEP_CLI=$1; fi
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d) || exit 2
