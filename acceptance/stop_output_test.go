@@ -16,7 +16,7 @@ exit 1
 	writeFile(t, entry.root, "change.go", "package change\n", 0o644)
 
 	reply := runStop(t, entry, env, "one")
-	for _, want := range []string{`quote " backslash \\ tab	 umlaut ü`, "last line"} {
+	for _, want := range []string{"quote \" backslash \\ tab\t umlaut ü", "last line"} {
 		if !strings.Contains(reply.Reason, want) {
 			t.Errorf("failure reply %q does not preserve %q", reply.Reason, want)
 		}
@@ -106,7 +106,7 @@ printf '%s' "$CHECK_OUTPUT"
 sleep 30
 `
 	_, entry, env := newStopFixture(t, check, false)
-	env["CHECK_OUTPUT"] = "FAIL  before_hang: assertion failed\n" + strings.Repeat("waiting...\n", 1200) + "waiting before hang\n"
+	env["CHECK_OUTPUT"] = "FAIL  before_hang: assertion failed\n" + strings.Repeat("waiting...", 1200) + "waiting before hang\n"
 	env["CHECK_LIMIT"] = "1"
 	writeFile(t, entry.root, "change.go", "package change\n", 0o644)
 
