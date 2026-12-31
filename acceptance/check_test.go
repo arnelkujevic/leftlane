@@ -62,3 +62,63 @@ func newCheckAcceptanceFixture(t *testing.T) (*fixture, entryPoint) {
 	}
 	return f, shellEntryPoint(f.project)
 }
+
+
+func TestCheckAcceptanceDetectsSupportedKeyFormats(t *testing.T) {
+	f, entry := newCheckAcceptanceFixture(t)
+	cases := []struct {
+		name    string
+		content string
+	}{
+		{name: "project token", content: "sk-proj-" + strings.Repeat("0", 20) + "\n"},
+		{name: "bot token", content: "xoxb-" + strings.Repeat("0", 20) + "\n"},
+		{name: "user token", content: "xoxp-" + strings.Repeat("0", 20) + "\n"},
+		{name: "GitHub token", content: "ghp_" + strings.Repeat("0", 20) + "\n"},
+		{name: "GitHub OAuth token", content: "gho_" + strings.Repeat("0", 20) + "\n"},
+		{name: "binary token", content: "a\x00b\n" + "ghp_" + strings.Repeat("0", 20)},
+		{name: "private key", content: "-----BEGIN PRIVATE KEY-----\nMIIE"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			writeFile(t, f.project, "token.txt", tc.content, 0o644)
+			gitRun(t, f.project, "add", "token.txt")
+			output, err := entry.run(context.Background(), f.baseEnv(nil), "check")
+			if shellStatus(err) == 0 || !strings.Contains(string(output), "token.txt") {
+				t.Fatalf("check result for %s = %v, %s; want token.txt rejection", tc.name, err, output)
+			}
+		})
+	}
+}
+
+func TestCheckAcceptanceTimingsLeaveOutputUnchangedAndAvoidProbeLeak(t *testing.T) {
+	f, entry := newCheckAcceptanceFixture(t)
+	plain, err := entry.run(context.Background(), f.baseEnv(nil), "check")
+	if shellStatus(err) != 0 {
+		t.Fatalf("plain check = %v, %s", err, plain)
+	}
+	timings := filepath.Join(f.root, "timings")
+	probe := "acceptance-probe-must-not-leak"
+	timed, err := entry.run(context.Background(), f.baseEnv(map[string]string{
+		"LEFTLANE_TIMINGS": timings,
+		"SECRET_PROBE":     probe,
+	}), "check")
+	if shellStatus(err) != 0 || string(plain) != string(timed) {
+		t.Fatalf("timed check changed output or failed: plain=%q timed=%q err=%v", plain, timed, err)
+	}
+	for _, name := range []string{"steps.tsv", "suites.tsv"} {
+		data, err := os.ReadFile(filepath.Join(timings, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(data) == 0 || strings.Contains(string(data), probe) {
+			t.Errorf("%s is empty or contains the environment probe", name)
+		}
+	}
+	suites, err := os.ReadFile(filepath.Join(timings, "suites.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(suites), "verify\t") {
+		t.Fatalf("suite timing did not record verify: %s", suites)
+	}
+}
