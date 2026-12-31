@@ -264,3 +264,56 @@ sleep 30
 		t.Fatalf("timed-out try reply = %+v, want timeout reason and captured output", reply)
 	}
 }
+
+
+func TestStopAcceptanceDoesNotCacheGreenWhenFilesChangeDuringCheck(t *testing.T) {
+	f, entry, env := newStopFixture(t, `#!/bin/sh
+printf 'run\n' >>"$CHECK_LOG"
+if [ ! -e "$RELEASE_FILE" ]; then
+  : >"$START_FILE"
+  while [ ! -e "$RELEASE_FILE" ]; do sleep 0.01; done
+fi
+[ ! -e red ]
+`, false)
+	env["START_FILE"] = filepath.Join(f.hub, "started")
+	env["RELEASE_FILE"] = filepath.Join(f.hub, "release")
+	writeFile(t, f.project, "red", "red\n", 0o644)
+
+	done := make(chan stopReply, 1)
+	go func() {
+		done <- runStop(t, entry, env, "race")
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(env["START_FILE"]); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("check did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := os.Remove(filepath.Join(f.project, "red")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(env["RELEASE_FILE"], []byte("go"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first stop did not finish")
+	}
+
+	writeFile(t, f.project, "red", "red\n", 0o644)
+	reply := runStop(t, entry, env, "race")
+	if reply.Decision != "block" {
+		t.Fatalf("changed file after green check = %+v, want a fresh blocking check", reply)
+	}
+	if got := stopCheckCount(t, env["CHECK_LOG"]); got != 2 {
+		t.Fatalf("mid-check change checks = %d runs, want 2", got)
+	}
+}
