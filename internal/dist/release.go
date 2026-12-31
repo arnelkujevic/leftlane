@@ -17,6 +17,7 @@ import (
 // ReleaseOptions configures a local, non-publishing release dry run.
 type ReleaseOptions struct {
 	RepoDir          string
+	OutputDir        string
 	ExpectedVersion  string // optional: must match VERSION file
 	ExpectedRevision string // optional: must match HEAD SHA
 	GOOS             string

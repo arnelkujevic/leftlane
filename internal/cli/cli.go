@@ -15,9 +15,9 @@ import (
 )
 
 // Version matches the repository VERSION file.
-var Version = "0.4.1"
+var Version = "0.5.0-rc.1"
 
-const usage = "usage: leftlane <version|help|dist|setup|update|release --dry-run|policy --check|--write|goals [dir]|stop|pre-push [remote]|snapshot --kit DIR [--print] PROJECT|verify --kit DIR [--team] [--tool TOOL] PROJECT [patch ...]|ticket <pack-comments|pending-question|fit-body|match-paths> [flags]|runner <preflight|has-important|important-findings|runs> [arg]|publication <lock|reconcile> [flags]|upkeep <prioritize-prs|split-parse> [flags]|land validate [flags]|quality <exec-command|file-size|deadcode|protect BASE_DIR>|limit <seconds> <command> [argument ...]>\n"
+const usage = "usage: leftlane <version|help|dist|setup|update|release build|pin|--dry-run|policy --check|--write|goals [dir]|stop|pre-push [remote]|snapshot --kit DIR [--print] PROJECT|verify --kit DIR [--team] [--tool TOOL] PROJECT [patch ...]|ticket <pack-comments|pending-question|fit-body|match-paths> [flags]|runner <preflight|has-important|important-findings|runs> [arg]|publication <lock|reconcile> [flags]|upkeep <prioritize-prs|split-parse> [flags]|land validate [flags]|quality <exec-command|file-size|deadcode|protect BASE_DIR>|limit <seconds> <command> [argument ...]>\n"
 
 // Run executes the Leftlane CLI with args, writing output to stdout/stderr.
 // It returns 0 on success, 1 on runtime/missing-proof failure, and 2 on invalid usage, with no side effects on usage errors.

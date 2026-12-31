@@ -10,12 +10,40 @@ import (
 )
 
 func runRelease(args []string, stdout, stderr io.Writer) int {
-	dryRun := false
+	switch {
+	case len(args) == 2 && args[0] == "build":
+		artifacts, err := dist.BuildRelease(dist.ReleaseOptions{ExpectedVersion: Version, OutputDir: args[1]})
+		if err != nil {
+			fmt.Fprintf(stderr, "release: %v\n", err)
+			return 1
+		}
+		for _, artifact := range artifacts {
+			fmt.Fprintf(stdout, "%s %s\n", artifact.SHA256, artifact.Name)
+		}
+		return 0
+	case len(args) == 4 && args[0] == "pin":
+		if args[1] != Version {
+			fmt.Fprintf(stderr, "release: pin version %s does not match %s\n", args[1], Version)
+			return 1
+		}
+		if err := dist.WritePin(args[1], args[2], args[3]); err != nil {
+			fmt.Fprintf(stderr, "release: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, args[3])
+		return 0
+	case len(args) > 0 && args[0] == "--dry-run":
+		return runReleaseDryRun(args, stdout, stderr)
+	default:
+		fmt.Fprintln(stderr, "usage: leftlane release build OUTPUT | pin VERSION SHA256SUMS OUTPUT | --dry-run [flags]")
+		return 2
+	}
+}
+
+func runReleaseDryRun(args []string, stdout, stderr io.Writer) int {
 	var opts dist.ReleaseOptions
-	for i := 0; i < len(args); i++ {
+	for i := 1; i < len(args); i++ {
 		switch args[i] {
-		case "--dry-run":
-			dryRun = true
 		case "--repo":
 			if i+1 >= len(args) {
 				fmt.Fprintln(stderr, "release: --repo requires a directory")
@@ -41,10 +69,6 @@ func runRelease(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "release: unknown flag %s\n", args[i])
 			return 2
 		}
-	}
-	if !dryRun {
-		fmt.Fprintln(stderr, "usage: leftlane release --dry-run [--repo DIR] [--version V] [--revision SHA]")
-		return 2
 	}
 	m, stageDir, err := dist.DryRunRelease(opts)
 	if err != nil {

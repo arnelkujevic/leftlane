@@ -256,6 +256,9 @@ func TestReleaseBadArgs(t *testing.T) {
 	cases := [][]string{
 		{"release"},
 		{"release", "--unknown"},
+		{"release", "build"},
+		{"release", "pin"},
+		{"release", "pin", "0.5.0-rc.1"},
 		{"release", "--dry-run", "--repo"},
 		{"release", "--dry-run", "--version"},
 		{"release", "--dry-run", "--revision"},
