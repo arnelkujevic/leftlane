@@ -83,6 +83,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprint(stderr, usage)
 			return 2
 		}
+		if _, err := settings.Load("."); err != nil {
+			fmt.Fprintf(stderr, "settings: %v\n", err)
+			return 1
+		}
 		return 0
 	case "goals":
 		if len(args) > 2 {
@@ -129,8 +133,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 func commandNeedsSettings(command string) bool {
 	switch command {
-	case "version", "-v", "--version", "quality", "setup", "update", "release", "policy", "goals", "stop", "pre-push", "check",
-		"snapshot", "verify", "ticket", "runner", "publication", "upkeep", "land", "limit", "dist":
+	case "stop", "pre-push", "check":
 		return true
 	default:
 		return false

@@ -68,23 +68,30 @@ func TestWorkflowPolicyContract(t *testing.T) {
 
 func TestCLIRequiresCommittedSettings(t *testing.T) {
 	f := newFixture(t, "main")
-	copyFile(t, filepath.Join(repoRoot(), "leftlane.json"), filepath.Join(f.project, "leftlane.json"))
+	config := `{
+  "files": ["leftlane.json"],
+  "directories": ["internal"],
+  "tests": "*.test.sh",
+  "key": "leftlane",
+  "deny": ["forbidden"],
+  "seconds": {"suite": 1, "stop": 2, "hook": 3, "check": 1, "agent": 1, "checks": 1, "ci": 60},
+  "check": ["true"],
+  "try": ["true"]
+}
+`
+	writeFile(t, f.project, "leftlane.json", config, 0o644)
 	entry := binaryEntryPoint(f.project, kitBinary(t))
-	out, err := entry.run(context.Background(), nil, "policy", "--check")
+	out, err := entry.run(context.Background(), f.baseEnv(nil), "stop")
 	if shellStatus(err) != 1 || !strings.Contains(string(out), "leftlane.json is not tracked") {
 		t.Fatalf("untracked settings returned status %d and output %q", shellStatus(err), out)
 	}
 	gitRun(t, f.project, "add", "leftlane.json")
 	gitRun(t, f.project, "commit", "-qm", "add settings")
-	if out, err := entry.run(context.Background(), nil, "policy", "--check"); err != nil {
+	if out, err := entry.run(context.Background(), f.baseEnv(nil), "stop"); err != nil {
 		t.Fatalf("committed settings: %v\n%s", err, out)
 	}
-	data, err := os.ReadFile(filepath.Join(f.project, "leftlane.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, f.project, "leftlane.json", string(data)+"\n", 0o644)
-	out, err = entry.run(context.Background(), nil, "policy", "--check")
+	writeFile(t, f.project, "leftlane.json", config+"\n", 0o644)
+	out, err = entry.run(context.Background(), f.baseEnv(nil), "stop")
 	if shellStatus(err) != 1 || !strings.Contains(string(out), "leftlane.json differs from the committed version") {
 		t.Fatalf("changed settings returned status %d and output %q", shellStatus(err), out)
 	}
@@ -97,24 +104,6 @@ func readRepoFile(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return string(data)
-}
-
-func copyFile(t *testing.T, source, destination string) {
-	t.Helper()
-	info, err := os.Stat(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(destination, data, info.Mode().Perm()); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func requireLine(t *testing.T, contents, line string) {
