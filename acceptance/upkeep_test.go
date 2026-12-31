@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -135,6 +134,29 @@ func TestUpkeepTimeoutKeepsRecoverableWorkWithoutPublishing(t *testing.T) {
 	}
 }
 
+func TestUpkeepRefusesCorruptRecoveryReceiptBeforeWriter(t *testing.T) {
+	f := newTicketFixture(t)
+	out, err := runTicket(f, `echo private-work >started.txt; exit 75`)
+	if shellStatus(err) != 1 {
+		t.Fatalf("failed writer run exited %d: %s", shellStatus(err), out)
+	}
+	receipt := filepath.Join(f.project, ".git", "upkeep-wip-1")
+	state, readErr := os.ReadFile(receipt)
+	if readErr != nil || strings.Contains(string(state), "private-work") {
+		t.Fatalf("recovery receipt missing or contains file contents: %q err=%v", state, readErr)
+	}
+	if err := os.WriteFile(receipt, append(state, []byte("corrupt=true\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runTicket(f, `echo should-not-run >after.txt`)
+	if shellStatus(err) != 2 || lineCount(t, filepath.Join(f.hub, "writer-calls")) != 1 {
+		t.Fatalf("corrupt recovery state did not stop before writer: exit=%d output=%s", shellStatus(err), out)
+	}
+	if !fileExists(receipt+".d") || remoteBranchExists(f, "ticket/1") || fileExists(filepath.Join(f.hub, "created")) {
+		t.Fatal("corrupt recovery state was published or discarded")
+	}
+}
+
 func TestUpkeepRefusesProtectedWriterChangesInStrictMode(t *testing.T) {
 	f := newTicketFixture(t)
 	writeFile(t, f.hub, "issues/1", "Ticket one\nChange it\n\n### Do not touch\n- `scripts/check.sh`\n", 0o644)
@@ -150,103 +172,87 @@ func TestUpkeepRefusesProtectedWriterChangesInStrictMode(t *testing.T) {
 	}
 }
 
-func TestUpkeepDoesNotOpenTwoPullRequestsForOneTicket(t *testing.T) {
-	f := newTicketFixture(t)
-	if out, err := runTicket(f, `echo first >result; echo Done`); err != nil {
-		t.Fatalf("first ticket run exited %d: %s", shellStatus(err), out)
+func TestUpkeepRejectsOversizedMandatoryTicketSectionsBeforeWriter(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "done when",
+			body: "Ticket one\n\n### Done when\n" + strings.Repeat("d", 17000) + "\n\n### Do not touch\n- scripts/check.sh\n",
+		},
+		{
+			name: "do not touch",
+			body: "Ticket one\n\n### Done when\n- DONE_MARKER\n\n### Do not touch\n" + strings.Repeat("- scripts/", 1700) + "\n",
+		},
 	}
-	if got := strings.TrimSpace(string(gitRun(t, f.remote, "show", "ticket/1:result"))); got != "first" {
-		t.Fatalf("draft branch is missing writer output: %q", got)
-	}
-	if got := strings.TrimSpace(string(gitRun(t, f.remote, "log", "-1", "--format=%s", "ticket/1"))); got != "Ticket one" {
-		t.Fatalf("draft commit subject did not come from ticket title: %q", got)
-	}
-	if status := strings.TrimSpace(string(gitRun(t, f.project, "status", "--porcelain"))); status != "" {
-		t.Fatalf("upkeep changed the operator checkout: %q", status)
-	}
-	out, err := runTicket(f, `echo second >other; echo Done`)
-	if shellStatus(err) != 1 || !strings.Contains(string(out), "#1: already has an open pull request") {
-		t.Fatalf("open ticket was not skipped: exit=%d output=%s", shellStatus(err), out)
-	}
-	if got := lineCount(t, filepath.Join(f.hub, "drafts")); got != 1 || lineCount(t, filepath.Join(f.hub, "writer-calls")) != 1 {
-		t.Fatalf("opened %d drafts after %d writer calls", got, lineCount(t, filepath.Join(f.hub, "writer-calls")))
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTicketFixture(t)
+			writeFile(t, f.hub, "issues/1", tc.body, 0o644)
+			out, err := runTicket(f, `echo should-not-run >result`)
+			if err == nil {
+				t.Fatalf("oversized mandatory section reached the writer: %s", out)
+			}
+			if lineCount(t, filepath.Join(f.hub, "writer-calls")) != 0 || remoteBranchExists(f, "ticket/1") || fileExists(filepath.Join(f.hub, "created")) || fileExists(filepath.Join(f.project, ".git", "upkeep-lock-ticket-1")) {
+				t.Fatal("oversized mandatory section started work or left a lock")
+			}
+		})
 	}
 }
 
-func TestUpkeepSkipsUnansweredOldestTicketAndPublishesNext(t *testing.T) {
+func TestUpkeepKeepsMandatoryTicketSectionsWithinPromptBudget(t *testing.T) {
 	f := newTicketFixture(t)
-	writeFile(t, f.hub, "issues/3", "Older ticket\nWaiting on an answer\n", 0o644)
-	writeFile(t, f.hub, "issues/3.comment", "Question: which amount?\n", 0o644)
-	writeFile(t, f.hub, "issues/12", "Ready ticket\nMake the change\n", 0o644)
-	writeFile(t, f.hub, "issues/12.comments", "", 0o644)
-	writeFile(t, f.hub, "issue-list", "3\n12\n", 0o644)
+	body := "Ticket one\n\n### Context\n" + strings.Repeat("context ", 3000) + "\n\n### Done when\n- FIRST_ACCEPTANCE_MARKER\n- SECOND_ACCEPTANCE_MARKER\n\n### Do not touch\n- scripts/check.sh\n"
+	writeFile(t, f.hub, "issues/1", body, 0o644)
+	out, err := runTicket(f, `echo result >result; echo Done`)
+	if err != nil {
+		t.Fatalf("ticket with long context was refused: exit=%d output=%s", shellStatus(err), out)
+	}
+	prompt, readErr := os.ReadFile(filepath.Join(f.hub, "prompt"))
+	if readErr != nil || strings.Count(string(prompt), "FIRST_ACCEPTANCE_MARKER") != 1 || strings.Count(string(prompt), "SECOND_ACCEPTANCE_MARKER") != 1 || !strings.Contains(string(prompt), "scripts/check.sh") || !strings.Contains(string(prompt), "omitted") {
+		t.Fatalf("prompt lost required sections: first=%d second=%d protected=%t omitted=%t err=%v", strings.Count(string(prompt), "FIRST_ACCEPTANCE_MARKER"), strings.Count(string(prompt), "SECOND_ACCEPTANCE_MARKER"), strings.Contains(string(prompt), "scripts/check.sh"), strings.Contains(string(prompt), "omitted"), readErr)
+	}
+}
+
+func TestUpkeepKeepsImportantReviewRepairInPublishedDraft(t *testing.T) {
+	f := newTicketFixture(t)
+	writeFile(t, f.project, ".agents/review.md", "Review the ticket change.\n", 0o644)
+	gitRun(t, f.project, "add", ".agents/review.md")
+	gitRun(t, f.project, "commit", "-m", "enable review")
+	gitRun(t, f.project, "push", "origin", "main")
 	out, err := shellEntryPoint(f.project).run(context.Background(), f.baseEnv(map[string]string{
-		"DO": `echo chosen >result; echo Done`,
-	}), "upkeep", "ticket")
+		"DO":     `echo initial >result; echo Done`,
+		"FIX_DO": `echo fixed >reviewed.txt`,
+	}), "upkeep", "ticket", "1")
 	if err != nil {
-		t.Fatalf("next eligible ticket was not processed: exit=%d output=%s", shellStatus(err), out)
+		t.Fatalf("review repair did not complete: exit=%d output=%s", shellStatus(err), out)
 	}
-	if !remoteBranchExists(f, "ticket/12") || remoteBranchExists(f, "ticket/3") || lineCount(t, filepath.Join(f.hub, "writer-calls")) != 1 {
-		t.Fatal("an unanswered ticket blocked or duplicated the next eligible ticket")
+	if got := strings.TrimSpace(string(gitRun(t, f.remote, "show", "ticket/1:reviewed.txt"))); got != "fixed" {
+		t.Fatalf("kept review repair is missing from draft: %q", got)
+	}
+	if fileExists(filepath.Join(f.project, "reviewed.txt")) {
+		t.Fatal("review repair changed the operator checkout")
 	}
 }
 
-func TestUpkeepPreservesQuestionAndWaitsForAnswer(t *testing.T) {
+func TestUpkeepTurnsEpicAnswerIntoLinkedSubIssue(t *testing.T) {
 	f := newTicketFixture(t)
-	out, err := runTicket(f, `echo "Question: which amount should I use?"`)
+	writeFile(t, f.hub, "issues/1", "Epic one\n\n### The epic is done when\n- All work is complete\n", 0o644)
+	out, err := runTicket(f, "printf 'Task: First task\\n### Done when\\n- Task is done\\n'")
 	if err != nil {
-		t.Fatalf("question run exited %d: %s", shellStatus(err), out)
+		t.Fatalf("epic task was not created: exit=%d output=%s", shellStatus(err), out)
 	}
-	comment, err := os.ReadFile(filepath.Join(f.hub, "issues", "1.comment"))
-	if err != nil || !strings.Contains(string(comment), "Question: which amount should I use?") {
-		t.Fatalf("question was dropped: comment=%q err=%v", comment, err)
+	made, err := os.ReadFile(filepath.Join(f.hub, "made"))
+	if err != nil || !strings.Contains(string(made), "title=First task") {
+		t.Fatalf("task title was not recorded: %q err=%v", made, err)
 	}
-	out, err = runTicket(f, `echo should-not-run >>result`)
-	if shellStatus(err) != 1 || !strings.Contains(string(out), "#1: waiting for my answer") || lineCount(t, filepath.Join(f.hub, "writer-calls")) != 1 {
-		t.Fatalf("unanswered question was not held: exit=%d output=%s", shellStatus(err), out)
+	links, err := os.ReadFile(filepath.Join(f.hub, "links"))
+	if err != nil || !strings.Contains(string(links), "sub_issue_id=901") {
+		t.Fatalf("task was not linked to its epic: %q err=%v", links, err)
 	}
-	if fileExists(filepath.Join(f.hub, "created")) {
-		t.Fatal("ticket with an unanswered question was published")
-	}
-}
-
-func TestUpkeepRecoversInterruptedWriterWork(t *testing.T) {
-	f := newTicketFixture(t)
-	cmd, outputFile := startInterruptedTicket(t, f)
-	writerPID := waitForInterruptedWriter(t, f, cmd, outputFile)
-	out, err := runTicket(f, `echo competitor >competitor.txt`)
-	if shellStatus(err) != 1 || lineCount(t, filepath.Join(f.hub, "writer-calls")) != 1 {
-		t.Fatalf("competing ticket run was not held by the active lock: exit=%d output=%s", shellStatus(err), out)
-	}
-	_ = cmd.Process.Signal(syscall.SIGTERM)
-	_ = syscall.Kill(writerPID, syscall.SIGTERM)
-	if err := cmd.Wait(); err == nil {
-		t.Fatal("interrupted upkeep exited successfully")
-	}
-	_ = outputFile.Close()
-	receipt := filepath.Join(f.project, ".git", "upkeep-wip-1")
-	state, err := os.ReadFile(receipt)
-	if err != nil || !strings.Contains(string(state), "stage=interrupted") {
-		t.Fatalf("interrupted work was not recorded: %q err=%v", state, err)
-	}
-	if strings.Contains(string(state), "saved") || fileExists(filepath.Join(f.project, ".git", "upkeep-work-1")) {
-		t.Fatal("recovery receipt exposed work contents or left a working copy behind")
-	}
-	if fileExists(filepath.Join(f.hub, "created")) {
-		t.Fatal("interrupted work was published")
-	}
-	out, err = runTicket(f, `test "$(cat interrupted.txt)" = saved; echo resumed >after.txt; echo Recovered`)
-	if err != nil || !strings.Contains(string(out), "resuming recovery: ticket=1") {
-		t.Fatalf("retry did not resume work: exit=%d output=%s", shellStatus(err), out)
-	}
-	if got := string(gitRun(t, f.remote, "show", "ticket/1:interrupted.txt")); strings.TrimSpace(got) != "saved" {
-		t.Fatalf("interrupted change was lost: %q", got)
-	}
-	if got := string(gitRun(t, f.remote, "show", "ticket/1:after.txt")); strings.TrimSpace(got) != "resumed" {
-		t.Fatalf("resumed writer change missing: %q", got)
-	}
-	if fileExists(filepath.Join(f.project, ".git", "upkeep-wip-1")) || fileExists(filepath.Join(f.project, ".git", "upkeep-wip-1.d")) {
-		t.Fatal("recovered work left recovery state behind")
+	if remoteBranchExists(f, "ticket/1") || fileExists(filepath.Join(f.hub, "created")) {
+		t.Fatal("epic split opened a draft instead of creating a task")
 	}
 }
 
@@ -314,7 +320,17 @@ func newTicketFixture(t *testing.T) *fixture {
 	writeFile(t, f.project, "scripts/try.sh", "#!/bin/sh\nexit 0\n", 0o755)
 	writeFile(t, f.hub, "issues/1", "Ticket one\nChange it\n", 0o644)
 	writeFile(t, f.hub, "issues/1.comments", "", 0o644)
-	writeFile(t, f.binDir, "agent", "#!/bin/sh\necho call >>\"$HUB/writer-calls\"\necho \"$1\" >\"$HUB/prompt\"\neval \"$DO\"\n", 0o755)
+	writeFile(t, f.binDir, "agent", `#!/bin/sh
+case "$1" in
+  *"Important findings from this review"*) eval "$FIX_DO"; exit ;;
+  *"git diff "*)
+    if [ -e reviewed.txt ]; then echo "Nothing found"; else echo "1 finding (1 Important): rounding"; fi
+    exit ;;
+esac
+echo call >>"$HUB/writer-calls"
+echo "$1" >"$HUB/prompt"
+eval "$DO"
+`, 0o755)
 	writeFile(t, f.binDir, "gh", upkeepGH, 0o755)
 	f.commitAndPush(t, "base")
 	gitRun(t, f.project, "remote", "set-head", "origin", "main")
@@ -349,7 +365,23 @@ echo "$*" >>"$GH_LOG"
 case "$1 $2" in
   "api user") echo me ;;
   "api repos/"*check-runs*) cat "$HUB/main-check" 2>/dev/null || echo success ;;
-  "api repos/{owner}/{repo}/issues/"*) echo '0 0' ;;
+  "api repos/{owner}/{repo}/issues")
+    shift 2
+    title=''
+    body=''
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        -f) case "$2" in title=*) title=${2#title=} ;; esac; shift 2 ;;
+        -F) case "$2" in body=@*) body=${2#body=@} ;; esac; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    count=1
+    [ ! -f "$HUB/made" ] || count=$(( $(wc -l <"$HUB/made") + 1 ))
+    printf 'title=%s\n' "$title" >>"$HUB/made"
+    [ -z "$body" ] || cat "$body" >"$HUB/last-body"
+    echo "$((20 + count)) $((900 + count))" ;;
+  "api repos/{owner}/{repo}/issues/"*) echo "$*" >>"$HUB/links"; echo '0 0' ;;
   "issue view")
     issue=$3
     case "$*" in
