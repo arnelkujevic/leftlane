@@ -1,6 +1,7 @@
 package acceptance
 
 import (
+	"encoding/json"
 	"context"
 	"os"
 	"path/filepath"
@@ -258,5 +259,35 @@ func TestCheckAcceptanceIgnoresBinaryPrivateKeyMarker(t *testing.T) {
 	output, err := entry.run(context.Background(), f.baseEnv(nil), "check")
 	if shellStatus(err) != 0 || strings.Contains(string(output), "token.bin") {
 		t.Fatalf("check rejected a binary PEM-like marker: %v\n%s", err, output)
+	}
+}
+
+func TestCheckAcceptanceKeepsClaudeDangerousGitDenies(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(repoRoot(), ".claude", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Permissions struct {
+			Deny []string `json:"deny"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatal(err)
+	}
+
+	denied := make(map[string]bool, len(settings.Permissions.Deny))
+	for _, rule := range settings.Permissions.Deny {
+		denied[rule] = true
+	}
+	commands := []string{"git", "git -C *"}
+	operations := []string{"clean *", "checkout -- .", "restore .", "stash drop *", "stash clear*"}
+	for _, command := range commands {
+		for _, operation := range operations {
+			rule := "Bash(" + command + " " + operation + ")"
+			if !denied[rule] {
+				t.Errorf("Claude settings do not deny %q", rule)
+			}
+		}
 	}
 }
