@@ -80,6 +80,33 @@ func TestUpkeepMarksDraftUnreviewedWhenSecondLookFails(t *testing.T) {
 	}
 }
 
+func TestUpkeepPausesAfterThreeRedChecksUntilAnswered(t *testing.T) {
+	f := newTicketFixture(t)
+	for attempt := 1; attempt <= 3; attempt++ {
+		out, err := runTicket(f, `touch check.fail`)
+		if shellStatus(err) != 1 || !strings.Contains(string(out), "scripts/check.sh is red") {
+			t.Fatalf("red attempt %d exited %d: %s", attempt, shellStatus(err), out)
+		}
+	}
+	question, err := os.ReadFile(filepath.Join(f.hub, "issues", "1.comment"))
+	if err != nil || !strings.HasPrefix(string(question), "Question: my change was red three times on this machine") {
+		t.Fatalf("third red run did not pause for the owner: comment=%q err=%v", question, err)
+	}
+	writers := lineCount(t, filepath.Join(f.hub, "writer-calls"))
+	out, err := runTicket(f, `echo should-not-run >result`)
+	if shellStatus(err) != 1 || !strings.Contains(string(out), "#1: waiting for my answer") || lineCount(t, filepath.Join(f.hub, "writer-calls")) != writers {
+		t.Fatalf("unanswered red question did not hold the ticket: exit=%d output=%s", shellStatus(err), out)
+	}
+	writeFile(t, f.hub, "issues/1.comment", "Use the existing check and try again.\n", 0o644)
+	out, err = runTicket(f, `echo fixed >result`)
+	if err != nil || !fileExists(filepath.Join(f.hub, "created")) {
+		t.Fatalf("owner answer did not resume the ticket: exit=%d output=%s", shellStatus(err), out)
+	}
+	if got := strings.TrimSpace(string(gitRun(t, f.remote, "show", "ticket/1:result"))); got != "fixed" {
+		t.Fatalf("resumed draft omitted the owner's fix: %q", got)
+	}
+}
+
 func TestServerRuleStopsDirectMainPushAfterLocalHookBypass(t *testing.T) {
 	f := newFixture(t, "main")
 	f.addProjectFile(t, "base", "base\n")
