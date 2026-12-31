@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/arnelkujevic/leftlane/internal/settings"
 )
 
 func runGit(t *testing.T, dir string, args ...string) string {
@@ -44,6 +46,23 @@ func setupProject(t *testing.T) (repo, remote string) {
 	if err := os.WriteFile(filepath.Join(repo, "app.txt"), []byte("v1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	settingsData, err := os.ReadFile(filepath.Join("..", "..", settings.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var configFile map[string]any
+	if err := json.Unmarshal(settingsData, &configFile); err != nil {
+		t.Fatal(err)
+	}
+	configFile["check"] = []string{"sh", "scripts/check.sh"}
+	configFile["try"] = []string{"sh", "scripts/try.sh"}
+	settingsData, err = json.MarshalIndent(configFile, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, settings.FileName), settingsData, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	runGit(t, repo, "add", "-A")
 	runGit(t, repo, "commit", "-qm", "base")
 	runGit(t, repo, "push", "-q", "origin", "main")
@@ -53,11 +72,20 @@ func setupProject(t *testing.T) (repo, remote string) {
 
 func invokeStop(t *testing.T, repo, session string, extraEnv ...string) map[string]string {
 	t.Helper()
+	config, err := settings.LoadCommitted(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return invokeStopWithSettings(t, repo, session, config, extraEnv...)
+}
+
+func invokeStopWithSettings(t *testing.T, repo, session string, config settings.Config, extraEnv ...string) map[string]string {
+	t.Helper()
 	var out, errBuf bytes.Buffer
 	env := append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
 	env = append(env, extraEnv...)
 	in := `{"session_id":"` + session + `"}`
-	if code := RunStop(StopOptions{Dir: repo, Stdin: strings.NewReader(in), Stdout: &out, Stderr: &errBuf, Env: env}); code != 0 {
+	if code := RunStop(StopOptions{Dir: repo, Settings: config, Stdin: strings.NewReader(in), Stdout: &out, Stderr: &errBuf, Env: env}); code != 0 {
 		t.Fatalf("RunStop exit %d (stderr=%q)", code, errBuf.String())
 	}
 	if out.Len() == 0 {
@@ -147,7 +175,12 @@ func TestStopCleanCachedDirtyRenameSymlinkBreakerTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	greenBefore, _ := os.ReadFile(greenPath)
-	rt := invokeStop(t, repo, "timeoutS", "CHECK_LIMIT=1")
+	config, err := settings.LoadCommitted(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.Seconds.Stop = 1
+	rt := invokeStopWithSettings(t, repo, "timeoutS", config)
 	if rt["decision"] != "block" || !strings.Contains(rt["reason"], "did not finish in 1 seconds") {
 		t.Fatalf("timeout unexpected: %v", rt)
 	}
@@ -186,20 +219,24 @@ func TestStopExcerptBoundsUTF8AndFirstFailure(t *testing.T) {
 
 func TestPrePushBlocksDefaultBranchIntermediateSecretAndMissingGit(t *testing.T) {
 	repo, remote := setupProject(t)
+	config, err := settings.LoadCommitted(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
 	zero := strings.Repeat("0", 40)
 
 	// Direct push to main blocked (non-zero oldSHA)
 	head := runGit(t, repo, "rev-parse", "HEAD")
 	var errBuf bytes.Buffer
 	line := "refs/heads/main " + head + " refs/heads/main " + head + "\n"
-	if code := RunPrePush(PrePushOptions{Dir: repo, Remote: "origin", Stdin: strings.NewReader(line), Stderr: &errBuf}); code != 1 || !strings.Contains(errBuf.String(), "blocked") {
+	if code := RunPrePush(PrePushOptions{Dir: repo, Remote: "origin", Settings: config, Stdin: strings.NewReader(line), Stderr: &errBuf}); code != 1 || !strings.Contains(errBuf.String(), "blocked") {
 		t.Fatalf("direct main push: code=%d stderr=%q", code, errBuf.String())
 	}
 
 	// Branch deletion allowed
 	errBuf.Reset()
 	del := "(delete) " + zero + " refs/heads/old " + head + "\n"
-	if code := RunPrePush(PrePushOptions{Dir: repo, Remote: "origin", Stdin: strings.NewReader(del), Stderr: &errBuf}); code != 0 {
+	if code := RunPrePush(PrePushOptions{Dir: repo, Remote: "origin", Settings: config, Stdin: strings.NewReader(del), Stderr: &errBuf}); code != 0 {
 		t.Fatalf("branch delete failed: code=%d stderr=%q", code, errBuf.String())
 	}
 
@@ -218,12 +255,12 @@ func TestPrePushBlocksDefaultBranchIntermediateSecretAndMissingGit(t *testing.T)
 
 	errBuf.Reset()
 	topicLine := "refs/heads/topic " + topicSHA + " refs/heads/topic " + zero + "\n"
-	if code := RunPrePush(PrePushOptions{Dir: repo, Remote: "origin", Stdin: strings.NewReader(topicLine), Stderr: &errBuf}); code != 1 || !strings.Contains(errBuf.String(), leakSHA) {
+	if code := RunPrePush(PrePushOptions{Dir: repo, Remote: "origin", Settings: config, Stdin: strings.NewReader(topicLine), Stderr: &errBuf}); code != 1 || !strings.Contains(errBuf.String(), leakSHA) {
 		t.Fatalf("intermediate secret missed: code=%d leak=%s stderr=%q", code, leakSHA, errBuf.String())
 	}
 
 	// Private-key NUL near miss is allowed (matching Perl (?!\0) boundary)
-	km := loadKeyMatcher(repo)
+	km := loadKeyMatcher(config)
 	pemMarker := "-----BEGIN " + "PRIVATE KEY-----"
 	if km.matchesLine([]byte(pemMarker + "\x00")) {
 		t.Fatalf("expected NUL-terminated PEM header near miss to be ignored")
@@ -236,7 +273,7 @@ func TestPrePushBlocksDefaultBranchIntermediateSecretAndMissingGit(t *testing.T)
 	_ = remote
 	t.Setenv("PATH", t.TempDir())
 	errBuf.Reset()
-	if code := RunPrePush(PrePushOptions{Dir: repo, Remote: "origin", Stdin: strings.NewReader(topicLine), Stderr: &errBuf}); code != 1 {
+	if code := RunPrePush(PrePushOptions{Dir: repo, Remote: "origin", Settings: config, Stdin: strings.NewReader(topicLine), Stderr: &errBuf}); code != 1 {
 		t.Fatalf("missing git must fail closed, got %d", code)
 	}
 }

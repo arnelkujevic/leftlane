@@ -14,29 +14,22 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/arnelkujevic/leftlane/internal/limit"
-	"github.com/arnelkujevic/leftlane/internal/policy"
+	"github.com/arnelkujevic/leftlane/internal/settings"
 )
 
 const (
 	maxExcerptBytes = 8000
-	defaultStopSecs = 300
 )
 
 var (
-	defaultGateFiles = []string{
-		"scripts/check.sh", "scripts/try.sh", "scripts/stop.sh", "scripts/limit",
-		"scripts/agent", "scripts/land.sh", "scripts/upkeep.sh", "opencode.json",
-		"AGENTS.md", "CLAUDE.md", "CODEOWNERS", "docs/CODEOWNERS", "REVIEW.md",
-		"scripts/policy.json", "scripts/render-policy.sh",
-	}
-	defaultGateDirs = []string{".github", ".githooks", ".agents", ".claude", ".codex", ".gemini"}
-	sessionIDRe     = regexp.MustCompile(`"session_id"\s*:\s*"([A-Za-z0-9_-]*)"`)
-	ansiRe          = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
-	passLineRe      = regexp.MustCompile(`^\s*(?:ok\s|PASS\b|(?:✓|✔)\s)`)
-	strongFailRe    = []*regexp.Regexp{
+	sessionIDRe  = regexp.MustCompile(`"session_id"\s*:\s*"([A-Za-z0-9_-]*)"`)
+	ansiRe       = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+	passLineRe   = regexp.MustCompile(`^\s*(?:ok\s|PASS\b|(?:✓|✔)\s)`)
+	strongFailRe = []*regexp.Regexp{
 		regexp.MustCompile(`^\s*(?:(?:FAIL(?:ED|URE)?|ERROR|FATAL)\b|WRONG\b|not ok\b|---\s*FAIL\b|(?:✕|✖|✗|✘|×)\s|E\s{2,})`),
 		regexp.MustCompile(`\b(?:AssertionError|Assertion\s+failed|assertion\b[^\n]{0,200}\bfailed|Traceback \(most recent call last\)|panicked at|panic:)`),
 		regexp.MustCompile(`\b(?:FAIL|FAILED|FAILURE|ERROR|FATAL):`),
@@ -49,35 +42,16 @@ var (
 
 // StopOptions configures a stop-hook run.
 type StopOptions struct {
-	Dir    string
-	Stdin  io.Reader
-	Stdout io.Writer
-	Stderr io.Writer
-	Env    []string
+	Dir      string
+	Settings settings.Config
+	Stdin    io.Reader
+	Stdout   io.Writer
+	Stderr   io.Writer
+	Env      []string
 }
 
-func envLookup(env []string, key string) (string, bool) {
-	prefix := key + "="
-	val, found := "", false
-	for _, kv := range env {
-		if strings.HasPrefix(kv, prefix) {
-			val = kv[len(prefix):]
-			found = true
-		}
-	}
-	return val, found
-}
-
-func loadGateConfig(dir string) (files, dirs []string, stopSecs int) {
-	files = defaultGateFiles
-	dirs = defaultGateDirs
-	stopSecs = defaultStopSecs
-	if cfg, err := policy.LoadHookConfig(filepath.Join(dir, "scripts", "policy.json")); err == nil {
-		files = cfg.Files
-		dirs = cfg.Directories
-		stopSecs = cfg.StopSeconds
-	}
-	return
+func loadGateConfig(config settings.Config) (files, dirs []string, stopSecs int) {
+	return config.Files, config.Directories, config.Seconds.Stop
 }
 
 func parseSessionID(r io.Reader) string {
@@ -383,8 +357,8 @@ func changedGateFiles(dir, mainRef string, files, dirs []string) []string {
 	return out
 }
 
-// RunStop executes the stop-hook verification protocol using internal/limit and
-// internal/policy, preserving JSON output and caching semantics.
+// RunStop executes the stop-hook verification protocol using internal/limit,
+// preserving JSON output and caching semantics.
 func RunStop(opts StopOptions) int {
 	dir := opts.Dir
 	if dir == "" {
@@ -399,13 +373,9 @@ func RunStop(opts StopOptions) int {
 		env = os.Environ()
 	}
 
-	gateFiles, gateDirs, stopSecs := loadGateConfig(dir)
-	if raw, ok := envLookup(env, "CHECK_LIMIT"); ok && raw != "" {
-		n, err := limit.ParseSeconds(raw)
-		if err != nil {
-			return 1
-		}
-		stopSecs = n
+	gateFiles, gateDirs, stopSecs := loadGateConfig(opts.Settings)
+	if stopSecs <= 0 {
+		return 1
 	}
 
 	session := parseSessionID(opts.Stdin)
@@ -440,30 +410,25 @@ func RunStop(opts StopOptions) int {
 		return 0
 	}
 
-	tmpDir, err := os.MkdirTemp("", "leftlane-stop-")
-	if err != nil {
-		return 1
-	}
-	defer os.RemoveAll(tmpDir)
-	stepPath := filepath.Join(tmpDir, "step")
-	usedPath := filepath.Join(tmpDir, "used")
-
 	var logBuf bytes.Buffer
-	runner := `echo scripts/check.sh >"$1"; sh scripts/check.sh || exit $?
-[ ! -f scripts/try.sh ] || { echo scripts/try.sh >"$1"; sh scripts/try.sh >"$2" 2>&1; r=$?; cat "$2"; exit $r; }`
-	code := limit.Run(stopSecs, []string{"sh", "-c", runner, "_", stepPath, usedPath}, limit.Options{
-		Dir:    dir,
-		Env:    env,
-		Stdout: &logBuf,
-		Stderr: &logBuf,
-	})
-	usedBytes, _ := os.ReadFile(usedPath)
-	if code == 124 && len(usedBytes) > 0 {
-		logBuf.Write(usedBytes)
-	}
-	ran := "scripts/check.sh"
-	if b, err := os.ReadFile(stepPath); err == nil && strings.TrimSpace(string(b)) != "" {
-		ran = strings.TrimSpace(string(b))
+	started := time.Now()
+	checkName := commandLabel(opts.Settings.Check)
+	tryName := commandLabel(opts.Settings.Try)
+	code := limit.Run(stopSecs, opts.Settings.Check, limit.Options{Dir: dir, Env: env, Stdout: &logBuf, Stderr: &logBuf})
+	var usedBytes []byte
+	ran := checkName
+	if code == 0 {
+		remaining := stopSecs - int(time.Since(started).Seconds())
+		if remaining <= 0 {
+			code = 124
+			ran = tryName
+		} else {
+			var used bytes.Buffer
+			code = limit.Run(remaining, opts.Settings.Try, limit.Options{Dir: dir, Env: env, Stdout: &used, Stderr: &used})
+			usedBytes = used.Bytes()
+			logBuf.Write(usedBytes)
+			ran = tryName
+		}
 	}
 
 	if code == 0 {
@@ -517,4 +482,8 @@ func RunStop(opts StopOptions) int {
 	msg := why + hint + " If the check itself is wrong or something is out of your reach, do not work around it, say what blocks you. Its output:\n" + Excerpt(logBuf.Bytes())
 	emitJSON(stdout, "reason", msg)
 	return 0
+}
+
+func commandLabel(args []string) string {
+	return strings.Join(args, " ")
 }

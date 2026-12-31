@@ -9,7 +9,7 @@ import (
 	"github.com/arnelkujevic/leftlane/internal/check"
 	"github.com/arnelkujevic/leftlane/internal/hooks"
 	"github.com/arnelkujevic/leftlane/internal/limit"
-	"github.com/arnelkujevic/leftlane/internal/policy"
+	"github.com/arnelkujevic/leftlane/internal/settings"
 	"github.com/arnelkujevic/leftlane/internal/snapshot"
 	"github.com/arnelkujevic/leftlane/internal/verify"
 )
@@ -17,7 +17,7 @@ import (
 // Version matches the repository VERSION file.
 var Version = "0.5.0-rc.1"
 
-const usage = "usage: leftlane <version|help|dist|setup|update|release build|pin|--dry-run|policy --check|--write|goals [dir]|stop|pre-push [remote]|snapshot --kit DIR [--print] PROJECT|verify --kit DIR [--team] [--tool TOOL] PROJECT [patch ...]|ticket <pack-comments|pending-question|fit-body|match-paths> [flags]|runner <preflight|has-important|important-findings|runs> [arg]|publication <lock|reconcile> [flags]|upkeep <prioritize-prs|split-parse> [flags]|land validate [flags]|quality <exec-command|file-size|deadcode|protect BASE_DIR>|limit <seconds> <command> [argument ...]>\n"
+const usage = "usage: leftlane <version|help|dist|setup|update|release build|pin|--dry-run|policy --check|goals [dir]|check [source-id]|try|stop|pre-push [remote]|hook <stop|pre-push [remote]>|snapshot --kit DIR [--print] PROJECT|verify --kit DIR [--team] [--tool TOOL] PROJECT [patch ...]|ticket <pack-comments|pending-question|fit-body|match-paths> [flags]|runner <preflight|has-important|important-findings|runs> [arg]|publication <lock|reconcile> [flags]|upkeep <prioritize-prs|split-parse> [flags]|land <PR ...>|quality <exec-command|file-size|deadcode|protect BASE_DIR>|limit <seconds> <command> [argument ...]>\n"
 
 // Run executes the Leftlane CLI with args, writing output to stdout/stderr.
 // It returns 0 on success, 1 on runtime/missing-proof failure, and 2 on invalid usage, with no side effects on usage errors.
@@ -25,6 +25,15 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
+	}
+	var config settings.Config
+	if commandNeedsSettings(args[0]) {
+		var err error
+		config, err = settings.LoadCommitted(".")
+		if err != nil {
+			fmt.Fprintf(stderr, "settings: %v\n", err)
+			return 1
+		}
 	}
 	switch args[0] {
 	case "version", "-v", "--version":
@@ -42,7 +51,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "stop takes no arguments\n%s", usage)
 			return 2
 		}
-		return hooks.RunStop(hooks.StopOptions{Stdin: os.Stdin, Stdout: stdout, Stderr: stderr})
+		return hooks.RunStop(hooks.StopOptions{Settings: config, Stdin: os.Stdin, Stdout: stdout, Stderr: stderr})
 	case "pre-push":
 		if len(args) > 2 {
 			fmt.Fprintf(stderr, "pre-push accepts at most one remote\n%s", usage)
@@ -52,13 +61,13 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		if len(args) == 2 {
 			remote = args[1]
 		}
-		return hooks.RunPrePush(hooks.PrePushOptions{Remote: remote, Stdin: os.Stdin, Stderr: stderr})
+		return hooks.RunPrePush(hooks.PrePushOptions{Remote: remote, Settings: config, Stdin: os.Stdin, Stderr: stderr})
 	case "check":
 		if len(args) != 2 {
 			fmt.Fprintln(stderr, "run sh scripts/check.sh from the kit")
 			return 2
 		}
-		if err := check.Run(args[1], stdout); err != nil {
+		if err := check.Run(args[1], config, stdout); err != nil {
 			fmt.Fprintf(stderr, "check: %v\n", err)
 			return 1
 		}
@@ -70,13 +79,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	case "dist":
 		return runDist(args[1:], stdout, stderr)
 	case "policy":
-		if len(args) != 2 || (args[1] != "--check" && args[1] != "--write") {
+		if len(args) != 2 || args[1] != "--check" {
 			fmt.Fprint(stderr, usage)
 			return 2
-		}
-		if err := policy.Render(args[1] == "--write", stdout); err != nil {
-			fmt.Fprintf(stderr, "policy: %v\n", err)
-			return 1
 		}
 		return 0
 	case "goals":
@@ -119,6 +124,16 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	default:
 		fmt.Fprintf(stderr, "unknown command: %s\n%s", args[0], usage)
 		return 2
+	}
+}
+
+func commandNeedsSettings(command string) bool {
+	switch command {
+	case "version", "-v", "--version", "quality", "setup", "update", "release", "policy", "goals", "stop", "pre-push", "check",
+		"snapshot", "verify", "ticket", "runner", "publication", "upkeep", "land", "limit", "dist":
+		return true
+	default:
+		return false
 	}
 }
 

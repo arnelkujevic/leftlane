@@ -3,7 +3,6 @@ package check
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -14,7 +13,7 @@ import (
 	"time"
 
 	"github.com/arnelkujevic/leftlane/internal/limit"
-	"github.com/arnelkujevic/leftlane/internal/policy"
+	"github.com/arnelkujevic/leftlane/internal/settings"
 )
 
 // SourceID is set only by the kit build in scripts/check.sh.
@@ -121,20 +120,9 @@ func run(names []string, seconds int, cli, dir, timing string, out io.Writer) er
 }
 
 // Run executes the test phase of scripts/check.sh using its freshly built CLI.
-func Run(current string, out io.Writer) error {
+func Run(current string, config settings.Config, out io.Writer) error {
 	if SourceID == "" || SourceID != current {
 		return fmt.Errorf("stale executable. Rebuild with sh scripts/check.sh")
-	}
-	if err := policy.Render(false, out); err != nil {
-		return err
-	}
-	data, err := os.ReadFile("scripts/policy.json")
-	if err != nil {
-		return err
-	}
-	var config struct{ Seconds struct{ Suite int } }
-	if err := json.Unmarshal(data, &config); err != nil {
-		return err
 	}
 	if config.Seconds.Suite <= 0 || config.Seconds.Suite > int((1<<63-1)/time.Second) {
 		return fmt.Errorf("invalid suite timeout")

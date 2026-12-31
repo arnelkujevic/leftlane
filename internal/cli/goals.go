@@ -24,9 +24,9 @@ var coreGoals = []goalSpec{
 	},
 	{
 		Subsystem: "policy",
-		Invariant: "zero drift across kit copies and ordered timeouts",
-		Proof:     "go test ./acceptance -run '^(TestWorkflowPolicyContract|TestPolicyEntrypointsAndPlantedFaults)$' -count=1",
-		Files:     []string{"scripts/policy.json", "scripts/render-policy.sh", "acceptance/policy_test.go"},
+		Invariant: "typed settings reject unknown, invalid, untracked and changed inputs",
+		Proof:     "go test ./internal/settings",
+		Files:     []string{"leftlane.json", "internal/settings/settings.go", "internal/settings/settings_test.go"},
 	},
 	{
 		Subsystem: "gate",
