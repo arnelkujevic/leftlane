@@ -50,6 +50,11 @@ func TestStopAcceptanceKeepsLongDiagnosticBoundaries(t *testing.T) {
 			want:   []string{"No names found", "REAL_BUG 2", "omitted"},
 		},
 		{
+			name:   "buried failure keeps check command",
+			output: strings.Repeat("setup noise\n", 400) + "FAIL  first_assertion: expected 1 got 2\n" + strings.Repeat("teardown output\n", 600) + "final diagnostic: 1 failed\n",
+			want:   []string{"scripts/check.sh", "FAIL  first_assertion: expected 1 got 2", "omitted", "final diagnostic: 1 failed"},
+		},
+		{
 			name:   "eslint marker at end keeps preceding context",
 			output: strings.Repeat("eslint output: ", 600) + "199:5  error\n200 problems\n",
 			want:   []string{"199:5  error", "200 problems"},
