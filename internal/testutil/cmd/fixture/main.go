@@ -53,6 +53,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "review-verdict":
+		reviewVerdict(os.Args[2:])
 	case "denies":
 		var settings struct{ Permissions struct{ Deny []string } }
 		data, err := os.ReadFile(os.Args[2])
@@ -61,6 +63,21 @@ func main() {
 		}
 	default:
 		os.Exit(2)
+	}
+}
+
+func reviewVerdict(args []string) {
+	if len(args) != 2 {
+		os.Exit(2)
+	}
+	findings := []map[string]string{}
+	if args[0] != "clean" {
+		findings = append(findings, map[string]string{"severity": args[0], "message": args[1]})
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(struct {
+		Findings []map[string]string `json:"findings"`
+	}{findings}); err != nil {
+		os.Exit(1)
 	}
 }
 

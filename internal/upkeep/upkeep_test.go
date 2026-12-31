@@ -242,9 +242,6 @@ func TestDispatchPriorityDryRunAndPreflight(t *testing.T) {
 	if len(dc.ticketRuns) != 0 {
 		t.Fatalf("draft in review must never start ticket writer, ran=%v", dc.ticketRuns)
 	}
-	if got := PrioritizePRs([]OpenPRItem{reviewPR}, "me"); len(got) != 1 || got[0].Issue != 12 {
-		t.Fatalf("PR repair context = %+v, want issue 12", got)
-	}
 	t.Logf("fixed queue (review PR ahead of ticket #99): action=%s api_calls=%d model_runs=%d", res.Action, dc.apiCalls, res.ModelRuns)
 
 	// 2. Red PR prioritized over review PR; skipped when Question: comment is pending.

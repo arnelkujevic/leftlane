@@ -24,6 +24,9 @@ type ReviewFinding struct {
 
 // ParseReviewVerdict accepts only a complete JSON verdict with a findings list.
 func ParseReviewVerdict(data []byte) (ReviewVerdict, error) {
+	if err := rejectDuplicateKeys(data); err != nil {
+		return ReviewVerdict{}, fmt.Errorf("invalid JSON verdict: %w", err)
+	}
 	var verdict ReviewVerdict
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -51,4 +54,57 @@ func ParseReviewVerdict(data []byte) (ReviewVerdict, error) {
 		}
 	}
 	return verdict, nil
+}
+
+func rejectDuplicateKeys(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	var scan func() error
+	scan = func() error {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delim, ok := token.(json.Delim)
+		if !ok {
+			return nil
+		}
+		switch delim {
+		case '{':
+			keys := make(map[string]bool)
+			for decoder.More() {
+				key, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				if key, ok := key.(string); !ok || keys[key] {
+					return fmt.Errorf("duplicate or invalid object key %v", key)
+				} else {
+					keys[key] = true
+				}
+				if err := scan(); err != nil {
+					return err
+				}
+			}
+		case '[':
+			for decoder.More() {
+				if err := scan(); err != nil {
+					return err
+				}
+			}
+		default:
+			return fmt.Errorf("unexpected delimiter %q", delim)
+		}
+		_, err = decoder.Token()
+		return err
+	}
+	if err := scan(); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("trailing data")
+		}
+		return err
+	}
+	return nil
 }

@@ -224,6 +224,28 @@ func TestRunnerReviewVerdictRejectsProseAndAcceptsJSON(t *testing.T) {
 	}
 }
 
+func TestRunnerFindingsReadOnlyLegacyEnvelope(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "review.json")
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("\n## Second look\n\n{\"findings\":[{\"severity\":\"important\",\"message\":\"rounding\"}]}")
+	var out, errBuf bytes.Buffer
+	if code := Run([]string{"runner", "has-important", path}, &out, &errBuf); code != 0 {
+		t.Fatalf("envelope important: exit %d: %s", code, errBuf.String())
+	}
+	if code := Run([]string{"runner", "important-findings", path}, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "rounding") {
+		t.Fatalf("envelope findings: exit %d stdout=%q stderr=%q", code, out.String(), errBuf.String())
+	}
+	write("\n## Second look\n\n{\"findings\":[]} extra")
+	if code := Run([]string{"runner", "has-important", path}, &out, &errBuf); code != 1 {
+		t.Fatalf("trailing prose: exit %d, want 1", code)
+	}
+}
+
 func TestPublicationBadArgs(t *testing.T) {
 	cases := [][]string{
 		{"publication"},
