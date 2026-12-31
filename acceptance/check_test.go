@@ -230,3 +230,20 @@ func TestCheckAcceptanceRecordsRedAndExit124ChildrenInTimings(t *testing.T) {
 		t.Fatalf("missing suite timing rows: %v\n%s", want, data)
 	}
 }
+
+func TestCheckAcceptancePreservesPermissionParity(t *testing.T) {
+	f, entry := newCheckAcceptanceFixture(t)
+	writeFile(t, f.project, ".claude/settings.json", "{\"permissions\":{\"deny\":[\"Bash(git clean *)\"]}}\\n", 0o644)
+	writeFile(t, f.project, "opencode.json", "{\"permission\":{\"bash\":{\"git clean *\":\"deny\",\"git -C * clean *\":\"deny\",\"git reset --hard\":\"deny\"}}}\\n", 0o644)
+
+	output, err := entry.run(context.Background(), f.baseEnv(nil), "check")
+	if shellStatus(err) != 0 {
+		t.Fatalf("check rejected matching denies with an extra OpenCode restriction: %v\\n%s", err, output)
+	}
+
+	writeFile(t, f.project, ".claude/settings.json", "{\"permissions\":{}}\\n", 0o644)
+	output, err = entry.run(context.Background(), f.baseEnv(nil), "check")
+	if shellStatus(err) == 0 || !strings.Contains(string(output), "Fix: check .claude/settings.json") {
+		t.Fatalf("check accepted a missing Claude deny list: %v\\n%s", err, output)
+	}
+}
