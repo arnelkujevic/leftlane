@@ -90,7 +90,7 @@ func TestInstalledCommandsAvoidPerlJQAndGoSentinels(t *testing.T) {
 		t.Fatalf("match-paths got %q", got)
 	}
 	revFile := filepath.Join(t.TempDir(), "rev")
-	_ = os.WriteFile(revFile, []byte("- Important: check\n- Important: check\n"), 0o600)
+	_ = os.WriteFile(revFile, []byte(`{"findings":[{"severity":"important","message":"check"},{"severity":"important","message":"check"}]}`), 0o600)
 	_ = run("has-important", "", "runner", "has-important", revFile)
 	_ = run("important-findings", "", "runner", "important-findings", revFile)
 	_ = run("reconcile", "[]", "publication", "reconcile", "--branch", "ticket/1", "--revision", strings.Repeat("a", 40))
