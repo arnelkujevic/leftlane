@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
+	"github.com/arnelkujevic/leftlane/internal/proc"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -294,7 +294,7 @@ func stepGit(dir string, args ...string) ([]byte, error) {
 }
 
 func stepCommand(dir, name string, args ...string) ([]byte, error) {
-	cmd := exec.Command(name, args...)
+	cmd := proc.Command(name, args...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
