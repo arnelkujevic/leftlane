@@ -71,6 +71,7 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 		return StepResult{}, fmt.Errorf("step client and runner are required")
 	}
 	var err error
+	resume := false
 	if opts.Publish.LockPath == "" {
 		return StepResult{}, fmt.Errorf("ticket lock path is required")
 	}
@@ -103,6 +104,7 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 			if err := opts.Runner.RestoreSpentMillis(state.BudgetUsedMillis); err != nil {
 				return StepResult{}, err
 			}
+			resume = state.Phase == WorkCommitting || state.Phase == WorkChecking || state.Phase == WorkReviewing || state.Phase == WorkPublishing
 		} else if !os.IsNotExist(loadErr) {
 			return StepResult{}, fmt.Errorf("load work state: %w", loadErr)
 		}
@@ -134,50 +136,56 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 		}
 	}
 
-	prompt := withTicket(opts.Prompt, ticket)
-	written := opts.Runner.RunWriter(prompt)
-	if err := checkpoint(WorkWriting, runOutcome(written)); err != nil {
-		return StepResult{}, fmt.Errorf("save writer outcome: %w", err)
-	}
-	if written.ExitCode != 0 {
-		return StepResult{}, fmt.Errorf("writer failed (%d): %s", written.ExitCode, strings.TrimSpace(written.Stderr))
-	}
-	if question := ownerQuestion(written.Stdout); question != "" {
-		if opts.Issue <= 0 {
-			return StepResult{}, fmt.Errorf("writer asked the owner without a ticket")
+	if !resume {
+		prompt := withTicket(opts.Prompt, ticket)
+		written := opts.Runner.RunWriter(prompt)
+		if err := checkpoint(WorkWriting, runOutcome(written)); err != nil {
+			return StepResult{}, fmt.Errorf("save writer outcome: %w", err)
 		}
-		if err := postOwnerQuestion(opts.Client, opts.Issue, opts.PRNumber, question); err != nil {
-			return StepResult{}, fmt.Errorf("post owner question: %w", err)
+		if written.ExitCode != 0 {
+			return StepResult{}, fmt.Errorf("writer failed (%d): %s", written.ExitCode, strings.TrimSpace(written.Stderr))
 		}
-		if err := checkpoint(WorkWaiting, "owner question posted"); err != nil {
-			return StepResult{}, fmt.Errorf("save waiting state: %w", err)
+		if question := ownerQuestion(written.Stdout); question != "" {
+			if opts.Issue <= 0 {
+				return StepResult{}, fmt.Errorf("writer asked the owner without a ticket")
+			}
+			if err := postOwnerQuestion(opts.Client, opts.Issue, opts.PRNumber, question); err != nil {
+				return StepResult{}, fmt.Errorf("post owner question: %w", err)
+			}
+			if err := checkpoint(WorkWaiting, "owner question posted"); err != nil {
+				return StepResult{}, fmt.Errorf("save waiting state: %w", err)
+			}
+			return StepResult{Action: "waiting", ReviewState: "not started"}, nil
 		}
-		return StepResult{Action: "waiting", ReviewState: "not started"}, nil
-	}
-	if opts.Job == "ticket" && strings.Contains(written.Stdout, "Task:") {
-		if opts.Issue <= 0 || opts.SplitDir == "" {
-			return StepResult{}, fmt.Errorf("issue and split directory are required to split an epic")
+		if opts.Job == "ticket" && strings.Contains(written.Stdout, "Task:") {
+			if opts.Issue <= 0 || opts.SplitDir == "" {
+				return StepResult{}, fmt.Errorf("issue and split directory are required to split an epic")
+			}
+			tasks, err := ParseTasks(written.Stdout)
+			if err != nil {
+				return StepResult{}, err
+			}
+			if len(tasks) == 0 {
+				return StepResult{}, fmt.Errorf("epic split answer did not contain tasks")
+			}
+			if err := SaveSplitState(opts.SplitDir, tasks); err != nil {
+				return StepResult{}, err
+			}
+			splitter, ok := opts.Client.(SplitClient)
+			if !ok {
+				return StepResult{}, fmt.Errorf("epic splitting is not available for this step client")
+			}
+			res, err := SplitEpic(opts.Issue, opts.SplitDir, splitter)
+			return StepResult{Action: "epic_split", Body: strings.Join(res.Completed, "\n")}, err
 		}
-		tasks, err := ParseTasks(written.Stdout)
-		if err != nil {
-			return StepResult{}, err
-		}
-		if len(tasks) == 0 {
-			return StepResult{}, fmt.Errorf("epic split answer did not contain tasks")
-		}
-		if err := SaveSplitState(opts.SplitDir, tasks); err != nil {
-			return StepResult{}, err
-		}
-		splitter, ok := opts.Client.(SplitClient)
-		if !ok {
-			return StepResult{}, fmt.Errorf("epic splitting is not available for this step client")
-		}
-		res, err := SplitEpic(opts.Issue, opts.SplitDir, splitter)
-		return StepResult{Action: "epic_split", Body: strings.Join(res.Completed, "\n")}, err
+	
 	}
 
 	if opts.Branch == "" {
 		return StepResult{}, fmt.Errorf("publication branch is required")
+	}
+	if err := checkpoint(WorkCommitting, "writer complete or resuming"); err != nil {
+		return StepResult{}, fmt.Errorf("save commit state: %w", err)
 	}
 	base, candidate, previous, err := opts.Client.CommitCandidate(opts.Branch, subject(written.Stdout, opts.Title))
 	if err != nil {
