@@ -195,7 +195,7 @@ func kitBinary(t *testing.T) string {
 	if _, err := os.Stat(kit); err == nil {
 		return kit
 	}
-	dir, err := os.MkdirTemp(repoRoot(), ".acceptance-build-")
+	dir, err := os.MkdirTemp("", "leftlane-acceptance-build-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func (e entryPoint) run(ctx context.Context, env map[string]string, name string,
 
 func newFixture(t *testing.T, branch string) *fixture {
 	t.Helper()
-	root, err := os.MkdirTemp(repoRoot(), ".acceptance-")
+	root, err := os.MkdirTemp("", "leftlane-acceptance-")
 	if err != nil {
 		t.Fatal(err)
 	}
