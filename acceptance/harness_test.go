@@ -210,6 +210,9 @@ func (e entryPoint) command(ctx context.Context, name string, args ...string) *e
 	if !ok {
 		return proc.CommandContext(ctx, "false")
 	}
+	if name == "limit" {
+		return proc.CommandContext(ctx, "perl", append([]string{filepath.Join(e.root, path)}, args...)...)
+	}
 	return proc.CommandContext(ctx, "sh", append([]string{filepath.Join(e.root, path)}, args...)...)
 }
 
