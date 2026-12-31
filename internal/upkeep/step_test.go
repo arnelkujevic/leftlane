@@ -15,6 +15,8 @@ import (
 )
 
 type stepClient struct {
+	lockPath     string
+	lockBlocked  bool
 	loaded       []int
 	issue        StepTicket
 	base         string
@@ -35,6 +37,13 @@ type stepClient struct {
 }
 
 func (c *stepClient) LoadTicket(number int) (StepTicket, error) {
+	if c.lockPath != "" {
+		lock, err := publication.AcquireTicketLock(c.lockPath)
+		c.lockBlocked = errors.Is(err, publication.ErrLocked)
+		if lock != nil {
+			_ = lock.Close()
+		}
+	}
 	c.loaded = append(c.loaded, number)
 	if c.issue.Number == 0 {
 		c.issue.Number = number
@@ -135,39 +144,6 @@ func stepPublishOptions(t *testing.T, branch string) publication.PublishOptions 
 	}
 }
 
-type lockProbeClient struct {
-	*stepClient
-	path    string
-	blocked bool
-}
-
-func (c *lockProbeClient) LoadTicket(number int) (StepTicket, error) {
-	lock, err := publication.AcquireTicketLock(c.path)
-	c.blocked = errors.Is(err, publication.ErrLocked)
-	if lock != nil {
-		_ = lock.Close()
-	}
-	return c.stepClient.LoadTicket(number)
-}
-
-func TestRunStepKeepsTicketLockThroughWriterAndReleasesItOnReturn(t *testing.T) {
-	pub := stepPublishOptions(t, "ticket/18")
-	c := &lockProbeClient{stepClient: &stepClient{issue: StepTicket{Number: 18}}, path: pub.LockPath}
-	writer := writeAgent(t, "writer", "echo 'Question: clarify the request'")
-	result, err := RunStep(context.Background(), StepOptions{
-		Job: "ticket", Issue: 18, Branch: "ticket/18", Prompt: "work",
-		Runner: stepRunner(writer, "", t.TempDir()), Client: c, Publish: pub,
-	})
-	if err != nil || result.Action != "waiting" || !c.blocked {
-		t.Fatalf("result=%+v blocked=%v err=%v", result, c.blocked, err)
-	}
-	lock, err := publication.AcquireTicketLock(pub.LockPath)
-	if err != nil {
-		t.Fatalf("RunStep did not release its lock on return: %v", err)
-	}
-	_ = lock.Close()
-}
-
 func TestRunStepRepairsRedPRWithLoadedTicketAndPublishesCheckedCandidate(t *testing.T) {
 	base := strings.Repeat("1", 40)
 	c := &stepClient{
@@ -220,18 +196,30 @@ func TestRunStepRefusesProtectedEditOnRedPRRepair(t *testing.T) {
 }
 
 func TestRunStepQuestionWaitsForOwner(t *testing.T) {
-	c := &stepClient{issue: StepTicket{Number: 14, Title: "Pick behavior"}, createdPR: 88}
+	pub := stepPublishOptions(t, "ticket/14")
+	c := &stepClient{issue: StepTicket{Number: 14, Title: "Pick behavior"}, createdPR: 88, lockPath: pub.LockPath}
 	writer := writeAgent(t, "writer", "echo 'Question: should this preserve empty values?' ")
 	reviewer := writeAgent(t, "reviewer", "printf '%s' '{\"findings\":[]}'")
+	work := t.TempDir()
+	base := strings.Repeat("a", 40)
 	result, err := RunStep(context.Background(), StepOptions{
-		Job: "ticket", Issue: 14, Branch: "ticket/14", Prompt: "work", Runner: stepRunner(writer, reviewer, t.TempDir()),
-		Client: c, Publish: stepPublishOptions(t, "ticket/14"),
+		Job: "ticket", Issue: 14, Branch: "ticket/14", Prompt: "work", Runner: stepRunner(writer, reviewer, work), WorktreeBase: base,
+		Client: c, Publish: pub,
 	})
 	if err != nil || result.Action != "waiting" {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
-	if len(c.questions) != 1 || !strings.Contains(c.questions[0], "issue=14 pr=0") || c.pushes != 0 || c.creates != 0 || c.candidate != 0 {
+	if len(c.questions) != 1 || !strings.Contains(c.questions[0], "issue=14 pr=0") || c.pushes != 0 || c.creates != 0 || c.candidate != 0 || !c.lockBlocked {
 		t.Fatalf("questions=%v candidate=%d pushes=%d creates=%d", c.questions, c.candidate, c.pushes, c.creates)
+	}
+	lock, err := publication.AcquireTicketLock(pub.LockPath)
+	if err != nil {
+		t.Fatalf("RunStep did not release its lock: %v", err)
+	}
+	_ = lock.Close()
+	state, err := LoadWorkStateAt(work, WorkStatePathFor(work, "ticket", 14))
+	if err != nil || state.Phase != WorkWaiting || state.Outcome != "owner question posted" || state.Ticket != 14 || state.Base != base {
+		t.Fatalf("saved interruption evidence = %+v, %v", state, err)
 	}
 }
 

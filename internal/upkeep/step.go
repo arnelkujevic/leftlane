@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -26,7 +27,6 @@ type StepTicket struct {
 type StepClient interface {
 	judge.Client
 	publication.RemoteClient
-	SplitClient
 	LoadTicket(number int) (StepTicket, error)
 	CommitCandidate(branch, subject string) (base, candidate, previous string, err error)
 	RestoreCandidate(branch, revision string) error
@@ -48,7 +48,9 @@ type StepOptions struct {
 	StrictPaths  bool
 	GitDir       string
 	SplitDir     string
+	WorktreeBase string
 	ResumeSplit  bool
+	Lock         *publication.TicketLock
 	Runner       *runner.Runner
 	Client       StepClient
 	Publish      publication.PublishOptions
@@ -68,14 +70,43 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 	if opts.Client == nil || opts.Runner == nil {
 		return StepResult{}, fmt.Errorf("step client and runner are required")
 	}
+	var err error
 	if opts.Publish.LockPath == "" {
 		return StepResult{}, fmt.Errorf("ticket lock path is required")
 	}
-	lock, err := publication.AcquireTicketLock(opts.Publish.LockPath)
-	if err != nil {
-		return StepResult{}, err
+	lock := opts.Lock
+	if lock == nil {
+		lock, err = publication.AcquireTicketLock(opts.Publish.LockPath)
+		if err != nil {
+			return StepResult{}, err
+		}
+		defer func() { _ = lock.Close() }()
+	} else if !lock.HeldFor(opts.Publish.LockPath) {
+		return StepResult{}, fmt.Errorf("held ticket lock required for work setup")
 	}
-	defer func() { _ = lock.Close() }()
+	statePath := WorkStatePathFor(opts.Runner.Dir, opts.Job, opts.Issue)
+	checkpoint := func(phase WorkPhase, outcome string) error {
+		if opts.WorktreeBase == "" {
+			return nil
+		}
+		return SaveWorkStateAt(opts.Runner.Dir, statePath, WorkState{
+			Job: opts.Job, Ticket: opts.Issue, Base: opts.WorktreeBase, Phase: phase,
+			BudgetUsedMillis: opts.Runner.SpentMillis(), Outcome: outcome,
+		})
+	}
+	if opts.WorktreeBase != "" {
+		state, loadErr := LoadWorkStateAt(opts.Runner.Dir, statePath)
+		if loadErr == nil {
+			if state.Ticket != opts.Issue || state.Base != opts.WorktreeBase || state.Job != "" && state.Job != opts.Job {
+				return StepResult{}, fmt.Errorf("work state does not match %s ticket #%d and base %s", opts.Job, opts.Issue, opts.WorktreeBase)
+			}
+			if err := opts.Runner.RestoreSpentMillis(state.BudgetUsedMillis); err != nil {
+				return StepResult{}, err
+			}
+		} else if !os.IsNotExist(loadErr) {
+			return StepResult{}, fmt.Errorf("load work state: %w", loadErr)
+		}
+	}
 	if opts.Issue > 0 && opts.SplitDir == "" && opts.GitDir != "" {
 		opts.SplitDir = splitDirectory(opts.GitDir, opts.Issue)
 	}
@@ -83,7 +114,11 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 		if opts.Issue <= 0 || opts.SplitDir == "" {
 			return StepResult{}, fmt.Errorf("issue and split directory are required to resume an epic")
 		}
-		res, err := SplitEpic(opts.Issue, opts.SplitDir, opts.Client)
+		splitter, ok := opts.Client.(SplitClient)
+		if !ok {
+			return StepResult{}, fmt.Errorf("epic splitting is not available for this step client")
+		}
+		res, err := SplitEpic(opts.Issue, opts.SplitDir, splitter)
 		return StepResult{Action: "epic_split", Body: strings.Join(res.Completed, "\n")}, err
 	}
 
@@ -101,6 +136,9 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 
 	prompt := withTicket(opts.Prompt, ticket)
 	written := opts.Runner.RunWriter(prompt)
+	if err := checkpoint(WorkWriting, runOutcome(written)); err != nil {
+		return StepResult{}, fmt.Errorf("save writer outcome: %w", err)
+	}
 	if written.ExitCode != 0 {
 		return StepResult{}, fmt.Errorf("writer failed (%d): %s", written.ExitCode, strings.TrimSpace(written.Stderr))
 	}
@@ -110,6 +148,9 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 		}
 		if err := postOwnerQuestion(opts.Client, opts.Issue, opts.PRNumber, question); err != nil {
 			return StepResult{}, fmt.Errorf("post owner question: %w", err)
+		}
+		if err := checkpoint(WorkWaiting, "owner question posted"); err != nil {
+			return StepResult{}, fmt.Errorf("save waiting state: %w", err)
 		}
 		return StepResult{Action: "waiting", ReviewState: "not started"}, nil
 	}
@@ -127,7 +168,11 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 		if err := SaveSplitState(opts.SplitDir, tasks); err != nil {
 			return StepResult{}, err
 		}
-		res, err := SplitEpic(opts.Issue, opts.SplitDir, opts.Client)
+		splitter, ok := opts.Client.(SplitClient)
+		if !ok {
+			return StepResult{}, fmt.Errorf("epic splitting is not available for this step client")
+		}
+		res, err := SplitEpic(opts.Issue, opts.SplitDir, splitter)
 		return StepResult{Action: "epic_split", Body: strings.Join(res.Completed, "\n")}, err
 	}
 
@@ -136,10 +181,16 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 	}
 	base, candidate, previous, err := opts.Client.CommitCandidate(opts.Branch, subject(written.Stdout, opts.Title))
 	if err != nil {
+		if saveErr := checkpoint(WorkCommitting, "commit failed: "+err.Error()); saveErr != nil {
+			return StepResult{}, fmt.Errorf("commit failed (%v), save work state: %w", err, saveErr)
+		}
 		return StepResult{}, fmt.Errorf("commit candidate: %w", err)
 	}
 	if candidate == base {
 		return StepResult{Action: "none"}, nil
+	}
+	if err := checkpoint(WorkChecking, "candidate committed"); err != nil {
+		return StepResult{}, fmt.Errorf("save check state: %w", err)
 	}
 	var verified, lastVerified judge.Verified
 	repairs := 0
@@ -149,6 +200,13 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 		checked, checkErr := judge.Check(ctx, judge.Options{
 			Base: base, Candidate: candidate, Checks: opts.Checks, StrictPath: opts.StrictPaths,
 		}, opts.Client)
+		checkOutcome := "checks passed"
+		if checkErr != nil {
+			checkOutcome = "checks failed: " + checkErr.Error()
+		}
+		if err := checkpoint(WorkChecking, checkOutcome); err != nil {
+			return StepResult{}, fmt.Errorf("save check outcome: %w", err)
+		}
 		if checkErr != nil {
 			if lastVerified.Valid() {
 				if restoreErr := opts.Client.RestoreCandidate(opts.Branch, lastVerified.Candidate()); restoreErr != nil {
@@ -173,6 +231,9 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 		}
 		reviewPrompt := withTicket(opts.ReviewPrompt, ticket) + "\n\nReturn exactly one JSON object with this shape: {\"findings\":[{\"severity\":\"important|nit|pre-existing\",\"path\":\"optional\",\"line\":0,\"message\":\"required\"}]}. Use an empty findings array for a clean review. Do not return prose outside JSON.\n\nChange:\n" + diff
 		review := opts.Runner.RunReviewer(reviewPrompt)
+		if err := checkpoint(WorkReviewing, runOutcome(review)); err != nil {
+			return StepResult{}, fmt.Errorf("save review outcome: %w", err)
+		}
 		if review.ExitCode != 0 {
 			reviewState = "failed"
 			reviewReason = strings.TrimSpace(review.Stderr)
@@ -201,6 +262,9 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 			return StepResult{}, err
 		}
 		fixed := opts.Runner.RunWriter("Repair only these Important findings, preserve all protected paths, and run no skipped checks.\n" + string(repairJSON))
+		if err := checkpoint(WorkWriting, runOutcome(fixed)); err != nil {
+			return StepResult{}, fmt.Errorf("save repair outcome: %w", err)
+		}
 		if fixed.ExitCode != 0 {
 			reviewReason = fmt.Sprintf("repair failed (%d): %s", fixed.ExitCode, strings.TrimSpace(fixed.Stderr))
 			if err := opts.Client.RestoreCandidate(opts.Branch, candidate); err != nil {
@@ -241,6 +305,9 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 	}
 
 	body := reviewBody(opts.Body, reviewState, reviewReason, repairs)
+	if err := checkpoint(WorkPublishing, "candidate reviewed"); err != nil {
+		return StepResult{}, fmt.Errorf("save publish state: %w", err)
+	}
 	pubOpts := opts.Publish
 	pubOpts.Lock = lock
 	pubOpts.Branch = opts.Branch
@@ -251,9 +318,31 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 	pubOpts.Client = opts.Client
 	published, err := publish.Draft(pubOpts, verified)
 	if err != nil {
+		if saveErr := checkpoint(WorkPublishing, "publication failed: "+err.Error()); saveErr != nil {
+			return StepResult{}, fmt.Errorf("publish failed (%v), save work state: %w", err, saveErr)
+		}
 		return StepResult{Action: "publish", ReviewState: reviewState, Repairs: repairs, Body: body}, err
 	}
+	if err := checkpoint(WorkPublishing, "published"); err != nil {
+		return StepResult{}, fmt.Errorf("save published state: %w", err)
+	}
 	return StepResult{Action: "published", ReviewState: reviewState, Repairs: repairs, PRNumber: published.PRNumber, Body: body}, nil
+}
+
+func runOutcome(result runner.RunResult) string {
+	if result.OutOfTime {
+		return "budget exhausted"
+	}
+	switch result.ExitCode {
+	case 130:
+		return "interrupted by SIGINT"
+	case 143:
+		return "interrupted by SIGTERM"
+	case 0:
+		return "completed"
+	default:
+		return fmt.Sprintf("agent exited %d", result.ExitCode)
+	}
 }
 
 func withTicket(prompt string, issue StepTicket) string {

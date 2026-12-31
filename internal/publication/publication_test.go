@@ -56,6 +56,9 @@ func (f *fakeRemote) ListDraftHistory(branch string) ([]byte, error) {
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
+	if f.pages == nil {
+		return []byte("[]"), nil
+	}
 	return f.pages, nil
 }
 
@@ -252,6 +255,18 @@ func TestCrashRecoveryMatrix(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestPublishDoesNotDuplicateAfterReceiptCleanup(t *testing.T) {
+	dir := t.TempDir()
+	fr := &fakeRemote{
+		tip: shaRev1, ancestors: true, createdNum: 42,
+		pages: []byte(fmt.Sprintf(`[{"number":42,"state":"open","head":{"ref":"ticket/1","sha":%q,"repo":{"id":1}},"base":{"repo":{"id":1}}}]`, shaRev1)),
+	}
+	result, err := publishWithLock(t, PublishOptions{LockPath: filepath.Join(dir, "lock"), PendingPath: filepath.Join(dir, "pending"), Branch: "ticket/1", Title: "T", Body: "body\n", Previous: "-", Verified: makeVerified(t, fr, shaRev1), Client: fr})
+	if err != nil || result.Status != StatusAlreadyPublished || result.PRNumber != 42 || fr.pushCalls != 0 || fr.createCalls != 0 {
+		t.Fatalf("result=%+v err=%v push=%d create=%d", result, err, fr.pushCalls, fr.createCalls)
+	}
 }
 
 func TestPublishRejectsUnverifiedCandidate(t *testing.T) {

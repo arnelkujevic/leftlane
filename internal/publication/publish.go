@@ -5,7 +5,6 @@ package publication
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/arnelkujevic/leftlane/internal/judge"
 )
@@ -52,7 +51,7 @@ type PublishResult struct {
 // workers. Any ambiguous remote outcome, scope violation, deleted branch, or
 // API failure retains the pending receipt and fails closed.
 func Publish(opts PublishOptions) (PublishResult, error) {
-	if opts.LockPath == "" || !opts.Lock.held() || opts.Lock.Path() != filepath.Clean(opts.LockPath) {
+	if opts.LockPath == "" || !opts.Lock.HeldFor(opts.LockPath) {
 		return PublishResult{}, fmt.Errorf("held ticket lock required before publication")
 	}
 	if !opts.Verified.Valid() {
@@ -118,6 +117,20 @@ func Publish(opts PublishOptions) (PublishResult, error) {
 		return PublishResult{Status: StatusCreated, PRNumber: prNum}, nil
 	} else if !os.IsNotExist(err) {
 		return PublishResult{}, err
+	}
+	// A crash can happen after CreateDraft succeeds and after the pending
+	// receipt is removed but before the caller records completion. Reconcile
+	// even without a receipt before creating another draft.
+	pages, err := opts.Client.ListDraftHistory(opts.Branch)
+	if err != nil {
+		return PublishResult{}, fmt.Errorf("cannot reconcile pull requests for %s: %w", opts.Branch, err)
+	}
+	reconciled, err := ReconcileDraftHistory(pages, opts.Branch, revision)
+	if err != nil || reconciled.Outcome == ReconcileAmbiguous {
+		return PublishResult{}, fmt.Errorf("cannot reconcile pull requests for %s: %w", opts.Branch, err)
+	}
+	if reconciled.Outcome == ReconcilePublished {
+		return PublishResult{Status: StatusAlreadyPublished, PRNumber: reconciled.PRNumber}, nil
 	}
 
 	// Fresh publication: persist pending receipt BEFORE pushing.

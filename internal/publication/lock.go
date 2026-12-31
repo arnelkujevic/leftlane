@@ -16,15 +16,13 @@ import (
 // ErrLocked indicates another run holds the ticket lock.
 var ErrLocked = errors.New("locked by another run")
 
-// TicketLock holds one kernel lock for the lifetime of the owning Go process
-// or until Close. The empty lock file is a stable inode, not an ownership PID.
+// TicketLock holds a kernel flock for the owner's lifetime on a stable empty file.
 type TicketLock struct {
 	path string
 	file *os.File
 }
 
-// AcquireTicketLock takes an exclusive, nonblocking flock on path. A process
-// crash releases the lock in the kernel; callers must keep the returned handle.
+// AcquireTicketLock takes an exclusive nonblocking flock, released by the kernel on process exit.
 func AcquireTicketLock(path string) (*TicketLock, error) {
 	if path == "" {
 		return nil, fmt.Errorf("ticket lock path is required")
@@ -33,7 +31,7 @@ func AcquireTicketLock(path string) (*TicketLock, error) {
 	fd, err := syscall.Open(path, syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
-			return nil, fmt.Errorf("inspect %s and remove it only after confirming no worker owns it", path)
+			return nil, inspectMsg(path)
 		}
 		return nil, err
 	}
@@ -42,14 +40,13 @@ func AcquireTicketLock(path string) (*TicketLock, error) {
 		_ = syscall.Close(fd)
 		return nil, fmt.Errorf("open ticket lock %s", path)
 	}
+	fail := func(err error) (*TicketLock, error) { _ = file.Close(); return nil, err }
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		_ = file.Close()
-		return nil, fmt.Errorf("inspect %s and remove it only after confirming no worker owns it", path)
+		return fail(inspectMsg(path))
 	}
 	if err := file.Chmod(0o600); err != nil {
-		_ = file.Close()
-		return nil, err
+		return fail(err)
 	}
 	for {
 		err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
@@ -58,36 +55,27 @@ func AcquireTicketLock(path string) (*TicketLock, error) {
 		}
 	}
 	if err != nil {
-		_ = file.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
-			return nil, ErrLocked
+			return fail(ErrLocked)
 		}
-		return nil, err
+		return fail(err)
 	}
 	return &TicketLock{path: path, file: file}, nil
 }
 
-// Path reports the stable path this handle locks.
-func (l *TicketLock) Path() string {
-	if l == nil {
-		return ""
-	}
-	return l.path
+// HeldFor reports whether this handle still owns path.
+func (l *TicketLock) HeldFor(path string) bool {
+	return l != nil && l.file != nil && l.path == filepath.Clean(path)
 }
 
-func (l *TicketLock) held() bool { return l != nil && l.file != nil }
-
-// Close releases the flock and file descriptor. The lock file stays in place
-// so every contender locks the same inode and cannot race an unlink/recreate.
+// Close releases the flock and descriptor while preserving the inode for contenders.
 func (l *TicketLock) Close() error {
-	if !l.held() {
+	if l == nil || l.file == nil {
 		return nil
 	}
 	file := l.file
 	l.file = nil
-	unlockErr := syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
-	closeErr := file.Close()
-	return errors.Join(unlockErr, closeErr)
+	return errors.Join(syscall.Flock(int(file.Fd()), syscall.LOCK_UN), file.Close())
 }
 
 var pidRe = regexp.MustCompile(`^([1-9][0-9]{0,9})\n?$`)

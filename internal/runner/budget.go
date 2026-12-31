@@ -97,6 +97,15 @@ func (r *Runner) env() []string {
 // SpentMillis returns total elapsed agent time recorded against the shared budget.
 func (r *Runner) SpentMillis() int64 { return r.spentMs }
 
+// RestoreSpentMillis resumes the shared budget from a durable work record.
+func (r *Runner) RestoreSpentMillis(ms int64) error {
+	if ms < 0 {
+		return fmt.Errorf("spent budget cannot be negative")
+	}
+	r.spentMs = ms
+	return nil
+}
+
 // UsedUpMessage returns the standard budget exhaustion message matching upkeep.sh.
 func (r *Runner) UsedUpMessage() string {
 	return fmt.Sprintf("The time for all agents of this job (AGENT_BUDGET_SECONDS=%d) was used up", r.BudgetSeconds)
