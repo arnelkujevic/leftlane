@@ -1,7 +1,9 @@
 package acceptance
 
 import (
+	"archive/tar"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -149,10 +151,40 @@ func TestUpkeepBudgetExhaustionKeepsReceiptAndBlocksRetry(t *testing.T) {
 	if !fileExists(filepath.Join(f.project, ".git", "upkeep-wip-1.d")) || remoteBranchExists(f, "ticket/1") || fileExists(filepath.Join(f.hub, "created")) {
 		t.Fatal("budget exhaustion lost work or published an unfinished draft")
 	}
+	retained := readTarEntry(t, filepath.Join(f.project, ".git", "upkeep-wip-1.d", "untracked.tar"), "result")
+	if strings.TrimSpace(string(retained)) != "saved" {
+		t.Fatalf("budget archive lost the writer's change: result=%q", retained)
+	}
 	writers := lineCount(t, filepath.Join(f.hub, "writer-calls"))
 	out, err = shellEntryPoint(f.project).run(context.Background(), env, "upkeep", "ticket", "1")
 	if shellStatus(err) != 1 || lineCount(t, filepath.Join(f.hub, "writer-calls")) != writers || fileExists(filepath.Join(f.hub, "created")) {
 		t.Fatalf("retry after budget exhaustion started work or published: exit=%d output=%s", shellStatus(err), out)
+	}
+}
+
+func readTarEntry(t *testing.T, archivePath, name string) []byte {
+	t.Helper()
+	archive, err := os.Open(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = archive.Close() }()
+	reader := tar.NewReader(archive)
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header.Name == name {
+			data, err := io.ReadAll(reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return data
+		}
 	}
 }
 
