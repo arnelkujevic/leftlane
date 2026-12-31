@@ -13,6 +13,20 @@ import (
 )
 
 func TestStopAcceptancePinnedHooksUseInstalledCLI(t *testing.T) {
+	kit, version, store, trusted, installed := installPinnedTestCLI(t)
+	f, entry, env, old := newPinnedStopProject(t, kit, store, version, trusted)
+	runStop(t, entry, env, "pin")
+	runStop(t, entry, env, "pin")
+	if got := stopCheckCount(t, env["CHECK_LOG"]); got != 1 {
+		t.Fatalf("pinned clean checks = %d runs, want 1", got)
+	}
+
+	assertPinnedPrePushRejectsIntermediateKey(t, f, env, old)
+	assertPinnedStopFailsClosed(t, entry, env, installed, filepath.Dir(trusted))
+}
+
+func installPinnedTestCLI(t *testing.T) (string, string, string, string, string) {
+	t.Helper()
 	ctx := context.Background()
 	kit := kitBinary(t)
 	temp := t.TempDir()
@@ -43,8 +57,11 @@ func TestStopAcceptancePinnedHooksUseInstalledCLI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("install CLI package: %v\n%s", err, installedOutput)
 	}
-	installed := strings.TrimSpace(string(installedOutput))
+	return kit, version, store, trusted, strings.TrimSpace(string(installedOutput))
+}
 
+func newPinnedStopProject(t *testing.T, kit, store, version, trusted string) (*fixture, entryPoint, map[string]string, string) {
+	t.Helper()
 	f := newFixture(t, "main")
 	for _, name := range []string{"stop.sh", "limit"} {
 		source := filepath.Join(repoRoot(), "scripts", name)
@@ -61,17 +78,15 @@ exit 0
 	copyFile(t, filepath.Join(repoRoot(), ".githooks", "pre-push"), filepath.Join(f.project, ".git", "hooks", "pre-push"))
 	gitRun(t, f.project, "add", "-A")
 	gitRun(t, f.project, "commit", "-qm", "base")
-	writeFile(t, f.project, ".git/agent-cli", strings.Join([]string{kit, store, version, trusted}, "\n")+"\n", 0o600)
-
-	env := f.baseEnv(map[string]string{"CHECK_LOG": filepath.Join(f.hub, "checks")})
-	entry := shellEntryPoint(f.project)
-	runStop(t, entry, env, "pin")
-	runStop(t, entry, env, "pin")
-	if got := stopCheckCount(t, env["CHECK_LOG"]); got != 1 {
-		t.Fatalf("pinned clean checks = %d runs, want 1", got)
-	}
-
 	old := strings.TrimSpace(string(gitRun(t, f.project, "rev-parse", "HEAD")))
+	pin := strings.Join([]string{kit, store, version, trusted}, "\n") + "\n"
+	writeFile(t, f.project, ".git/agent-cli", pin, 0o600)
+	env := f.baseEnv(map[string]string{"CHECK_LOG": filepath.Join(f.hub, "checks")})
+	return f, shellEntryPoint(f.project), env, old
+}
+
+func assertPinnedPrePushRejectsIntermediateKey(t *testing.T, f *fixture, env map[string]string, old string) {
+	t.Helper()
 	token := "ghp_" + strings.Repeat("0", 20)
 	writeFile(t, f.project, "marker", token+"\n", 0o644)
 	gitRun(t, f.project, "add", "marker")
@@ -88,15 +103,18 @@ exit 0
 	if err == nil || !strings.Contains(string(output), "key in commit") {
 		t.Fatalf("pinned pre-push = %v, output %s; want intermediate-key rejection", err, output)
 	}
+}
 
+func assertPinnedStopFailsClosed(t *testing.T, entry entryPoint, env map[string]string, installed, temp string) {
+	t.Helper()
 	if err := os.Rename(installed, filepath.Join(temp, "away")); err != nil {
 		t.Fatal(err)
 	}
-	cmd := entry.command(ctx, "stop")
+	cmd := entry.command(context.Background(), "stop")
 	cmd.Dir = entry.root
 	cmd.Env = mergedEnv(os.Environ(), env)
 	cmd.Stdin = bytes.NewBufferString(`{"session_id":"pin","stop_hook_active":false}`)
-	output, err = cmd.CombinedOutput()
+	output, err := cmd.CombinedOutput()
 	if err == nil {
 		t.Fatalf("pinned stop without installed CLI succeeded: %s", output)
 	}
