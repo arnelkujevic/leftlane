@@ -85,10 +85,9 @@ exit 1
 
 func TestStopAcceptanceSearchesLongOutputPromptly(t *testing.T) {
 	_, entry, env := newStopFixture(t, `#!/bin/sh
-printf '%s' "$CHECK_OUTPUT"
+printf '%1000000s' ''
 exit 1
 `, false)
-	env["CHECK_OUTPUT"] = strings.Repeat("ordinary output\n", 65000)
 	writeFile(t, entry.root, "change.go", "package change\n", 0o644)
 
 	started := time.Now()
