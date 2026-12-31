@@ -125,3 +125,23 @@ func TestCheckAcceptanceTimingsLeaveOutputUnchangedAndAvoidProbeLeak(t *testing.
 		t.Fatalf("suite timing did not record verify: %s", suites)
 	}
 }
+
+
+func TestCheckAcceptanceRejectsPortableTemplateAndExternalReferenceViolations(t *testing.T) {
+	f, entry := newCheckAcceptanceFixture(t)
+	writeFile(t, f.project, "scripts/agent", "#!/bin/sh\nsed -i \"s/a/b/\" f\n", 0o755)
+	writeFile(t, f.project, "tests/isolation-runner", "#!/bin/sh\nsed -i \"s/a/b/\" f\n", 0o755)
+	writeFile(t, f.project, ".agents/note.md", "leftlane leak\n", 0o644)
+	writeFile(t, f.project, "AGENTS.md", "See https://example.com/tool\n", 0o644)
+	gitRun(t, f.project, "add", "-A")
+
+	output, err := entry.run(context.Background(), f.baseEnv(nil), "check")
+	if shellStatus(err) == 0 {
+		t.Fatalf("check accepted portable, template, or external-reference violations: %s", output)
+	}
+	for _, issue := range []string{"scripts/agent", "tests/isolation-runner", ".agents/note.md", "https://example.com/tool"} {
+		if !strings.Contains(string(output), issue) {
+			t.Errorf("check output omitted %q: %s", issue, output)
+		}
+	}
+}
