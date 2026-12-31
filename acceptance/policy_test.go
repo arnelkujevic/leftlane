@@ -87,7 +87,7 @@ func TestPolicyEntrypointsAndPlantedFaults(t *testing.T) {
 		copyFile(t, filepath.Join(repoRoot(), name), filepath.Join(root, name))
 	}
 	fixture := filepath.Join(t.TempDir(), "fixture")
-	build := proc.Command("go", "build", "-trimpath", "-o", fixture, "./internal/testutil/cmd/fixture")
+	build := proc.Command("go", "build", "-buildvcs=false", "-trimpath", "-o", fixture, "./internal/testutil/cmd/fixture")
 	build.Dir = repoRoot()
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build policy fixture: %v\n%s", err, out)

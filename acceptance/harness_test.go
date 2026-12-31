@@ -72,7 +72,7 @@ func runAcceptanceSuite() int {
 
 func buildAcceptanceKit(executable string) (string, []byte, error) {
 	kit := executable + ".leftlane"
-	build := proc.Command("go", "build", "-trimpath", "-o", kit, "./cmd/leftlane")
+	build := proc.Command("go", "build", "-buildvcs=false", "-trimpath", "-o", kit, "./cmd/leftlane")
 	build.Dir = repoRoot()
 	out, err := build.CombinedOutput()
 	return kit, out, err
@@ -228,7 +228,7 @@ func kitBinary(t *testing.T) string {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	kit = filepath.Join(dir, "leftlane")
-	cmd := proc.Command("go", "build", "-trimpath", "-o", kit, "./cmd/leftlane")
+	cmd := proc.Command("go", "build", "-buildvcs=false", "-trimpath", "-o", kit, "./cmd/leftlane")
 	cmd.Dir = repoRoot()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build leftlane: %v\n%s", err, out)
