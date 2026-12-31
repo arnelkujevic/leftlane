@@ -68,6 +68,14 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 	if opts.Client == nil || opts.Runner == nil {
 		return StepResult{}, fmt.Errorf("step client and runner are required")
 	}
+	if opts.Publish.LockPath == "" {
+		return StepResult{}, fmt.Errorf("ticket lock path is required")
+	}
+	lock, err := publication.AcquireTicketLock(opts.Publish.LockPath)
+	if err != nil {
+		return StepResult{}, err
+	}
+	defer func() { _ = lock.Close() }()
 	if opts.Issue > 0 && opts.SplitDir == "" && opts.GitDir != "" {
 		opts.SplitDir = splitDirectory(opts.GitDir, opts.Issue)
 	}
@@ -234,6 +242,7 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 
 	body := reviewBody(opts.Body, reviewState, reviewReason, repairs)
 	pubOpts := opts.Publish
+	pubOpts.Lock = lock
 	pubOpts.Branch = opts.Branch
 	pubOpts.Title = opts.Title
 	pubOpts.Body = body

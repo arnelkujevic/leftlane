@@ -2,6 +2,7 @@ package upkeep
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -129,10 +130,42 @@ func stepPublishOptions(t *testing.T, branch string) publication.PublishOptions 
 	t.Helper()
 	dir := t.TempDir()
 	return publication.PublishOptions{
-		LockPath: filepath.Join(dir, "lock"), GuardPath: filepath.Join(dir, "guard"),
-		PendingPath: filepath.Join(dir, "pending"), SelfPID: os.Getpid(), Branch: branch,
+		LockPath: filepath.Join(dir, "lock"), PendingPath: filepath.Join(dir, "pending"), Branch: branch,
 		Title: "ticket work", Previous: "-",
 	}
+}
+
+type lockProbeClient struct {
+	*stepClient
+	path    string
+	blocked bool
+}
+
+func (c *lockProbeClient) LoadTicket(number int) (StepTicket, error) {
+	lock, err := publication.AcquireTicketLock(c.path)
+	c.blocked = errors.Is(err, publication.ErrLocked)
+	if lock != nil {
+		_ = lock.Close()
+	}
+	return c.stepClient.LoadTicket(number)
+}
+
+func TestRunStepKeepsTicketLockThroughWriterAndReleasesItOnReturn(t *testing.T) {
+	pub := stepPublishOptions(t, "ticket/18")
+	c := &lockProbeClient{stepClient: &stepClient{issue: StepTicket{Number: 18}}, path: pub.LockPath}
+	writer := writeAgent(t, "writer", "echo 'Question: clarify the request'")
+	result, err := RunStep(context.Background(), StepOptions{
+		Job: "ticket", Issue: 18, Branch: "ticket/18", Prompt: "work",
+		Runner: stepRunner(writer, "", t.TempDir()), Client: c, Publish: pub,
+	})
+	if err != nil || result.Action != "waiting" || !c.blocked {
+		t.Fatalf("result=%+v blocked=%v err=%v", result, c.blocked, err)
+	}
+	lock, err := publication.AcquireTicketLock(pub.LockPath)
+	if err != nil {
+		t.Fatalf("RunStep did not release its lock on return: %v", err)
+	}
+	_ = lock.Close()
 }
 
 func TestRunStepRepairsRedPRWithLoadedTicketAndPublishesCheckedCandidate(t *testing.T) {
@@ -259,7 +292,7 @@ func TestRunStepResumesEpicAfterSecondChildCreateFails(t *testing.T) {
 	c := &stepClient{issue: StepTicket{Number: 20, Title: "Epic"}, failOnCreate: 2}
 	writer := writeAgent(t, "writer", "cat <<'EOF'\nTask: First\n### Done when\n- works\nTask: Second\n### Done when\n- done\nEOF")
 	state := filepath.Join(t.TempDir(), "upkeep-split-20")
-	opts := StepOptions{Job: "ticket", Issue: 20, Branch: "ticket/20", SplitDir: state, Prompt: "split epic", Runner: stepRunner(writer, "", t.TempDir()), Client: c}
+	opts := StepOptions{Job: "ticket", Issue: 20, Branch: "ticket/20", SplitDir: state, Prompt: "split epic", Runner: stepRunner(writer, "", t.TempDir()), Client: c, Publish: stepPublishOptions(t, "ticket/20")}
 	result, err := RunStep(context.Background(), opts)
 	if err == nil || result.Action != "epic_split" || c.childCreates != 1 {
 		t.Fatalf("first split result=%+v creates=%d err=%v", result, c.childCreates, err)

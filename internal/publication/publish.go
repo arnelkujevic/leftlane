@@ -5,6 +5,7 @@ package publication
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/arnelkujevic/leftlane/internal/judge"
 )
@@ -22,9 +23,8 @@ type RemoteClient interface {
 // PublishOptions configures one idempotent single-publication attempt.
 type PublishOptions struct {
 	LockPath    string
-	GuardPath   string
+	Lock        *TicketLock
 	PendingPath string
-	SelfPID     int
 	Branch      string
 	Title       string
 	Body        string
@@ -52,6 +52,9 @@ type PublishResult struct {
 // workers. Any ambiguous remote outcome, scope violation, deleted branch, or
 // API failure retains the pending receipt and fails closed.
 func Publish(opts PublishOptions) (PublishResult, error) {
+	if opts.LockPath == "" || !opts.Lock.held() || opts.Lock.Path() != filepath.Clean(opts.LockPath) {
+		return PublishResult{}, fmt.Errorf("held ticket lock required before publication")
+	}
 	if !opts.Verified.Valid() {
 		return PublishResult{}, fmt.Errorf("verified check result required before publication")
 	}
@@ -59,11 +62,6 @@ func Publish(opts PublishOptions) (PublishResult, error) {
 		return PublishResult{}, fmt.Errorf("remote client is required")
 	}
 	base, revision := opts.Verified.Base(), opts.Verified.Candidate()
-	if err := AcquireLock(opts.LockPath, opts.GuardPath, opts.SelfPID); err != nil {
-		return PublishResult{}, err
-	}
-	defer func() { _ = ReleaseLock(opts.LockPath, opts.GuardPath, opts.SelfPID) }()
-
 	// If a pending receipt exists, always reconcile before pushing or creating.
 	if raw, err := os.ReadFile(opts.PendingPath); err == nil {
 		rec, err := ParsePending(raw)
@@ -142,7 +140,7 @@ func Publish(opts PublishOptions) (PublishResult, error) {
 		SavedStrict: opts.StrictPaths,
 		Body:        opts.Body,
 	}
-	if err := WritePending(opts.PendingPath, opts.SelfPID, rec); err != nil {
+	if err := WritePending(opts.PendingPath, os.Getpid(), rec); err != nil {
 		return PublishResult{}, err
 	}
 	lease := opts.Previous
