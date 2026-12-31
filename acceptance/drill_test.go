@@ -27,6 +27,25 @@ func TestUpkeepDoesNotSendOperatorGuideToWriter(t *testing.T) {
 	}
 }
 
+func TestUpkeepWarnsBeforePublishingProtectedPermissionChanges(t *testing.T) {
+	f := newTicketFixture(t)
+	out, err := runTicket(f, `mkdir -p .claude; printf '{"permissions":{}}\n' >.claude/settings.json`)
+	if err != nil {
+		t.Fatalf("permission change exited %d: %s", shellStatus(err), out)
+	}
+	body, err := os.ReadFile(filepath.Join(f.hub, "body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const warning = "It changes what decides what passes, read this first: .claude/settings.json"
+	if !strings.Contains(string(body), warning) {
+		t.Fatalf("draft omitted protected permission warning %q: %s", warning, body)
+	}
+	if got := strings.TrimSpace(string(gitRun(t, f.remote, "show", "ticket/1:.claude/settings.json"))); got != `{"permissions":{}}` {
+		t.Fatalf("draft branch omitted permission change: %q", got)
+	}
+}
+
 func TestServerRuleStopsDirectMainPushAfterLocalHookBypass(t *testing.T) {
 	f := newFixture(t, "main")
 	f.addProjectFile(t, "base", "base\n")
