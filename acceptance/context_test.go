@@ -44,55 +44,24 @@ func TestUnrelatedRepositoryNotesDoNotChangeTicketPrompts(t *testing.T) {
 }
 
 func TestTicketPromptBudgetDetectsPlantedGrowth(t *testing.T) {
-	cases := []struct {
-		name   string
-		mutate contextMutation
-		want   string
-	}{
-		{
-			name: "unlisted repository context",
-			mutate: func(t *testing.T, f *fixture) {
-				prependToUpkeepPrompt(t, f, "README.md")
-			},
-			want: "unlisted README.md",
-		},
-		{
-			name: "long second look",
-			mutate: func(t *testing.T, f *fixture) {
-				insertIntoSecondLook(t, f, strings.Repeat("x", 500))
-			},
-			want: "remainder is",
-		},
-		{
-			name: "duplicated review instructions",
-			mutate: func(t *testing.T, f *fixture) {
-				path := filepath.Join(f.project, ".agents", "review.md")
-				data, err := os.ReadFile(path)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, append(data, data...), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			},
-			want: "repeated prompt lines",
-		},
-		{
-			name: "extra writer instruction",
-			mutate: func(t *testing.T, f *fixture) {
-				prependToUpkeepPrompt(t, f, "Read every file in docs and GUIDE.md before you start, and all the notes in it as well.")
-			},
-			want: "remainder is",
-		},
+	mutate := func(t *testing.T, f *fixture) {
+		prependToUpkeepPrompt(t, f, "README.md\nRead every file in docs and GUIDE.md before you start, and all the notes in it as well.")
+		insertIntoSecondLook(t, f, strings.Repeat("x", 500))
+		path := filepath.Join(f.project, ".agents", "review.md")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(data, data...), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			inputs, materials := runContextTicket(t, tc.mutate, false)
-			problems := contextBudgetProblems(inputs, materials)
-			if !strings.Contains(strings.Join(problems, "\n"), tc.want) {
-				t.Fatalf("planted context growth was not detected; want %q in %v", tc.want, problems)
-			}
-		})
+	inputs, materials := runContextTicket(t, mutate, false)
+	problems := strings.Join(contextBudgetProblems(inputs, materials), "\n")
+	for _, want := range []string{"unlisted README.md", "prompt 1 remainder is", "prompt 2 remainder is", "repeated prompt lines"} {
+		if !strings.Contains(problems, want) {
+			t.Fatalf("planted context growth was not detected; want %q in %s", want, problems)
+		}
 	}
 }
 
@@ -128,6 +97,8 @@ func TestGoalsExposeUnknownLiveMetrics(t *testing.T) {
 		"live_model_pass_rate\tunknown (requires controlled live trials)",
 		"real_reviewer_host_sandbox\tunknown (requires operator host probe)",
 		"upkeep-context\tok\tbounded prompts, zero duplicates, base-test replay, explicit unknown states",
+		"TestTicketPromptsContainOnlyNeededContext",
+		"sh tests/replay.test.sh && sh tests/upkeep.test.sh",
 	} {
 		if !strings.Contains(string(out), line) {
 			t.Errorf("goals output missing %q", line)
@@ -210,6 +181,27 @@ func TestContributionSectionCommandPrintsOnlyRequestedHeading(t *testing.T) {
 func runContextTicket(t *testing.T, mutate contextMutation, addNoise bool) ([]string, contextMaterials) {
 	t.Helper()
 	f := newFixture(t, "main")
+	prepareContextProject(t, f, mutate, addNoise)
+	installContextClients(t, f)
+	issue := seedContextIssue(t, f)
+	_, err := shellEntryPoint(f.project).run(context.Background(), f.baseEnv(nil), "upkeep", "ticket", "1")
+	if err != nil {
+		t.Fatalf("upkeep ticket exited %d", shellStatus(err))
+	}
+	inputs := readContextPrompts(t, f.hub)
+	materials := contextMaterials{
+		ticketInstructions: readContextMaterial(t, f.project, ".agents/ticket.md"),
+		reviewInstructions: readContextMaterial(t, f.project, ".agents/review.md"),
+		ticket:             strings.TrimSpace(strings.TrimPrefix(issue, "Fee is wrong\n")),
+		comment:            "Use whole cents",
+		finding1:           "Important: the first thing is wrong",
+		finding2:           "Important: the second thing is wrong",
+	}
+	return inputs, materials
+}
+
+func prepareContextProject(t *testing.T, f *fixture, mutate contextMutation, addNoise bool) {
+	t.Helper()
 	if err := copyTree(filepath.Join(repoRoot(), "scripts"), filepath.Join(f.project, "scripts")); err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +220,10 @@ func runContextTicket(t *testing.T, mutate contextMutation, addNoise bool) ([]st
 	if mutate != nil {
 		mutate(t, f)
 	}
+}
 
+func installContextClients(t *testing.T, f *fixture) {
+	t.Helper()
 	mockGH, err := os.ReadFile(filepath.Join(repoRoot(), "tests", "mock-gh"))
 	if err != nil {
 		t.Fatal(err)
@@ -247,6 +242,10 @@ case $n in
 esac
 `
 	writeFile(t, f.binDir, "agent", agent, 0o755)
+}
+
+func seedContextIssue(t *testing.T, f *fixture) string {
+	t.Helper()
 	if err := os.MkdirAll(filepath.Join(f.hub, "issues"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -255,14 +254,14 @@ esac
 	writeFile(t, f.hub, "issues/1.comments", `{"comments":[{"author":{"login":"me"},"body":"Use whole cents"}]}`+"\n", 0o644)
 	f.commitAndPush(t, "base")
 	gitRun(t, f.project, "remote", "set-head", "origin", "-a")
+	return issue
+}
 
-	_, err = shellEntryPoint(f.project).run(context.Background(), f.baseEnv(nil), "upkeep", "ticket", "1")
-	if err != nil {
-		t.Fatalf("upkeep ticket exited %d", shellStatus(err))
-	}
+func readContextPrompts(t *testing.T, hub string) []string {
+	t.Helper()
 	inputs := make([]string, 0, 6)
 	for index := 1; ; index++ {
-		data, err := os.ReadFile(filepath.Join(f.hub, fmt.Sprintf("input.%d", index)))
+		data, err := os.ReadFile(filepath.Join(hub, fmt.Sprintf("input.%d", index)))
 		if os.IsNotExist(err) {
 			break
 		}
@@ -274,15 +273,7 @@ esac
 	if len(inputs) != 6 {
 		t.Fatalf("upkeep sent %d agent requests, want 6", len(inputs))
 	}
-	materials := contextMaterials{
-		ticketInstructions: readContextMaterial(t, f.project, ".agents/ticket.md"),
-		reviewInstructions: readContextMaterial(t, f.project, ".agents/review.md"),
-		ticket:             strings.TrimSpace(strings.TrimPrefix(issue, "Fee is wrong\n")),
-		comment:            "Use whole cents",
-		finding1:           "Important: the first thing is wrong",
-		finding2:           "Important: the second thing is wrong",
-	}
-	return inputs, materials
+	return inputs
 }
 
 func contextBudgetProblems(inputs []string, materials contextMaterials) []string {
@@ -423,49 +414,71 @@ func checkInstructionFile(root, name string) error {
 }
 
 func referencedInstructionFiles(root, name, content string) []string {
+	cleaned := stripInstructionExamples(content)
+	var refs []string
+	for _, field := range strings.FieldsFunc(cleaned, isInstructionSeparator) {
+		ref, ok := instructionReference(field)
+		if ok && localInstructionReferenceExists(root, name, ref) {
+			refs = append(refs, "@"+ref)
+		}
+	}
+	sort.Strings(refs)
+	return refs
+}
+
+func stripInstructionExamples(content string) string {
 	var cleaned strings.Builder
 	inCode := false
 	for _, line := range strings.Split(content, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+		if isInstructionFence(line) {
 			inCode = !inCode
 			continue
 		}
 		if inCode {
 			continue
 		}
-		for {
-			start := strings.IndexByte(line, '`')
-			if start < 0 {
-				break
-			}
-			end := strings.IndexByte(line[start+1:], '`')
-			if end < 0 {
-				line = line[:start]
-				break
-			}
-			line = line[:start] + line[start+end+2:]
-		}
-		cleaned.WriteString(line)
+		cleaned.WriteString(stripInlineInstructionCode(line))
 		cleaned.WriteByte('\n')
 	}
-	var refs []string
-	for _, field := range strings.FieldsFunc(cleaned.String(), func(r rune) bool {
-		return r == ' ' || r == '\t' || r == '\n' || r == '(' || r == ')'
-	}) {
-		at := strings.IndexByte(field, '@')
-		if at != 0 {
-			continue
+	return cleaned.String()
+}
+
+func isInstructionFence(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	return strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~")
+}
+
+func stripInlineInstructionCode(line string) string {
+	for {
+		start := strings.IndexByte(line, '`')
+		if start < 0 {
+			return line
 		}
-		ref := strings.TrimLeft(field[at+1:], "@")
-		ref = strings.TrimRight(ref, ".,;:!?]")
-		if ref == "" {
-			continue
+		end := strings.IndexByte(line[start+1:], '`')
+		if end < 0 {
+			return line[:start]
 		}
-		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(ref))); err == nil && !(name == "CLAUDE.md" && ref == "AGENTS.md") {
-			refs = append(refs, "@"+ref)
-		}
+		line = line[:start] + line[start+end+2:]
 	}
-	sort.Strings(refs)
-	return refs
+}
+
+func isInstructionSeparator(r rune) bool {
+	return r == ' ' || r == '\t' || r == '\n' || r == '(' || r == ')'
+}
+
+func instructionReference(field string) (string, bool) {
+	if !strings.HasPrefix(field, "@") {
+		return "", false
+	}
+	ref := strings.TrimLeft(field[1:], "@")
+	ref = strings.TrimRight(ref, ".,;:!?")
+	return ref, ref != ""
+}
+
+func localInstructionReferenceExists(root, name, ref string) bool {
+	if name == "CLAUDE.md" && ref == "AGENTS.md" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(root, filepath.FromSlash(ref)))
+	return err == nil
 }
