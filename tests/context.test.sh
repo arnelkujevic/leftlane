@@ -148,11 +148,12 @@ n=$(($(ls "$HUB" | grep -c '^input\.') + 1))
 printf '%s' "$1" >"$HUB/input.$n"
 case $n in
 1) echo x >fee ;;
-2) printf '%s\n' '{"findings":[{"severity":"important","message":"Important: the first thing is wrong"}]}' ;;
-4) printf '%s\n' '{"findings":[{"severity":"important","message":"Important: the second thing is wrong"}]}' ;;
-6) printf '%s\n' '{"findings":[]}' ;;
+2) review '{"findings":[{"severity":"important","message":"Important: the first thing is wrong"}]}' ;;
+4) review '{"findings":[{"severity":"important","message":"Important: the second thing is wrong"}]}' ;;
+6) review '{"findings":[]}' ;;
 *) echo "$n" >>fee ;;
 esac
+review() { printf '%s\\n' "$1" | tee "$HUB/review.$n"; }
 A
 chmod +x "$tmp"/bin/*
 part=$tmp/part
@@ -172,6 +173,9 @@ project() {
 start() {
   (cd "$tmp/$1/p" && git add . && git commit -qm base && git push -q origin main && git remote set-head origin -a >/dev/null &&
     HUB=$tmp/$1/hub AGENT=$tmp/bin/agent PATH=$tmp/bin:$PATH sh scripts/upkeep.sh ticket 1) >"$tmp/$1/out" 2>&1 || { cat "$tmp/$1/out"; bad=1; }
+  if grep -q 'invalid JSON verdict' "$tmp/$1/out"; then
+    for response in "$tmp/$1/hub"/review.*; do [ ! -f "$response" ] || { echo "review response:"; cat "$response"; }; done
+  fi
 }
 # One line for each request: its bytes, the known parts in it, and the bytes of everything else
 parts() {
