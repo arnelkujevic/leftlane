@@ -30,6 +30,8 @@ func TestParseReviewVerdictRejectsUntrustedOrAmbiguousOutput(t *testing.T) {
 		{name: "unknown field", data: `{"summary":"clean","findings":[]}`},
 		{name: "duplicate findings can downgrade an important verdict", data: `{"findings":[{"severity":"important","message":"must fix"}],"findings":[]}`},
 		{name: "duplicate severity can downgrade a finding", data: `{"findings":[{"severity":"important","severity":"nit","message":"must fix"}]}`},
+		{name: "case-insensitive duplicate findings can downgrade an important verdict", data: `{"findings":[{"severity":"important","message":"must fix"}],"FINDINGS":[]}`},
+		{name: "case-insensitive duplicate severity can downgrade a finding", data: `{"findings":[{"severity":"important","SEVERITY":"nit","message":"must fix"}]}`},
 		{name: "unknown severity", data: `{"findings":[{"severity":"maybe","message":"check"}]}`},
 		{name: "empty message", data: `{"findings":[{"severity":"important","message":"  "}]}`},
 		{name: "negative line", data: `{"findings":[{"severity":"important","line":-1,"message":"check"}]}`},

@@ -72,15 +72,19 @@ func rejectDuplicateKeys(data []byte) error {
 		case '{':
 			keys := make(map[string]bool)
 			for decoder.More() {
-				key, err := decoder.Token()
+				token, err := decoder.Token()
 				if err != nil {
 					return err
 				}
-				if key, ok := key.(string); !ok || keys[key] {
-					return fmt.Errorf("duplicate or invalid object key %v", key)
-				} else {
-					keys[key] = true
+				key, ok := token.(string)
+				if !ok {
+					return fmt.Errorf("object key is not a string: %v", token)
 				}
+				key = strings.ToLower(key)
+				if keys[key] {
+					return fmt.Errorf("duplicate object key %q", key)
+				}
+				keys[key] = true
 				if err := scan(); err != nil {
 					return err
 				}
