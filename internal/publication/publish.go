@@ -5,6 +5,8 @@ package publication
 import (
 	"fmt"
 	"os"
+
+	"github.com/arnelkujevic/leftlane/internal/judge"
 )
 
 // RemoteClient abstracts remote git and GitHub calls for publication and recovery.
@@ -27,8 +29,7 @@ type PublishOptions struct {
 	Title       string
 	Body        string
 	Previous    string // "-" when branch does not yet exist
-	Base        string
-	Revision    string
+	Verified    judge.Verified
 	StrictPaths bool
 	Client      RemoteClient
 }
@@ -51,9 +52,13 @@ type PublishResult struct {
 // workers. Any ambiguous remote outcome, scope violation, deleted branch, or
 // API failure retains the pending receipt and fails closed.
 func Publish(opts PublishOptions) (PublishResult, error) {
+	if !opts.Verified.Valid() {
+		return PublishResult{}, fmt.Errorf("verified check result required before publication")
+	}
 	if opts.Client == nil {
 		return PublishResult{}, fmt.Errorf("remote client is required")
 	}
+	base, revision := opts.Verified.Base(), opts.Verified.Candidate()
 	if err := AcquireLock(opts.LockPath, opts.GuardPath, opts.SelfPID); err != nil {
 		return PublishResult{}, err
 	}
@@ -64,6 +69,9 @@ func Publish(opts PublishOptions) (PublishResult, error) {
 		rec, err := ParsePending(raw)
 		if err != nil {
 			return PublishResult{}, fmt.Errorf("invalid pending receipt %s: %w", opts.PendingPath, err)
+		}
+		if rec.Base != base || rec.Revision != revision {
+			return PublishResult{}, fmt.Errorf("pending receipt does not match verified candidate")
 		}
 		tip, err := opts.Client.RemoteTip(opts.Branch)
 		if err != nil {
@@ -116,10 +124,10 @@ func Publish(opts PublishOptions) (PublishResult, error) {
 
 	// Fresh publication: persist pending receipt BEFORE pushing.
 	if opts.StrictPaths {
-		if !IsValidSHA(opts.Base) || !opts.Client.IsAncestor(opts.Base, opts.Revision) {
-			return PublishResult{}, fmt.Errorf("cannot validate ancestor base %s for %s", opts.Base, opts.Revision)
+		if !IsValidSHA(base) || !opts.Client.IsAncestor(base, revision) {
+			return PublishResult{}, fmt.Errorf("cannot validate ancestor base %s for %s", base, revision)
 		}
-		touched, err := opts.Client.CheckProtectedPaths(opts.Base, opts.Revision)
+		touched, err := opts.Client.CheckProtectedPaths(base, revision)
 		if err != nil {
 			return PublishResult{}, err
 		}
@@ -129,8 +137,8 @@ func Publish(opts PublishOptions) (PublishResult, error) {
 	}
 	rec := PendingReceipt{
 		Previous:    opts.Previous,
-		Revision:    opts.Revision,
-		Base:        opts.Base,
+		Revision:    revision,
+		Base:        base,
 		SavedStrict: opts.StrictPaths,
 		Body:        opts.Body,
 	}
@@ -141,7 +149,7 @@ func Publish(opts PublishOptions) (PublishResult, error) {
 	if lease == "-" {
 		lease = ""
 	}
-	if err := opts.Client.PushBranch(opts.Branch, lease, opts.Revision); err != nil {
+	if err := opts.Client.PushBranch(opts.Branch, lease, revision); err != nil {
 		// Retain pending receipt because the push may have reached origin before failing.
 		return PublishResult{}, err
 	}
