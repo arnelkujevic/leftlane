@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/arnelkujevic/leftlane/internal/judge"
+	"github.com/arnelkujevic/leftlane/internal/proc"
 	"github.com/arnelkujevic/leftlane/internal/publication"
 	"github.com/arnelkujevic/leftlane/internal/publish"
 	"github.com/arnelkujevic/leftlane/internal/runner"
@@ -348,7 +349,7 @@ func (r *ticketRemote) baseRef() (string, error) {
 }
 
 func gitHasStagedChanges(dir string) (bool, error) {
-	cmd := exec.Command("git", "diff", "--cached", "--quiet")
+	cmd := proc.Command("git", "diff", "--cached", "--quiet")
 	cmd.Dir = dir
 	err := cmd.Run()
 	if err == nil {

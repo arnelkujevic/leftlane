@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/arnelkujevic/leftlane/internal/proc"
 	"github.com/arnelkujevic/leftlane/internal/publication"
 	"github.com/arnelkujevic/leftlane/internal/ticket"
 )
@@ -146,7 +147,7 @@ func (*ticketRemote) ListDraftHistory(string) ([]byte, error) {
 }
 
 func (c *ticketRemote) IsAncestor(base, revision string) bool {
-	cmd := exec.Command("git", "merge-base", "--is-ancestor", base, revision)
+	cmd := proc.Command("git", "merge-base", "--is-ancestor", base, revision)
 	cmd.Dir = c.repo
 	return cmd.Run() == nil
 }
