@@ -114,15 +114,18 @@ func assertPinnedStopFailsClosed(t *testing.T, entry entryPoint, env map[string]
 	cmd.Dir = entry.root
 	cmd.Env = mergedEnv(os.Environ(), env)
 	cmd.Stdin = bytes.NewBufferString(`{"session_id":"pin","stop_hook_active":false}`)
-	output, err := cmd.CombinedOutput()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
 	if err == nil {
-		t.Fatalf("pinned stop without installed CLI succeeded: %s", output)
+		t.Fatalf("pinned stop without installed CLI succeeded: %s", stdout.String())
 	}
 	var reply stopReply
-	if err := json.Unmarshal(output, &reply); err != nil {
-		t.Fatalf("pinned stop returned invalid JSON: %v\n%s", err, output)
+	if err := json.Unmarshal(stdout.Bytes(), &reply); err != nil {
+		t.Fatalf("pinned stop returned invalid JSON: %v; stderr: %s", err, stderr.String())
 	}
 	if reply.Decision != "block" || !strings.Contains(reply.Reason, "agent-cli") {
-		t.Fatalf("pinned stop without CLI = %+v, want fail-closed block", reply)
+		t.Fatalf("pinned stop without CLI = %+v, stderr %s; want fail-closed block", reply, stderr.String())
 	}
 }
