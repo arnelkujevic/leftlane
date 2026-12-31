@@ -14,6 +14,17 @@ import (
 	"github.com/arnelkujevic/leftlane/internal/proc"
 )
 
+func TestUpkeepRunsWithoutHistoryOrAgent(t *testing.T) {
+	f := newTicketFixture(t)
+	out, err := shellEntryPoint(f.project).run(context.Background(), f.baseEnv(nil), "upkeep", "runs")
+	if err != nil || !strings.Contains(string(out), "0 runs") {
+		t.Fatalf("empty run history was not reported: exit=%d output=%s", shellStatus(err), out)
+	}
+	if lineCount(t, filepath.Join(f.hub, "writer-calls")) != 0 {
+		t.Fatal("reading empty run history started the writer")
+	}
+}
+
 func TestUpkeepDoesNotPublishWhenChecksAreSkippedOrFail(t *testing.T) {
 	f := newTicketFixture(t)
 	out, err := runTicket(f, `echo bad >check.fail; echo Done`)
@@ -26,13 +37,86 @@ func TestUpkeepDoesNotPublishWhenChecksAreSkippedOrFail(t *testing.T) {
 }
 
 func TestUpkeepDoesNotPublishSecretNamedFiles(t *testing.T) {
+	for _, path := range []string{".env", "secret.pem", "config.env", "secrets.json", "SECRET.PEM"} {
+		t.Run(path, func(t *testing.T) {
+			f := newTicketFixture(t)
+			out, err := runTicket(f, "printf key >"+path)
+			if shellStatus(err) != 1 || !strings.Contains(string(out), "refused secret-named file: "+path) {
+				t.Fatalf("secret path exited %d: %s", shellStatus(err), out)
+			}
+			if remoteBranchExists(f, "ticket/1") || fileExists(filepath.Join(f.hub, "created")) {
+				t.Fatal("secret-named file reached publication")
+			}
+		})
+	}
+}
+
+func TestUpkeepAllowsExampleSecretNames(t *testing.T) {
 	f := newTicketFixture(t)
-	out, err := runTicket(f, `printf key >.env`)
-	if shellStatus(err) != 1 || !strings.Contains(string(out), "refused secret-named file: .env") {
-		t.Fatalf("secret path exited %d: %s", shellStatus(err), out)
+	out, err := runTicket(f, `printf 'KEY=example\n' >.env.example; printf 'KEY=example\n' >sample.env; echo Done`)
+	if err != nil {
+		t.Fatalf("example secret paths were refused: exit=%d output=%s", shellStatus(err), out)
+	}
+	for _, path := range []string{".env.example", "sample.env"} {
+		if got := strings.TrimSpace(string(gitRun(t, f.remote, "show", "ticket/1:"+path))); got != "KEY=example" {
+			t.Fatalf("allowed example path %s missing from draft: %q", path, got)
+		}
+	}
+}
+
+func TestUpkeepAllowsDeletingPreviouslyCommittedSecretName(t *testing.T) {
+	f := newTicketFixture(t)
+	writeFile(t, f.project, "old.pem", "old key\n", 0o644)
+	gitRun(t, f.project, "add", "old.pem")
+	gitRun(t, f.project, "commit", "-m", "add old key")
+	gitRun(t, f.project, "push", "origin", "main")
+	out, err := runTicket(f, `git rm -q old.pem`)
+	if err != nil {
+		t.Fatalf("deleting a previously committed key name was refused: exit=%d output=%s", shellStatus(err), out)
+	}
+	if strings.Contains(string(gitRun(t, f.remote, "ls-tree", "--name-only", "ticket/1")), "old.pem") {
+		t.Fatal("deleted secret-named file remained in the draft branch")
+	}
+}
+
+func TestUpkeepCleanupDoesNotStartWhenDefaultBranchCheckIsRed(t *testing.T) {
+	f := newTicketFixture(t)
+	writeFile(t, f.hub, "main-check", "failure", 0o644)
+	out, err := shellEntryPoint(f.project).run(context.Background(), f.baseEnv(map[string]string{
+		"DO": `echo should-not-run >result`,
+	}), "upkeep", "cleanup")
+	if shellStatus(err) != 1 {
+		t.Fatalf("red default check exited %d: %s", shellStatus(err), out)
+	}
+	if lineCount(t, filepath.Join(f.hub, "writer-calls")) != 0 || remoteBranchExists(f, "ticket/1") || fileExists(filepath.Join(f.hub, "created")) {
+		t.Fatal("red default check started a writer or published a draft")
+	}
+}
+
+func TestUpkeepArchivesFailedWriterOutput(t *testing.T) {
+	f := newTicketFixture(t)
+	out, err := runTicket(f, `echo writer-failure >&2; exit 7`)
+	if shellStatus(err) != 1 || remoteBranchExists(f, "ticket/1") || fileExists(filepath.Join(f.hub, "created")) {
+		t.Fatalf("failed writer reached publication: exit=%d output=%s", shellStatus(err), out)
+	}
+	archived, readErr := os.ReadFile(filepath.Join(f.project, ".git", "upkeep-last", "err"))
+	if readErr != nil || !strings.Contains(string(archived), "writer-failure") {
+		t.Fatalf("failed writer output was not archived: %q err=%v", archived, readErr)
+	}
+}
+
+func TestUpkeepRefusesProtectedWriterChangesInStrictMode(t *testing.T) {
+	f := newTicketFixture(t)
+	writeFile(t, f.hub, "issues/1", "Ticket one\nChange it\n\n### Do not touch\n- `scripts/check.sh`\n", 0o644)
+	out, err := shellEntryPoint(f.project).run(context.Background(), f.baseEnv(map[string]string{
+		"DO":           `printf '#!/bin/sh\ntrue\n' >scripts/check.sh`,
+		"STRICT_PATHS": "1",
+	}), "upkeep", "ticket", "1")
+	if err == nil {
+		t.Fatalf("strict path change passed: %s", out)
 	}
 	if remoteBranchExists(f, "ticket/1") || fileExists(filepath.Join(f.hub, "created")) {
-		t.Fatal("secret-named file reached publication")
+		t.Fatal("protected writer change reached publication")
 	}
 }
 
@@ -40,6 +124,15 @@ func TestUpkeepDoesNotOpenTwoPullRequestsForOneTicket(t *testing.T) {
 	f := newTicketFixture(t)
 	if out, err := runTicket(f, `echo first >result; echo Done`); err != nil {
 		t.Fatalf("first ticket run exited %d: %s", shellStatus(err), out)
+	}
+	if got := strings.TrimSpace(string(gitRun(t, f.remote, "show", "ticket/1:result"))); got != "first" {
+		t.Fatalf("draft branch is missing writer output: %q", got)
+	}
+	if got := strings.TrimSpace(string(gitRun(t, f.remote, "log", "-1", "--format=%s", "ticket/1"))); got != "Ticket one" {
+		t.Fatalf("draft commit subject did not come from ticket title: %q", got)
+	}
+	if status := strings.TrimSpace(string(gitRun(t, f.project, "status", "--porcelain"))); status != "" {
+		t.Fatalf("upkeep changed the operator checkout: %q", status)
 	}
 	out, err := runTicket(f, `echo second >other; echo Done`)
 	if shellStatus(err) != 1 || !strings.Contains(string(out), "#1: already has an open pull request") {
@@ -84,6 +177,9 @@ func TestUpkeepRecoversInterruptedWriterWork(t *testing.T) {
 	if err != nil || !strings.Contains(string(state), "stage=interrupted") {
 		t.Fatalf("interrupted work was not recorded: %q err=%v", state, err)
 	}
+	if strings.Contains(string(state), "saved") || fileExists(filepath.Join(f.project, ".git", "upkeep-work-1")) {
+		t.Fatal("recovery receipt exposed work contents or left a working copy behind")
+	}
 	if fileExists(filepath.Join(f.hub, "created")) {
 		t.Fatal("interrupted work was published")
 	}
@@ -96,6 +192,9 @@ func TestUpkeepRecoversInterruptedWriterWork(t *testing.T) {
 	}
 	if got := string(gitRun(t, f.remote, "show", "ticket/1:after.txt")); strings.TrimSpace(got) != "resumed" {
 		t.Fatalf("resumed writer change missing: %q", got)
+	}
+	if fileExists(filepath.Join(f.project, ".git", "upkeep-wip-1")) || fileExists(filepath.Join(f.project, ".git", "upkeep-wip-1.d")) {
+		t.Fatal("recovered work left recovery state behind")
 	}
 }
 
@@ -197,7 +296,7 @@ const upkeepGH = `#!/bin/sh
 echo "$*" >>"$GH_LOG"
 case "$1 $2" in
   "api user") echo me ;;
-  "api repos/{owner}/{repo}/commits/"*"/check-runs?check_name=check") echo '{"check_runs":[{"conclusion":"SUCCESS"}]}' ;;
+  "api repos/"*check-runs*) cat "$HUB/main-check" 2>/dev/null || echo success ;;
   "api repos/{owner}/{repo}/issues/"*) echo '0 0' ;;
   "issue view")
     issue=$3
