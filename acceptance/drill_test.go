@@ -1,0 +1,58 @@
+package acceptance
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/arnelkujevic/leftlane/internal/proc"
+)
+
+func TestUpkeepDoesNotSendOperatorGuideToWriter(t *testing.T) {
+	f := newTicketFixture(t)
+	if out, err := runTicket(f, `echo Done`); err != nil {
+		t.Fatalf("ticket run exited %d: %s", shellStatus(err), out)
+	}
+	prompt, err := os.ReadFile(filepath.Join(f.hub, "prompt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guide, err := os.ReadFile(filepath.Join(repoRoot(), "docs", "operate.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(prompt), "OPERATE.md") || strings.Contains(string(prompt), string(guide)) {
+		t.Fatal("operator guide was sent to the writer")
+	}
+}
+
+func TestServerRuleStopsDirectMainPushAfterLocalHookBypass(t *testing.T) {
+	f := newFixture(t, "main")
+	f.addProjectFile(t, "base", "base\n")
+	f.commitAndPush(t, "base")
+	gitRun(t, f.project, "checkout", "-qb", "work")
+	f.addProjectFile(t, "first", "unreviewed one\n")
+	gitRun(t, f.project, "add", "first")
+	gitRun(t, f.project, "commit", "-qm", "first unreviewed change")
+	gitRun(t, f.project, "push", "--no-verify", "origin", "HEAD:main")
+
+	before := strings.TrimSpace(string(gitRun(t, f.project, "--git-dir", f.remote, "rev-parse", "refs/heads/main")))
+	writeFile(t, f.remote, "hooks/update", "#!/bin/sh\n[ \"$1\" != refs/heads/main ] || { echo 'main: only through a pull request' >&2; exit 1; }\n", 0o755)
+	if err := os.Chmod(filepath.Join(f.remote, "hooks", "update"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.addProjectFile(t, "second", "unreviewed two\n")
+	gitRun(t, f.project, "add", "second")
+	gitRun(t, f.project, "commit", "-qm", "second unreviewed change")
+	cmd := proc.Command("git", "push", "--no-verify", "origin", "HEAD:main")
+	cmd.Dir = f.project
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "remote rejected") {
+		t.Fatalf("server rule did not stop direct push: exit=%d output=%s", shellStatus(err), out)
+	}
+	after := strings.TrimSpace(string(gitRun(t, f.project, "--git-dir", f.remote, "rev-parse", "refs/heads/main")))
+	if after != before {
+		t.Fatalf("server rule changed main from %s to %s", before, after)
+	}
+}
