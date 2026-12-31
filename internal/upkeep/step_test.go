@@ -317,7 +317,7 @@ func TestRunStepResumesAtSavedCheckWithoutRerunningWriter(t *testing.T) {
 
 	writerMarker := filepath.Join(t.TempDir(), "writer-called")
 	writer := writeAgent(t, "writer", "printf called > '"+writerMarker+"'")
-	reviewer := writeAgent(t, "reviewer", "printf '%s' '{\\"findings\\":[]}'")
+	reviewer := writeAgent(t, "reviewer", "printf '%s' '{\"findings\":[]}'")
 	client := &stepClient{
 		issue: StepTicket{Number: 42, Title: "Resume ticket"},
 		base: base, candidates: []string{candidate}, previous: "-", createdPR: 93,
