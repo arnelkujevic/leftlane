@@ -262,17 +262,17 @@ func runStepWriter(opts StepOptions, ticket StepTicket, checkpoint stepCheckpoin
 		return "", StepResult{Action: "waiting", ReviewState: "not started"}, true, nil
 	}
 	if opts.Job == "ticket" && strings.Contains(written.Stdout, "Task:") {
-		result, err := splitWrittenEpic(opts)
+		result, err := splitWrittenEpic(opts, written.Stdout)
 		return "", result, true, err
 	}
 	return written.Stdout, StepResult{}, false, nil
 }
 
-func splitWrittenEpic(opts StepOptions) (StepResult, error) {
+func splitWrittenEpic(opts StepOptions, answer string) (StepResult, error) {
 	if opts.Issue <= 0 || opts.SplitDir == "" {
 		return StepResult{}, fmt.Errorf("issue and split directory are required to split an epic")
 	}
-	tasks, err := ParseTasks(opts.Runner.LastWriterOutput())
+	tasks, err := ParseTasks(answer)
 	if err != nil {
 		return StepResult{}, err
 	}
