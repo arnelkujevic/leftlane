@@ -201,6 +201,7 @@ func (e entryPoint) command(ctx context.Context, name string, args ...string) *e
 	paths := map[string]string{
 		"upkeep": "scripts/upkeep.sh",
 		"land":   "scripts/land.sh",
+		"stop":   "scripts/stop.sh",
 		"verify": "verify.sh",
 		"try":    "scripts/try.sh",
 		"limit":  "scripts/limit",
