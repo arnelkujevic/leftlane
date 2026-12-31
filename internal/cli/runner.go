@@ -70,9 +70,11 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 				findings = append(findings, finding)
 			}
 		}
-		if err := json.NewEncoder(stdout).Encode(findings); err != nil {
-			writeReviewFailure(stderr, err)
-			return 1
+		if formatted := runner.FormatImportantFindings(findings); formatted != "" {
+			if _, err := io.WriteString(stdout, formatted+"\n"); err != nil {
+				writeReviewFailure(stderr, err)
+				return 1
+			}
 		}
 		return 0
 	case "review-verdict":

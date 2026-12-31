@@ -40,3 +40,17 @@ func TestParseReviewVerdictRejectsUntrustedOrAmbiguousOutput(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatImportantFindingsKeepsUniqueImportantText(t *testing.T) {
+	findings := []ReviewFinding{
+		{Severity: "important", Path: "fee.sh", Line: 12, Message: "  rounds down\nFails on 1.5  "},
+		{Severity: "important", Path: "fee.sh", Line: 12, Message: "rounds down\nFails on 1.5"},
+		{Severity: "nit", Path: "fee.sh", Line: 40, Message: "minor style note"},
+		{Severity: "important", Path: "fee.sh", Line: 20, Message: "crashes\nExits 1"},
+		{Severity: "important", Path: "fee.sh", Line: 12, Message: "negative input crashes"},
+	}
+	want := "fee.sh:12: rounds down\nFails on 1.5\n\nfee.sh:20: crashes\nExits 1\n\nfee.sh:12: negative input crashes"
+	if got := FormatImportantFindings(findings); got != want {
+		t.Fatalf("formatted findings = %q, want %q", got, want)
+	}
+}
