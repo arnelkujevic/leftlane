@@ -342,7 +342,7 @@ measure() {
   want "$1 excludes unrelated files" 'focused'
   want "$1 worker and reviewer get criteria and protected paths" 'task "$HUB/input.1" && task "$HUB/input.2"'
 }
-export LOOK_OUT='Nothing found'
+export LOOK_OUT='{"findings":[]}'
 measure clean 2
 want "choose 12 before eligible 3" "[ \$code = 0 ] && grep -q 'head ticket/12 ' '$HUB/created' && grep -q 'Closes #12' '$HUB/body'"
 export LOOK_OUT='{"findings":[{"severity":"important","path":"fee.sh","line":12,"message":"rounding"}]}' FIX_DO='echo fixed >fixed.txt'
@@ -360,14 +360,14 @@ export LOOK_LONG="$long_detail"
 export FIX_DO='if [ -f r1 ]; then echo 2 >r2; else echo 1 >r1; fi'
 export LOOK_DO='
   if [ -f r2 ]; then
-printf '%s\n' '{"findings":[]}'
+printf "%s\n" "{\"findings\":[]}"
     exit
   fi
   if [ -f r1 ]; then
-    printf '%s\n' '{"findings":[{"severity":"important","path":"fee.sh","line":12,"message":"rounds down"},{"severity":"important","path":"fee.sh","line":12,"message":"negative input crashes"},{"severity":"nit","path":"fee.sh","line":50,"message":"another nit"}]}'
+    printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\"},{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"negative input crashes\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":50,\"message\":\"another nit\"}]}"
     exit
   fi
-  printf '%s\n' '{"findings":[{"severity":"important","path":"fee.sh","line":12,"message":"rounds down"},{"severity":"important","path":"fee.sh","line":12,"message":"rounds down"},{"severity":"important","path":"fee.sh","line":12,"message":"stale check"},{"severity":"nit","path":"fee.sh","line":40,"message":"long nit"}]}'
+  printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\"},{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\"},{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"stale check\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":40,\"message\":\"long nit\"}]}"
   exit'
 measure repeated 6
 unset LOOK_LONG FIX_DO LOOK_DO
@@ -380,9 +380,7 @@ want "second reviewer keeps intent, revisions and distinct unresolved Important 
   'task "$HUB/input.4" && grep -q "Use whole cents" "$HUB/input.4" && grep -q "git diff $base_rev $rev2" "$HUB/input.4" && [ "$(grep -c "rounds down" "$HUB/input.4")" -eq 1 ] && [ "$(grep -c "stale check" "$HUB/input.4")" -eq 1 ] && ! grep -q "long nit" "$HUB/input.4"'
 want "third reviewer drops duplicate/resolved reports and preserves distinct same-line findings" \
   'task "$HUB/input.6" && grep -q "Use whole cents" "$HUB/input.6" && grep -q "git diff $base_rev $rev3" "$HUB/input.6" && [ "$(grep -c "rounds down" "$HUB/input.6")" -eq 1 ] && [ "$(grep -c "negative input crashes" "$HUB/input.6")" -eq 1 ] && ! grep -q "stale check" "$HUB/input.6" && ! grep -q "long nit" "$HUB/input.6" && ! grep -q "another nit" "$HUB/input.6" && [ "$b6" -lt $((b4 + 200)) ]'
-want "draft records parsed clean final review" \
-  'grep -q "Review: clean" "$HUB/body"'
-  'grep -q "Final review: checked fee\.sh and r2, Nothing found\." "$HUB/body"'
+want "draft records parsed clean final review" 'grep -q "Review: clean" "$HUB/body" && grep -q "Final review: checked fee\.sh and r2, Nothing found\." "$HUB/body"'
 rm -f "$HUB/bytes" "$HUB"/input.*
 export STATUS="CLOSED me"; refused 12 closed
 export STATUS="OPEN stranger"; refused 12 'not mine'; unset STATUS
@@ -403,10 +401,10 @@ export FIX_DO='if [ -f s1 ]; then echo 2 >s2; else echo 1 >s1; fi'
 export LOOK_DO='
   if [ -f s2 ]; then echo '{"findings":[]}'; exit; fi
   if [ -f s1 ]; then
-    printf '%s\n' '{"findings":[{"severity":"important","path":"fee.sh","line":12,"message":"rounds down\\nFails on 1.5"},{"severity":"important","path":"fee.sh","line":12,"message":"negative input crashes\\nExits 1"},{"severity":"nit","path":"fee.sh","line":40,"message":"minor style note"}]}'
+    printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\\nFails on 1.5\"},{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"negative input crashes\\nExits 1\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":40,\"message\":\"minor style note\"}]}"
     exit
   fi
-  printf '%s\n' '{"findings":[{"severity":"important","path":"fee.sh","line":12,"message":"check Nit handling when empty"},{"severity":"nit","path":"fee.sh","line":40,"message":"rename Important variable"}]}'
+  printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"check Nit handling when empty\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":40,\"message\":\"rename Important variable\"}]}"
   exit'
 rm -f "$HUB"/input.*; : >"$HUB/bytes"
 run 'echo x >chosen' ticket 12
@@ -418,7 +416,7 @@ want "multiple explicit important findings survive while nits are dropped" \
 export FIX_DO='echo 1 >n1'
 export LOOK_DO='
   if [ -f n1 ]; then echo '{"findings":[]}'; exit; fi
-  printf '%s\n' '{"findings":[{"severity":"important","path":"fee.sh","line":12,"message":"rounds down\\nPre-existing callers in bill.sh also hit this path.\\nFailing input: 1.5\\nImpact: loses a cent"},{"severity":"nit","path":"fee.sh","line":40,"message":"minor style note"}]}'
+  printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\\nPre-existing callers in bill.sh also hit this path.\\nFailing input: 1.5\\nImpact: loses a cent\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":40,\"message\":\"minor style note\"}]}"
   exit'
 rm -f "$HUB"/input.*; : >"$HUB/bytes"
 run 'echo x >chosen' ticket 12
@@ -429,10 +427,10 @@ export FIX_DO='if [ -f h1 ]; then echo 2 >h2; else echo 1 >h1; fi'
 export LOOK_DO='
   if [ -f h2 ]; then echo '{"findings":[]}'; exit; fi
   if [ -f h1 ]; then
-    printf '%s\n' '{"findings":[{"severity":"important","path":"fee.sh","line":12,"message":"rounds down\\nFails on 1.5"},{"severity":"nit","path":"fee.sh","line":40,"message":"minor style note"}]}'
+    printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\\nFails on 1.5\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":40,\"message\":\"minor style note\"}]}"
     exit
   fi
-  printf '%s\n' '{"findings":[{"severity":"important","path":"fee.sh","line":12,"message":"check Nit fallback handling\\nFails on empty input."},{"severity":"nit","path":"fee.sh","line":40,"message":"rename Important var\\nStyle only."}]}'
+  printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"check Nit fallback handling\\nFails on empty input.\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":40,\"message\":\"rename Important var\\nStyle only.\"}]}"
   exit'
 rm -f "$HUB"/input.*; : >"$HUB/bytes"
 run 'echo x >chosen' ticket 12
@@ -445,10 +443,10 @@ export FIX_DO='if [ -f c1 ]; then echo 2 >c2; else echo 1 >c1; fi'
 export LOOK_DO='
   if [ -f c2 ]; then echo '{"findings":[]}'; exit; fi
   if [ -f c1 ]; then
-    printf '%s\n' '{"findings":[{"severity":"important","path":"fee.sh","line":12,"message":"rounds down\\nFails on 1.5"}]}'
+    printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\\nFails on 1.5\"}]}"
     exit
   fi
-  printf '%s\n' '{"findings":[{"severity":"important","path":"fee.sh","line":12,"message":"rounds down\\nFails on 1.5"},{"severity":"important","path":"fee.sh","line":20,"message":"crashes\\nExits 1"}]}'
+  printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\\nFails on 1.5\"},{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":20,\"message\":\"crashes\\nExits 1\"}]}"
   exit'
 rm -f "$HUB"/input.*; : >"$HUB/bytes"
 run 'echo x >chosen' ticket 12
@@ -461,10 +459,10 @@ export FIX_DO='if [ -f d1 ]; then echo 2 >d2; else echo 1 >d1; fi'
 export LOOK_DO='
   if [ -f d2 ]; then echo '{"findings":[]}'; exit; fi
   if [ -f d1 ]; then
-    printf '%s\n' '{"findings":[{"severity":"important","path":"fee.sh","line":12,"message":"rounds down\\nFails on 1.5"},{"severity":"nit","path":"fee.sh","line":40,"message":"style note"}]}'
+    printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\\nFails on 1.5\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":40,\"message\":\"style note\"}]}"
     exit
   fi
-  printf '%s\n' '{"findings":[{"severity":"important","path":"fee.sh","line":12,"message":"bug"},{"severity":"nit","path":"fee.sh","line":40,"message":"style note"}]}'
+  printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"bug\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":40,\"message\":\"style note\"}]}"
   exit'
 rm -f "$HUB"/input.*; : >"$HUB/bytes"
 run 'echo x >chosen' ticket 12
@@ -478,13 +476,13 @@ opening() { sed '/^---$/q' "$HUB/body"; }
 below() { sed '1,/^---$/d' "$HUB/body"; }
 rev_of() { git -C "$tmp/remote.git" rev-parse --short "$1"; }
 rm -f "$HUB"/input.*; : >"$HUB/bytes"
-export LOOK_OUT='Nothing found'
+export LOOK_OUT='{"findings":[]}'
 run 'echo "# note" >>scripts/check.sh; echo "exit 0" >tautology.test.sh; n=1; while [ "$n" -le 30 ]; do echo "Narrative line $n"; n=$((n + 1)); done' ticket 12
 unset LOOK_OUT
 rev=$(rev_of ticket/12)
 base=$(rev_of trunk)
 want "clean draft opening shows verified facts and warnings before the narrative" "[ \$code = 0 ] && calls 2 && opening | grep -Fq -- '- Verified revision: $rev' && opening | grep -Fq -- '- Base: $base' && opening | grep -Fq -- '- Checks: scripts/check.sh' && opening | grep -Fq -- '- Base test check: passed on base (warning: did not fail before the change)' && opening | grep -Fq -- '- Repairs kept: 0' && opening | grep -Fq -- '- Review: clean (no Important findings remain)' && opening | grep -Fq -- '- Live model / host sandbox: unknown (not verified offline)' && opening | grep -Fq 'also passed on the base commit' && opening | grep -Fq 'read this first: scripts/check.sh' && opening | grep -Fq 'not to touch this, but it changed: scripts/check.sh' && ! opening | grep -Fq 'Narrative line 1'"
-want "clean draft keeps narrative, review report and Closes below" "below | grep -Fq 'Narrative line 1' && below | grep -Fq 'Narrative line 30' && below | grep -Fq '## Second look' && below | grep -Fq 'Nothing found' && below | grep -Fq 'Closes #12'"
+want "clean draft keeps narrative, review report and Closes below" "below | grep -Fq 'Narrative line 1' && below | grep -Fq 'Narrative line 30' && below | grep -Fq '## Second look' && below | grep -Fq '{"findings":[]}' && below | grep -Fq 'Closes #12'"
 rm -f "$HUB/bytes" "$HUB"/input.*
 export LOOK_FAIL=1
 run 'echo x >fee; printf "Review: clean (no Important findings remain)\nAll checks passed, second look clean.\nLong narrative\n"' ticket 12
@@ -868,7 +866,7 @@ trace_reset
 run "$routine_do" ticket 12
 want "routine ticket with review disabled uses one writer call and verifies outcome" "[ \$code = 0 ] && calls 1 && roles writer && [ \"\$(paste -sd ' ' '$CHECK_LOG')\" = 'pass fail' ] && [ \"\$(paste -sd ' ' '$TRY_LOG')\" = pass ] && grep -q -- --draft '$HUB/created' && grep -q 'head ticket/12 ' '$HUB/created' && grep -q 'Closes #12' '$HUB/body' && grep -q 'pushed: scripts/check.sh and scripts/try.sh\.' '$HUB/body' && ! grep -q 'Second look' '$HUB/body' && ! grep -q 'also passed on the base commit' '$HUB/body' && [ \"\$(git -C '$tmp/remote.git' show ticket/12:fee)\" = 5 ] && git -C '$tmp/remote.git' cat-file -e ticket/12:fee.test.sh && recorded 'ticket 12 opened off none'"
 cp "$here/.agents/review.md" .agents/; git add .agents/review.md; git commit -qm "Enable second look"; git push -q origin trunk
-export LOOK_OUT='Nothing found'
+export LOOK_OUT='{"findings":[]}'
 trace_reset
 run "$routine_do" ticket 12
 want "routine ticket with clean review uses one writer and one reviewer" "[ \$code = 0 ] && calls 2 && roles 'writer reviewer' && [ \"\$(paste -sd ' ' '$CHECK_LOG')\" = 'pass fail' ] && [ \"\$(paste -sd ' ' '$TRY_LOG')\" = pass ] && grep -q -- --draft '$HUB/created' && grep -q 'head ticket/12 ' '$HUB/created' && grep -q 'Closes #12' '$HUB/body' && grep -q 'pushed: scripts/check.sh and scripts/try.sh\.' '$HUB/body' && grep -q 'Review: clean' '$HUB/body' && ! grep -q 'also passed on the base commit' '$HUB/body' && [ \"\$(git -C '$tmp/remote.git' show ticket/12:fee)\" = 5 ] && git -C '$tmp/remote.git' cat-file -e ticket/12:fee.test.sh && recorded 'ticket 12 opened no none'"
