@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -394,5 +395,100 @@ func TestStopAcceptanceLimitExitCodesAndDeadline(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed >= 5*time.Second {
 		t.Fatalf("limit timeout took %s, want under 5 seconds", elapsed)
+	}
+}
+
+
+func TestStopAcceptanceGreenTryShowsOutput(t *testing.T) {
+	_, entry, env := newStopFixture(t, `#!/bin/sh
+printf 'check passed\n'
+exit 0
+`, true)
+	writeFile(t, entry.root, "scripts/try.sh", `#!/bin/sh
+printf 'try passed\n'
+exit 0
+`, 0o755)
+
+	reply := runStop(t, entry, env, "one")
+	if !strings.Contains(reply.SystemMessage, "try passed") {
+		t.Fatalf("green try reply = %+v, want the try output", reply)
+	}
+}
+
+func TestStopAcceptancePreservesFailureMarkersAcrossLongOutputs(t *testing.T) {
+	cases := []struct {
+		name   string
+		output string
+		want   []string
+	}{
+		{
+			name:   "node test cross marker",
+			output: strings.Repeat("before noise\n", 1200) + "✖ node_test_failure\n" + strings.Repeat("after noise\n", 1200) + "node final diagnostic\n",
+			want:   []string{"✖ node_test_failure", "omitted", "node final diagnostic"},
+		},
+		{
+			name:   "single long line",
+			output: "FAIL: single_line_assertion " + strings.Repeat("x", 12000) + " single_line_end",
+			want:   []string{"FAIL: single_line_assertion", "omitted", "single_line_end"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, entry, env := newStopFixture(t, `#!/bin/sh
+printf '%s' "$CHECK_OUTPUT"
+exit 1
+`, false)
+			env["CHECK_OUTPUT"] = tc.output
+			writeFile(t, entry.root, "change.go", "package change\n", 0o644)
+
+			reply := runStop(t, entry, env, "one")
+			if reply.Decision != "block" || len(reply.Reason) > 8200 {
+				t.Fatalf("long failure reply = %+v, want a bounded blocking reply", reply)
+			}
+			for _, text := range tc.want {
+				if !strings.Contains(reply.Reason, text) {
+					t.Errorf("long failure reply omitted %q: %+v", text, reply)
+				}
+			}
+		})
+	}
+}
+
+func TestStopAcceptanceLimitStopsDescendantProcesses(t *testing.T) {
+	f := newFixture(t, "main")
+	data, err := os.ReadFile(filepath.Join(repoRoot(), "scripts", "limit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.project, "scripts/limit", string(data), 0o755)
+	entry := shellEntryPoint(f.project)
+	pidsFile := filepath.Join(f.hub, "pids")
+	env := f.baseEnv(map[string]string{"PIDS_FILE": pidsFile})
+	command := "trap '' TERM\nsleep 1000 & echo $! >\"$PIDS_FILE\"\nwait\nsleep 1000 & echo $! >>\"$PIDS_FILE\"\nwait"
+	cmd := entry.command(context.Background(), "limit", "1", "sh", "-c", command)
+	cmd.Dir = entry.root
+	cmd.Env = mergedEnv(os.Environ(), env)
+	started := time.Now()
+	output, err := cmd.CombinedOutput()
+	if shellStatus(err) != 124 {
+		t.Fatalf("limit process-tree timeout = %d, output %s", shellStatus(err), output)
+	}
+	if elapsed := time.Since(started); elapsed >= 5*time.Second {
+		t.Fatalf("limit process-tree timeout took %s, want under 5 seconds", elapsed)
+	}
+
+	pids, err := os.ReadFile(pidsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pid := range strings.Fields(string(pids)) {
+		status, err := exec.Command("ps", "-o", "stat=", "-p", pid).CombinedOutput()
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := strings.TrimSpace(string(status))
+		if state != "" && !strings.HasPrefix(state, "Z") {
+			t.Errorf("limit left process %s in state %q", pid, state)
+		}
 	}
 }
