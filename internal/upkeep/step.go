@@ -136,9 +136,11 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 		}
 	}
 
+	writerOutput := ""
 	if !resume {
 		prompt := withTicket(opts.Prompt, ticket)
 		written := opts.Runner.RunWriter(prompt)
+		writerOutput = written.Stdout
 		if err := checkpoint(WorkWriting, runOutcome(written)); err != nil {
 			return StepResult{}, fmt.Errorf("save writer outcome: %w", err)
 		}
@@ -187,7 +189,7 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 	if err := checkpoint(WorkCommitting, "writer complete or resuming"); err != nil {
 		return StepResult{}, fmt.Errorf("save commit state: %w", err)
 	}
-	base, candidate, previous, err := opts.Client.CommitCandidate(opts.Branch, subject(written.Stdout, opts.Title))
+	base, candidate, previous, err := opts.Client.CommitCandidate(opts.Branch, subject(writerOutput, opts.Title))
 	if err != nil {
 		if saveErr := checkpoint(WorkCommitting, "commit failed: "+err.Error()); saveErr != nil {
 			return StepResult{}, fmt.Errorf("commit failed (%v), save work state: %w", err, saveErr)
