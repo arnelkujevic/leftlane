@@ -65,7 +65,6 @@ type StepResult struct {
 	Body        string
 }
 
-// RunStep runs one job through writing, checking, review, and the shared publish door.
 type stepCheckpoint func(WorkPhase, string) error
 
 type candidateReview struct {
@@ -200,6 +199,7 @@ func shouldResumeStep(opts StepOptions, statePath string) (bool, error) {
 	case WorkWriting, WorkWaiting:
 		return false, nil
 	}
+	return false, nil
 }
 
 func resumeEpic(opts StepOptions) (StepResult, error) {
