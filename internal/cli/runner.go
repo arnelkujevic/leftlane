@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -51,6 +52,26 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		_, _ = io.WriteString(stdout, runner.ImportantFindings(string(data)))
+		return 0
+	case "review-verdict":
+		if len(args) != 2 {
+			_, _ = fmt.Fprintln(stderr, "usage: leftlane runner review-verdict FILE")
+			return 2
+		}
+		data, err := os.ReadFile(args[1])
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "review failed: read verdict: %v\n", err)
+			return 1
+		}
+		verdict, err := runner.ParseReviewVerdict(data)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "review failed: %v\n", err)
+			return 1
+		}
+		if err := json.NewEncoder(stdout).Encode(verdict); err != nil {
+			_, _ = fmt.Fprintf(stderr, "review failed: write verdict: %v\n", err)
+			return 1
+		}
 		return 0
 	case "runs":
 		if len(args) != 2 {

@@ -1,0 +1,42 @@
+package runner
+
+import "testing"
+
+func TestParseReviewVerdictRequiresStructuredFindings(t *testing.T) {
+	valid := []byte(`{"findings":[{"severity":"important","path":"internal/runner/verdict.go","line":12,"message":"reject prose reviews"},{"severity":"nit","message":"rename helper"}]}`)
+	verdict, err := ParseReviewVerdict(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(verdict.Findings) != 2 || verdict.Findings[0].Severity != "important" || verdict.Findings[0].Line != 12 {
+		t.Fatalf("parsed verdict = %+v", verdict)
+	}
+
+	clean, err := ParseReviewVerdict([]byte(`{"findings":[]}`))
+	if err != nil || len(clean.Findings) != 0 {
+		t.Fatalf("empty findings verdict = %+v, %v", clean, err)
+	}
+}
+
+func TestParseReviewVerdictRejectsUntrustedOrAmbiguousOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data string
+	}{
+		{name: "prose", data: "No findings. Looks good."},
+		{name: "malformed JSON", data: `{"findings":`},
+		{name: "missing findings", data: `{}`},
+		{name: "null findings", data: `{"findings":null}`},
+		{name: "unknown field", data: `{"summary":"clean","findings":[]}`},
+		{name: "unknown severity", data: `{"findings":[{"severity":"maybe","message":"check"}]}`},
+		{name: "empty message", data: `{"findings":[{"severity":"important","message":"  "}]}`},
+		{name: "negative line", data: `{"findings":[{"severity":"important","line":-1,"message":"check"}]}`},
+		{name: "trailing document", data: `{"findings":[]} {"findings":[]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseReviewVerdict([]byte(tc.data)); err == nil {
+				t.Fatalf("ParseReviewVerdict(%q) accepted invalid output", tc.data)
+			}
+		})
+	}
+}
