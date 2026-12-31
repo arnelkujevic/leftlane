@@ -130,6 +130,32 @@ func TestUpkeepRunsReportsReceiptAndMedian(t *testing.T) {
 	}
 }
 
+func TestUpkeepBudgetExhaustionKeepsReceiptAndBlocksRetry(t *testing.T) {
+	f := newTicketFixture(t)
+	env := f.baseEnv(map[string]string{
+		"AGENT_BUDGET_SECONDS": "1",
+		"DO":                   `echo saved >result; sleep 3`,
+		"LIMIT":                "5",
+	})
+	out, err := shellEntryPoint(f.project).run(context.Background(), env, "upkeep", "ticket", "1")
+	if shellStatus(err) != 1 || !strings.Contains(string(out), "was used up") {
+		t.Fatalf("exhausted budget exited %d: %s", shellStatus(err), out)
+	}
+	receipt := filepath.Join(f.project, ".git", "upkeep-wip-1")
+	state, err := os.ReadFile(receipt)
+	if err != nil || !strings.Contains(string(state), "stage=budget") {
+		t.Fatalf("budget receipt missing: state=%q err=%v", state, err)
+	}
+	if !fileExists(filepath.Join(f.project, ".git", "upkeep-wip-1.d")) || remoteBranchExists(f, "ticket/1") || fileExists(filepath.Join(f.hub, "created")) {
+		t.Fatal("budget exhaustion lost work or published an unfinished draft")
+	}
+	writers := lineCount(t, filepath.Join(f.hub, "writer-calls"))
+	out, err = shellEntryPoint(f.project).run(context.Background(), env, "upkeep", "ticket", "1")
+	if shellStatus(err) != 1 || lineCount(t, filepath.Join(f.hub, "writer-calls")) != writers || fileExists(filepath.Join(f.hub, "created")) {
+		t.Fatalf("retry after budget exhaustion started work or published: exit=%d output=%s", shellStatus(err), out)
+	}
+}
+
 func TestServerRuleStopsDirectMainPushAfterLocalHookBypass(t *testing.T) {
 	f := newFixture(t, "main")
 	f.addProjectFile(t, "base", "base\n")
