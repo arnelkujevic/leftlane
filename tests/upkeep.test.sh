@@ -28,7 +28,7 @@ if [ -f "$HUB/bytes" ]; then
   wc -c <"$input" >>"$HUB/bytes"
 fi
 case "$1" in
-if [ -n "${LOOK_OUT+x}" ]; then printf '%s\n' "$LOOK_OUT"; else printf '%s\n' '{"findings":[]}'; fi; exit ;;
+*"git diff "*) [ ! -f "$HUB/roles" ] || echo reviewer >>"$HUB/roles"; echo "$1" >"$HUB/review-prompt"; [ -z "$LOOK_FAIL" ] || { echo "review broke" >&2; exit 1; }; echo z >looked; eval "$LOOK_DO"; if [ -n "${LOOK_OUT+x}" ]; then printf '%s\n' "$LOOK_OUT"; else printf '%s\n' '{"findings":[]}' ; fi; exit ;;
 *"Important findings from this review"*) [ ! -f "$HUB/roles" ] || echo fix >>"$HUB/roles"; echo "$1" >"$HUB/fix-prompt"; echo run >>"$HUB/fix-calls"; eval "$FIX_DO"; exit ;;
 *"Plan this task:"*) [ ! -f "$HUB/roles" ] || echo planner >>"$HUB/roles"; echo "Plan: write failing test, then fix"; exit ;;
 esac
