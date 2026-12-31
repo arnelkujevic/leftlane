@@ -11,7 +11,7 @@ import (
 
 func runRunner(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: leftlane runner <preflight|has-important|important-findings|review-verdict|runs> [arg]")
+		_, _ = fmt.Fprintln(stderr, "usage: leftlane runner <preflight|has-important|important-findings|review-verdict|runs> [arg]")
 		return 2
 	}
 	switch args[0] {
