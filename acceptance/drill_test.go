@@ -107,6 +107,29 @@ func TestUpkeepPausesAfterThreeRedChecksUntilAnswered(t *testing.T) {
 	}
 }
 
+func TestUpkeepRunsReportsReceiptAndMedian(t *testing.T) {
+	f := newTicketFixture(t)
+	if out, err := runTicket(f, `echo Done >result`); err != nil {
+		t.Fatalf("ticket run exited %d: %s", shellStatus(err), out)
+	}
+	out, err := shellEntryPoint(f.project).run(context.Background(), f.baseEnv(nil), "upkeep", "runs")
+	if err != nil {
+		t.Fatalf("runs exited %d: %s", shellStatus(err), out)
+	}
+	for _, want := range []string{
+		"utc\tjob\tnumber\toutcome\tseconds\tfirst_seconds\treview_seconds\timportant\tkept",
+		"ticket\t1\topened\t",
+		"1 runs, 1 opened, 0 Important found, 0 repairs kept, median ",
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("run report omitted %q: %s", want, out)
+		}
+	}
+	if lineCount(t, filepath.Join(f.hub, "writer-calls")) != 1 {
+		t.Fatal("reading receipts started another writer")
+	}
+}
+
 func TestServerRuleStopsDirectMainPushAfterLocalHookBypass(t *testing.T) {
 	f := newFixture(t, "main")
 	f.addProjectFile(t, "base", "base\n")
