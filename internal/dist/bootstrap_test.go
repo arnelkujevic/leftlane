@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/arnelkujevic/leftlane/internal/proc"
 )
 
 func TestBootstrapChecksPinnedReleaseAndCache(t *testing.T) {
@@ -162,7 +164,7 @@ case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; *) exit 2 ;; esac
 
 func (f *bootstrapFixture) run(shell []string, mode string) ([]byte, error) {
 	args := append(append([]string(nil), shell[1:]...), filepath.Join(f.root, "leftlane"), "version")
-	cmd := exec.Command(shell[0], args...)
+	cmd := proc.Command(shell[0], args...)
 	cmd.Env = bootstrapEnv(os.Environ(), map[string]string{
 		"HOME":         f.home,
 		"CURL_LOG":     f.curlLog,

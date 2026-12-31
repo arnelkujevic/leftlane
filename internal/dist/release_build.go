@@ -46,7 +46,7 @@ func BuildRelease(opts ReleaseOptions) ([]ReleaseArtifact, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(stage)
+	defer func() { _ = os.RemoveAll(stage) }()
 	artifacts, err := buildReleaseAssets(opts, repoAbs, stage)
 	if err != nil {
 		return nil, err
@@ -133,12 +133,12 @@ func buildReleaseAsset(opts ReleaseOptions, repo, stage string, target releaseTa
 	if err != nil {
 		return ReleaseArtifact{}, fmt.Errorf("first %s/%s build: %w", target.OS, target.Arch, err)
 	}
-	defer os.RemoveAll(firstDir)
+	defer func() { _ = os.RemoveAll(firstDir) }()
 	second, secondDir, err := DryRunRelease(buildOpts)
 	if err != nil {
 		return ReleaseArtifact{}, fmt.Errorf("second %s/%s build: %w", target.OS, target.Arch, err)
 	}
-	defer os.RemoveAll(secondDir)
+	defer func() { _ = os.RemoveAll(secondDir) }()
 	if first.SHA256 != second.SHA256 || first.SizeBytes != second.SizeBytes {
 		return ReleaseArtifact{}, fmt.Errorf("non-reproducible %s/%s release build", target.OS, target.Arch)
 	}

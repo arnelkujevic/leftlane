@@ -14,29 +14,29 @@ func runRelease(args []string, stdout, stderr io.Writer) int {
 	case len(args) == 2 && args[0] == "build":
 		artifacts, err := dist.BuildRelease(dist.ReleaseOptions{ExpectedVersion: Version, OutputDir: args[1]})
 		if err != nil {
-			fmt.Fprintf(stderr, "release: %v\n", err)
-			return 1
+			return releaseFailure(stderr, "release: %v\n", err)
 		}
 		for _, artifact := range artifacts {
-			fmt.Fprintf(stdout, "%s %s\n", artifact.SHA256, artifact.Name)
+			if _, err := fmt.Fprintf(stdout, "%s %s\n", artifact.SHA256, artifact.Name); err != nil {
+				return 1
+			}
 		}
 		return 0
 	case len(args) == 4 && args[0] == "pin":
 		if args[1] != Version {
-			fmt.Fprintf(stderr, "release: pin version %s does not match %s\n", args[1], Version)
-			return 1
+			return releaseFailure(stderr, "release: pin version %s does not match %s\n", args[1], Version)
 		}
 		if err := dist.WritePin(args[1], args[2], args[3]); err != nil {
-			fmt.Fprintf(stderr, "release: %v\n", err)
+			return releaseFailure(stderr, "release: %v\n", err)
+		}
+		if _, err := fmt.Fprintln(stdout, args[3]); err != nil {
 			return 1
 		}
-		fmt.Fprintln(stdout, args[3])
 		return 0
 	case len(args) > 0 && args[0] == "--dry-run":
 		return runReleaseDryRun(args, stdout, stderr)
 	default:
-		fmt.Fprintln(stderr, "usage: leftlane release build OUTPUT | pin VERSION SHA256SUMS OUTPUT | --dry-run [flags]")
-		return 2
+		return releaseUsage(stderr)
 	}
 }
 
@@ -46,41 +46,52 @@ func runReleaseDryRun(args []string, stdout, stderr io.Writer) int {
 		switch args[i] {
 		case "--repo":
 			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "release: --repo requires a directory")
-				return 2
+				return releaseMessage(stderr, 2, "release: --repo requires a directory\n")
 			}
 			i++
 			opts.RepoDir = args[i]
 		case "--version":
 			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "release: --version requires a value")
-				return 2
+				return releaseMessage(stderr, 2, "release: --version requires a value\n")
 			}
 			i++
 			opts.ExpectedVersion = args[i]
 		case "--revision":
 			if i+1 >= len(args) {
-				fmt.Fprintln(stderr, "release: --revision requires a SHA")
-				return 2
+				return releaseMessage(stderr, 2, "release: --revision requires a SHA\n")
 			}
 			i++
 			opts.ExpectedRevision = args[i]
 		default:
-			fmt.Fprintf(stderr, "release: unknown flag %s\n", args[i])
-			return 2
+			return releaseMessage(stderr, 2, "release: unknown flag %s\n", args[i])
 		}
 	}
 	m, stageDir, err := dist.DryRunRelease(opts)
 	if err != nil {
-		fmt.Fprintf(stderr, "release: %v\n", err)
-		return 1
+		return releaseFailure(stderr, "release: %v\n", err)
 	}
-	defer os.RemoveAll(stageDir)
+	defer func() { _ = os.RemoveAll(stageDir) }()
 	if err := dist.VerifyStagedCandidate(stageDir); err != nil {
-		fmt.Fprintf(stderr, "release: %v\n", err)
-		return 1
+		return releaseFailure(stderr, "release: %v\n", err)
 	}
 	b, _ := json.MarshalIndent(m, "", "  ")
-	_, _ = stdout.Write(append(b, '\n'))
+	if _, err := stdout.Write(append(b, '\n')); err != nil {
+		return 1
+	}
 	return 0
+}
+
+func releaseFailure(stderr io.Writer, format string, args ...any) int {
+	return releaseMessage(stderr, 1, format, args...)
+}
+
+func releaseMessage(stderr io.Writer, status int, format string, args ...any) int {
+	if _, err := fmt.Fprintf(stderr, format, args...); err != nil {
+		return status
+	}
+	return status
+}
+
+func releaseUsage(stderr io.Writer) int {
+	return releaseMessage(stderr, 2, "usage: leftlane release build OUTPUT | pin VERSION SHA256SUMS OUTPUT | --dry-run [flags]\n")
 }

@@ -3,11 +3,12 @@ package dist
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/arnelkujevic/leftlane/internal/proc"
 )
 
 func TestBuildReleaseProducesVerifiedArtifactsAndRejectsMutation(t *testing.T) {
@@ -21,6 +22,14 @@ func TestBuildReleaseProducesVerifiedArtifactsAndRejectsMutation(t *testing.T) {
 	if len(artifacts) != 4 {
 		t.Fatalf("built %d artifacts, want 4", len(artifacts))
 	}
+	assertReleaseFiles(t, output, version)
+	assertNativeReleaseRuns(t, output, version)
+	assertArtifactMetadata(t, artifacts)
+	rejectMutatedReleaseArtifact(t, output, version)
+}
+
+func assertReleaseFiles(t *testing.T, output, version string) {
+	t.Helper()
 	if err := VerifyRelease(output, version); err != nil {
 		t.Fatalf("verify release: %v", err)
 	}
@@ -34,21 +43,31 @@ func TestBuildReleaseProducesVerifiedArtifactsAndRejectsMutation(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(output, "leftlane")); err != nil {
 		t.Fatalf("bootstrap is not included: %v", err)
 	}
+}
 
+func assertNativeReleaseRuns(t *testing.T, output, version string) {
+	t.Helper()
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		name := "leftlane-" + version + "-" + runtime.GOOS + "-" + runtime.GOARCH
-		cmd := exec.Command(filepath.Join(output, name), "version")
+		cmd := proc.Command(filepath.Join(output, name), "version")
 		out, err := cmd.CombinedOutput()
 		if err != nil || strings.TrimSpace(string(out)) != version {
 			t.Fatalf("real artifact version: %v, output=%q", err, out)
 		}
 	}
+}
 
+func assertArtifactMetadata(t *testing.T, artifacts []ReleaseArtifact) {
+	t.Helper()
 	for _, artifact := range artifacts {
 		if len(artifact.SHA256) != 64 || artifact.SizeBytes == 0 {
 			t.Errorf("invalid artifact metadata: %+v", artifact)
 		}
 	}
+}
+
+func rejectMutatedReleaseArtifact(t *testing.T, output, version string) {
+	t.Helper()
 	asset := filepath.Join(output, "leftlane-"+version+"-linux-amd64")
 	data, err := os.ReadFile(asset)
 	if err != nil {
@@ -95,7 +114,7 @@ func cloneRepo(t *testing.T) string {
 		t.Fatal(err)
 	}
 	dest := filepath.Join(t.TempDir(), "repo")
-	cmd := exec.Command("git", "clone", "--quiet", "--local", "--no-hardlinks", root, dest)
+	cmd := proc.Command("git", "clone", "--quiet", "--local", "--no-hardlinks", root, dest)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("clone repo: %v\n%s", err, out)
 	}

@@ -44,8 +44,9 @@ func WritePin(version, sumsPath, outputPath string) error {
 		return err
 	}
 	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
-	if err := tmp.Chmod(0o644); err == nil {
+	defer func() { _ = os.Remove(tmpPath) }()
+	err = tmp.Chmod(0o644)
+	if err == nil {
 		_, err = tmp.Write(pin)
 	}
 	if err == nil {
