@@ -64,7 +64,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/stop.sh\"",
+            "command": "./leftlane hook stop",
             "timeout": 600
           }
         ]

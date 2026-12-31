@@ -21,7 +21,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"$(git rev-parse --show-toplevel)/scripts/stop.sh\"",
+            "command": "./leftlane hook stop",
             "timeout": 600000
           }
         ]

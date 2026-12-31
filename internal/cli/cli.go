@@ -27,7 +27,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	var config settings.Config
-	if commandNeedsSettings(args[0]) {
+	if commandNeedsSettings(args) {
 		var err error
 		config, err = settings.LoadCommitted(".")
 		if err != nil {
@@ -62,6 +62,32 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			remote = args[1]
 		}
 		return hooks.RunPrePush(hooks.PrePushOptions{Remote: remote, Settings: config, Stdin: os.Stdin, Stderr: stderr})
+	case "hook":
+		if len(args) < 2 {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		switch args[1] {
+		case "stop":
+			if len(args) != 2 {
+				fmt.Fprintf(stderr, "hook stop takes no arguments\n%s", usage)
+				return 2
+			}
+			return hooks.RunStop(hooks.StopOptions{Settings: config, Stdin: os.Stdin, Stdout: stdout, Stderr: stderr})
+		case "pre-push":
+			if len(args) > 3 {
+				fmt.Fprintf(stderr, "hook pre-push accepts at most one remote\n%s", usage)
+				return 2
+			}
+			remote := "origin"
+			if len(args) == 3 {
+				remote = args[2]
+			}
+			return hooks.RunPrePush(hooks.PrePushOptions{Remote: remote, Settings: config, Stdin: os.Stdin, Stderr: stderr})
+		default:
+			fmt.Fprintf(stderr, "unknown hook: %s\n%s", args[1], usage)
+			return 2
+		}
 	case "check":
 		if len(args) != 2 {
 			fmt.Fprintln(stderr, "run sh scripts/check.sh from the kit")
@@ -131,10 +157,17 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func commandNeedsSettings(command string) bool {
-	switch command {
+func commandNeedsSettings(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
 	case "stop", "pre-push", "check":
 		return true
+	case "land":
+		return len(args) > 1 && args[1] != "validate"
+	case "hook":
+		return len(args) > 1 && (args[1] == "stop" || args[1] == "pre-push")
 	default:
 		return false
 	}

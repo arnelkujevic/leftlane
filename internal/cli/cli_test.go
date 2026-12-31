@@ -252,6 +252,23 @@ func TestLandBadArgs(t *testing.T) {
 	}
 }
 
+func TestHookSettingsRoute(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"hook", "stop"}, true},
+		{[]string{"hook", "pre-push"}, true},
+		{[]string{"hook", "unknown"}, false},
+		{[]string{"land", "42"}, true},
+		{[]string{"land", "validate"}, false},
+		{[]string{"version"}, false},
+	} {
+		if got := commandNeedsSettings(tc.args); got != tc.want {
+			t.Fatalf("commandNeedsSettings(%v) = %t, want %t", tc.args, got, tc.want)
+		}
+	}
+}
 func TestReleaseBadArgs(t *testing.T) {
 	cases := [][]string{
 		{"release"},
