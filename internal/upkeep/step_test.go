@@ -303,3 +303,39 @@ func mustRead(t *testing.T, path string) string {
 	}
 	return string(data)
 }
+
+func TestRunStepResumesAtSavedCheckWithoutRerunningWriter(t *testing.T) {
+	work := t.TempDir()
+	base := strings.Repeat("a", 40)
+	candidate := strings.Repeat("b", 40)
+	statePath := WorkStatePathFor(work, "ticket", 42)
+	if err := SaveWorkStateAt(work, statePath, WorkState{
+		Job: "ticket", Ticket: 42, Base: base, Phase: WorkChecking,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	writerMarker := filepath.Join(t.TempDir(), "writer-called")
+	writer := writeAgent(t, "writer", "printf called > '"+writerMarker+"'")
+	reviewer := writeAgent(t, "reviewer", "printf '%s' '{\\"findings\\":[]}'")
+	client := &stepClient{
+		issue: StepTicket{Number: 42, Title: "Resume ticket"},
+		base: base, candidates: []string{candidate}, previous: "-", createdPR: 93,
+	}
+	pub := stepPublishOptions(t, "ticket/42")
+	result, err := RunStep(context.Background(), StepOptions{
+		Job: "ticket", Issue: 42, Branch: "ticket/42", Title: "Resume ticket",
+		Prompt: "Implement the ticket", ReviewPrompt: "Review the ticket",
+		Checks: []string{"scripts/check.sh"}, StrictPaths: true, WorktreeBase: base,
+		Runner: stepRunner(writer, reviewer, work), Client: client, Publish: pub,
+	})
+	if err != nil || result.Action != "published" || result.PRNumber != 93 {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+	if _, err := os.Stat(writerMarker); !os.IsNotExist(err) {
+		t.Fatalf("writer ran during resume: %v", err)
+	}
+	if client.pushes != 1 || client.creates != 1 {
+		t.Fatalf("pushes=%d creates=%d, want one each", client.pushes, client.creates)
+	}
+}
