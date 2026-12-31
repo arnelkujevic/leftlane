@@ -17,9 +17,7 @@ func TestCleanupDryRunLeavesRemoteAndCheckoutUntouched(t *testing.T) {
 	}
 	f.addProjectFile(t, "scripts/check.sh", "#!/bin/sh\necho ok\n")
 	f.addProjectFile(t, "scripts/try.sh", "#!/bin/sh\necho ok\n")
-	gitRun(t, f.project, "add", "-A")
-	gitRun(t, f.project, "commit", "-qm", "base")
-	gitRun(t, f.project, "push", "-q", "origin", "HEAD")
+	f.commitAndPush(t, "base")
 	gitRun(t, f.project, "remote", "set-head", "origin", "-a")
 	before := string(gitRun(t, f.project, "ls-remote", "origin", "refs/heads/main"))
 

@@ -47,60 +47,63 @@ func hasTestSelector(args []string) bool {
 func runAcceptanceSuite() int {
 	executable, err := os.Executable()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+		return failAcceptanceSetup("resolve test executable", err, nil)
 	}
+	kit, out, err := buildAcceptanceKit(executable)
+	if err != nil {
+		return failAcceptanceSetup("build leftlane", err, out)
+	}
+	defer func() { _ = os.Remove(kit) }()
+
+	tests, out, err := listAcceptanceTests(executable)
+	if err != nil {
+		return failAcceptanceSetup("list acceptance tests", err, out)
+	}
+	known, err := readKnownFailures(filepath.Join(repoRoot(), "acceptance", "known_failures.txt"))
+	if err != nil {
+		return failAcceptanceSetup("read known failures", err, nil)
+	}
+	if runAcceptanceTests(executable, tests, known) {
+		return 0
+	}
+	return 1
+}
+
+func buildAcceptanceKit(executable string) (string, []byte, error) {
 	kit := executable + ".leftlane"
 	build := exec.Command("go", "build", "-trimpath", "-o", kit, "./cmd/leftlane")
 	build.Dir = repoRoot()
-	if out, err := build.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "build leftlane: %v\n%s", err, out)
-		return 1
-	}
-	defer os.Remove(kit)
+	out, err := build.CombinedOutput()
+	return kit, out, err
+}
 
+func listAcceptanceTests(executable string) ([]string, []byte, error) {
 	list := exec.Command(executable, "-test.list=^Test")
 	listed, err := list.CombinedOutput()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "list acceptance tests: %v\n%s", err, listed)
-		return 1
+		return nil, listed, err
 	}
-
 	tests := make([]string, 0)
 	for _, line := range strings.Split(string(listed), "\n") {
 		if strings.HasPrefix(line, "Test") {
 			tests = append(tests, strings.TrimSpace(line))
 		}
 	}
-	known, err := readKnownFailures(filepath.Join(repoRoot(), "acceptance", "known_failures.txt"))
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
+	return tests, nil, nil
+}
+
+func failAcceptanceSetup(label string, err error, out []byte) int {
+	fmt.Fprintf(os.Stderr, "%s: %v\n%s", label, err, out)
+	return 1
+}
+
+func runAcceptanceTests(executable string, tests []string, known map[string]struct{}) bool {
 	seen := make(map[string]bool, len(tests))
 	failed := false
 	for _, name := range tests {
 		seen[name] = true
-		cmd := exec.Command(executable, "-test.run=^"+regexp.QuoteMeta(name)+"$", "-test.v")
-		cmd.Dir = repoRoot()
-		out, runErr := cmd.CombinedOutput()
 		_, expectedFailure := known[name]
-		switch {
-		case resultAllowed(runErr, expectedFailure) && expectedFailure:
-			fmt.Printf("ok    %s (known failure)\n", name)
-		case !resultAllowed(runErr, expectedFailure) && expectedFailure:
-			fmt.Printf("FAIL  %s passed but remains in known_failures.txt\n", name)
-			if len(out) > 0 {
-				os.Stdout.Write(out)
-			}
-			failed = true
-		case !resultAllowed(runErr, expectedFailure):
-			fmt.Printf("FAIL  %s\n", name)
-			os.Stdout.Write(out)
-			failed = true
-		default:
-			fmt.Printf("ok    %s\n", name)
-		}
+		failed = !runAcceptanceTest(executable, name, expectedFailure) || failed
 	}
 	for name := range known {
 		if !seen[name] {
@@ -108,10 +111,33 @@ func runAcceptanceSuite() int {
 			failed = true
 		}
 	}
-	if failed {
-		return 1
+	return !failed
+}
+
+func runAcceptanceTest(executable, name string, expectedFailure bool) bool {
+	cmd := exec.Command(executable, "-test.run=^"+regexp.QuoteMeta(name)+"$", "-test.v")
+	cmd.Dir = repoRoot()
+	out, runErr := cmd.CombinedOutput()
+	if resultAllowed(runErr, expectedFailure) {
+		if expectedFailure {
+			fmt.Printf("ok    %s (known failure)\n", name)
+		} else {
+			fmt.Printf("ok    %s\n", name)
+		}
+		return true
 	}
-	return 0
+	if expectedFailure {
+		fmt.Printf("FAIL  %s passed but remains in known_failures.txt\n", name)
+	} else {
+		fmt.Printf("FAIL  %s\n", name)
+	}
+	if len(out) > 0 {
+		if _, err := fmt.Fprint(os.Stdout, string(out)); err != nil {
+			fmt.Fprintf(os.Stderr, "write test output: %v\n", err)
+			return false
+		}
+	}
+	return false
 }
 
 func resultAllowed(testErr error, expectedFailure bool) bool {
