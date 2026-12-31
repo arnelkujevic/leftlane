@@ -27,6 +27,15 @@ var releaseTargets = []releaseTarget{
 	{OS: "darwin", Arch: "arm64"},
 }
 
+func supportedTarget(goos, arch string) bool {
+	for _, target := range releaseTargets {
+		if target.OS == goos && target.Arch == arch {
+			return true
+		}
+	}
+	return false
+}
+
 // BuildRelease builds each supported artifact twice and publishes only matching bytes.
 func BuildRelease(opts ReleaseOptions) ([]ReleaseArtifact, error) {
 	repoAbs, outputAbs, err := releasePaths(opts)
