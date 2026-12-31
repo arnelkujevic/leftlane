@@ -28,8 +28,8 @@ func TestUpkeepSIGKILLRecoveryAtEveryEffect(t *testing.T) {
 			if err := copyTree(filepath.Join(repoRoot(), ".agents"), filepath.Join(f.project, ".agents")); err != nil {
 				t.Fatal(err)
 			}
-			f.addProjectFile(t, "scripts/check.sh", "#!/bin/sh\n"+killStageScript()+"\nprintf '%s\\n' checked >> \"$HUB/effects\"\nkill_stage check\n")
-			f.addProjectFile(t, "scripts/try.sh", "#!/bin/sh\n"+killStageScript()+"\nprintf '%s\\n' tried >> \"$HUB/effects\"\nkill_stage check\n")
+			writeFile(t, f.project, "scripts/check.sh", "#!/bin/sh\n"+killStageScript()+"\nprintf '%s\\n' checked >> \"$HUB/effects\"\nkill_stage check\n", 0o755)
+			writeFile(t, f.project, "scripts/try.sh", "#!/bin/sh\n"+killStageScript()+"\nprintf '%s\\n' tried >> \"$HUB/effects\"\nkill_stage check\n", 0o755)
 			f.commitAndPush(t, "base")
 			gitRun(t, f.project, "remote", "set-head", "origin", "-a")
 
