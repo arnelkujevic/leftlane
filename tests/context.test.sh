@@ -1,4 +1,5 @@
 #!/bin/sh
+unset LOOK_OUT LOOK_DO FIX_DO
 # Shows what stands in each request that scripts/upkeep.sh sends for a small ticket, and goes red
 # if more gets in.
 #
