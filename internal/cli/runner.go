@@ -11,7 +11,7 @@ import (
 
 func runRunner(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: leftlane runner <preflight|has-important|important-findings|runs> [arg]")
+		fmt.Fprintln(stderr, "usage: leftlane runner <preflight|has-important|important-findings|review-verdict|runs> [arg]")
 		return 2
 	}
 	switch args[0] {
@@ -37,8 +37,15 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "%v\n", err)
 			return 2
 		}
-		if runner.HasImportant(string(data)) {
-			return 0
+		verdict, err := runner.ParseReviewVerdict(data)
+		if err != nil {
+			writeReviewFailure(stderr, err)
+			return 1
+		}
+		for _, finding := range verdict.Findings {
+			if finding.Severity == "important" {
+				return 0
+			}
 		}
 		return 1
 	case "important-findings":
@@ -51,7 +58,21 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "%v\n", err)
 			return 2
 		}
-		_, _ = io.WriteString(stdout, runner.ImportantFindings(string(data)))
+		verdict, err := runner.ParseReviewVerdict(data)
+		if err != nil {
+			writeReviewFailure(stderr, err)
+			return 1
+		}
+		findings := make([]runner.ReviewFinding, 0, len(verdict.Findings))
+		for _, finding := range verdict.Findings {
+			if finding.Severity == "important" {
+				findings = append(findings, finding)
+			}
+		}
+		if err := json.NewEncoder(stdout).Encode(findings); err != nil {
+			writeReviewFailure(stderr, err)
+			return 1
+		}
 		return 0
 	case "review-verdict":
 		if len(args) != 2 {
@@ -65,11 +86,11 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 		}
 		verdict, err := runner.ParseReviewVerdict(data)
 		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "review failed: %v\n", err)
+			writeReviewFailure(stderr, err)
 			return 1
 		}
 		if err := json.NewEncoder(stdout).Encode(verdict); err != nil {
-			_, _ = fmt.Fprintf(stderr, "review failed: write verdict: %v\n", err)
+			writeReviewFailure(stderr, err)
 			return 1
 		}
 		return 0
@@ -89,4 +110,8 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "runner: unknown subcommand %s\n", args[0])
 		return 2
 	}
+}
+
+func writeReviewFailure(stderr io.Writer, err error) {
+	_, _ = fmt.Fprintf(stderr, "review failed: %v\n", err)
 }

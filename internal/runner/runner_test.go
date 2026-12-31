@@ -3,9 +3,7 @@
 package runner
 
 import (
-	"bytes"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -216,63 +214,6 @@ echo "Nothing found"
 	rUnknown := &Runner{ReviewCmd: good, ReviewSet: true, ReviewIsolation: "bogus", Env: os.Environ()}
 	if res := rUnknown.RunReviewer("diff"); res.ExitCode != 1 || rUnknown.ReviewerCalls != 0 {
 		t.Fatalf("unknown isolation mode allowed run: code=%d calls=%d", res.ExitCode, rUnknown.ReviewerCalls)
-	}
-}
-
-func TestFindingsDeduplicationAndParity(t *testing.T) {
-	if HasImportant("0 Important findings, 2 Nits") {
-		t.Fatal("0 Important should be false")
-	}
-	if HasImportant("2 findings (1 Nit, 1 Pre-existing)") {
-		t.Fatal("only Nit/Pre-existing should be false")
-	}
-	if !HasImportant("1 Important: race condition") {
-		t.Fatal("1 Important should be true")
-	}
-
-	review := strings.Join([]string{
-		"## Second look",
-		"1. Important: missing bounds check",
-		"   in handler.go",
-		"- Important: missing bounds check",
-		"  in handler.go",
-		"- Nit: rename local var",
-		"```",
-		"Important: inside code fence",
-		"```",
-		"2. Important: unhandled EOF",
-	}, "\n")
-	got := ImportantFindings(review)
-	if strings.Count(got, "missing bounds check") != 1 {
-		t.Fatalf("duplicate Important finding not collapsed:\n%s", got)
-	}
-	if strings.Contains(got, "rename local var") {
-		t.Fatalf("Nit leaked into Important findings:\n%s", got)
-	}
-	if !strings.Contains(got, "unhandled EOF") {
-		t.Fatalf("second Important finding dropped:\n%s", got)
-	}
-
-	// Cross-check exact parity against scripts/upkeep.sh important_findings Perl snippet.
-	root, _ := filepath.Abs(filepath.Join("..", ".."))
-	upkeepBytes, err := os.ReadFile(filepath.Join(root, "scripts/upkeep.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmp := t.TempDir()
-	revFile := filepath.Join(tmp, "review")
-	_ = os.WriteFile(revFile, []byte(review), 0o600)
-	start := strings.Index(string(upkeepBytes), "important_findings() {")
-	end := strings.Index(string(upkeepBytes), "comments_failed()")
-	snippet := string(upkeepBytes[start:end]) + "\nimportant_findings \"$1\"\n"
-	cmd := exec.Command("sh", "-c", snippet, "sh", revFile)
-	var perlOut bytes.Buffer
-	cmd.Stdout = &perlOut
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("upkeep.sh important_findings failed: %v", err)
-	}
-	if got != perlOut.String() {
-		t.Fatalf("important_findings parity mismatch:\n--- go ---\n%q\n--- perl ---\n%q", got, perlOut.String())
 	}
 }
 
