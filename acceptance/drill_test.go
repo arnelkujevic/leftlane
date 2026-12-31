@@ -1,6 +1,7 @@
 package acceptance
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,6 +44,39 @@ func TestUpkeepWarnsBeforePublishingProtectedPermissionChanges(t *testing.T) {
 	}
 	if got := strings.TrimSpace(string(gitRun(t, f.remote, "show", "ticket/1:.claude/settings.json"))); got != `{"permissions":{}}` {
 		t.Fatalf("draft branch omitted permission change: %q", got)
+	}
+}
+
+func TestUpkeepMarksDraftUnreviewedWhenSecondLookFails(t *testing.T) {
+	f := newTicketFixture(t)
+	writeFile(t, f.project, ".agents/review.md", "Review every change.\n", 0o644)
+	gitRun(t, f.project, "add", ".agents/review.md")
+	gitRun(t, f.project, "commit", "-qm", "enable second look")
+	gitRun(t, f.project, "push", "-q", "origin", "HEAD:main")
+	reviewer := filepath.Join(f.binDir, "reviewer")
+	writeFile(t, f.binDir, "reviewer", "#!/bin/sh\necho called >>\"$HUB/review-calls\"\necho unavailable >&2\nexit 1\n", 0o755)
+	out, err := shellEntryPoint(f.project).run(context.Background(), f.baseEnv(map[string]string{
+		"DO":           `echo Done >result`,
+		"REVIEW_AGENT": reviewer,
+	}), "upkeep", "ticket", "1")
+	if err != nil {
+		t.Fatalf("ticket run exited %d: %s", shellStatus(err), out)
+	}
+	if lineCount(t, filepath.Join(f.hub, "review-calls")) != 1 {
+		log, _ := os.ReadFile(filepath.Join(f.hub, "gh.log"))
+		t.Fatalf("configured reviewer did not run: output=%s gh=%s", out, log)
+	}
+	body, err := os.ReadFile(filepath.Join(f.hub, "body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"It failed, nobody has looked at this.",
+		"it is unknown whether Important findings are still open",
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("unreviewed draft omitted %q: %s", want, body)
+		}
 	}
 }
 
