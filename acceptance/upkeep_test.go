@@ -172,6 +172,27 @@ func TestUpkeepRefusesProtectedWriterChangesInStrictMode(t *testing.T) {
 	}
 }
 
+func TestUpkeepWarnsWhenWriterChangesProtectedFileByDefault(t *testing.T) {
+	f := newTicketFixture(t)
+	writeFile(t, f.hub, "issues/1", "Ticket one\nChange it\n\n### Do not touch\n- README.md\n", 0o644)
+	out, err := runTicket(f, `echo changed >README.md; echo Done`)
+	if err != nil {
+		t.Fatalf("default protected-path policy refused the draft: exit=%d output=%s", shellStatus(err), out)
+	}
+	body, readErr := os.ReadFile(filepath.Join(f.hub, "body"))
+	if readErr != nil || !strings.Contains(string(body), "README.md") || !remoteBranchExists(f, "ticket/1") {
+		t.Fatalf("protected-path change was published without a warning: body=%q err=%v", body, readErr)
+	}
+}
+
+func TestUpkeepDoesNotPublishWhenSmokeTestIsRed(t *testing.T) {
+	f := newTicketFixture(t)
+	out, err := runTicket(f, `printf '%s\n' '#!/bin/sh' 'exit 1' >scripts/try.sh`)
+	if shellStatus(err) != 1 || remoteBranchExists(f, "ticket/1") || fileExists(filepath.Join(f.hub, "created")) {
+		t.Fatalf("red smoke test reached publication: exit=%d output=%s", shellStatus(err), out)
+	}
+}
+
 func TestUpkeepRejectsOversizedMandatoryTicketSectionsBeforeWriter(t *testing.T) {
 	cases := []struct {
 		name string
