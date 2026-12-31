@@ -89,6 +89,7 @@ func TestCheckAcceptanceDetectsSupportedKeyFormats(t *testing.T) {
 		{name: "GitHub OAuth token", content: "gho_" + strings.Repeat("0", 20) + "\n"},
 		{name: "binary token", content: "a\x00b\n" + "ghp_" + strings.Repeat("0", 20)},
 		{name: "private key", content: strings.Join([]string{"-----BEGIN", "PRIVATE", "KEY-----\nMIIE"}, " ")},
+		{name: "private key with escaped body", content: strings.Join([]string{"-----BEGIN", "PRIVATE", "KEY-----"}, " ") + `\nMIIE`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -245,5 +246,17 @@ func TestCheckAcceptancePreservesPermissionParity(t *testing.T) {
 	output, err = entry.run(context.Background(), f.baseEnv(nil), "check")
 	if shellStatus(err) == 0 || !strings.Contains(string(output), "Fix: check .claude/settings.json") {
 		t.Fatalf("check accepted a missing Claude deny list: %v\n%s", err, output)
+	}
+}
+
+func TestCheckAcceptanceIgnoresBinaryPrivateKeyMarker(t *testing.T) {
+	f, entry := newCheckAcceptanceFixture(t)
+	header := strings.Join([]string{"-----BEGIN", "PRIVATE", "KEY-----"}, " ")
+	writeFile(t, f.project, "token.bin", string(append([]byte(header), 0, '0', 'x')), 0o644)
+	gitRun(t, f.project, "add", "token.bin")
+
+	output, err := entry.run(context.Background(), f.baseEnv(nil), "check")
+	if shellStatus(err) != 0 || strings.Contains(string(output), "token.bin") {
+		t.Fatalf("check rejected a binary PEM-like marker: %v\n%s", err, output)
 	}
 }
