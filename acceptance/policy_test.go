@@ -3,10 +3,11 @@ package acceptance
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/arnelkujevic/leftlane/internal/proc"
 )
 
 func TestWorkflowPolicyContract(t *testing.T) {
@@ -68,7 +69,7 @@ func TestWorkflowPolicyContract(t *testing.T) {
 }
 
 func TestPolicyEntrypointsAndPlantedFaults(t *testing.T) {
-	if out, err := exec.Command("sh", filepath.Join(repoRoot(), "scripts/render-policy.sh"), "--check").CombinedOutput(); err != nil {
+	if out, err := proc.Command("sh", filepath.Join(repoRoot(), "scripts/render-policy.sh"), "--check").CombinedOutput(); err != nil {
 		t.Fatalf("render policy check: %v\n%s", err, out)
 	}
 	kit := kitBinary(t)
@@ -86,12 +87,12 @@ func TestPolicyEntrypointsAndPlantedFaults(t *testing.T) {
 		copyFile(t, filepath.Join(repoRoot(), name), filepath.Join(root, name))
 	}
 	fixture := filepath.Join(t.TempDir(), "fixture")
-	build := exec.Command("go", "build", "-trimpath", "-o", fixture, "./internal/testutil/cmd/fixture")
+	build := proc.Command("go", "build", "-trimpath", "-o", fixture, "./internal/testutil/cmd/fixture")
 	build.Dir = repoRoot()
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build policy fixture: %v\n%s", err, out)
 	}
-	cmd := exec.Command(fixture, "policy")
+	cmd := proc.Command(fixture, "policy")
 	cmd.Dir = root
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("policy planted-fault fixture: %v\n%s", err, out)

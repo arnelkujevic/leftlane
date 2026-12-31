@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/arnelkujevic/leftlane/internal/proc"
 	"github.com/arnelkujevic/leftlane/internal/testutil"
 )
 
@@ -71,14 +72,14 @@ func runAcceptanceSuite() int {
 
 func buildAcceptanceKit(executable string) (string, []byte, error) {
 	kit := executable + ".leftlane"
-	build := exec.Command("go", "build", "-trimpath", "-o", kit, "./cmd/leftlane")
+	build := proc.Command("go", "build", "-trimpath", "-o", kit, "./cmd/leftlane")
 	build.Dir = repoRoot()
 	out, err := build.CombinedOutput()
 	return kit, out, err
 }
 
 func listAcceptanceTests(executable string) ([]string, []byte, error) {
-	list := exec.Command(executable, "-test.list=^Test")
+	list := proc.Command(executable, "-test.list=^Test")
 	listed, err := list.CombinedOutput()
 	if err != nil {
 		return nil, listed, err
@@ -115,7 +116,7 @@ func runAcceptanceTests(executable string, tests []string, known map[string]stru
 }
 
 func runAcceptanceTest(executable, name string, expectedFailure bool) bool {
-	cmd := exec.Command(executable, "-test.run=^"+regexp.QuoteMeta(name)+"$", "-test.v")
+	cmd := proc.Command(executable, "-test.run=^"+regexp.QuoteMeta(name)+"$", "-test.v")
 	cmd.Dir = repoRoot()
 	out, runErr := cmd.CombinedOutput()
 	if resultAllowed(runErr, expectedFailure) {
@@ -195,7 +196,7 @@ func binaryEntryPoint(root, binary string) entryPoint {
 
 func (e entryPoint) command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	if e.binary != "" {
-		return exec.CommandContext(ctx, e.binary, append([]string{name}, args...)...)
+		return proc.CommandContext(ctx, e.binary, append([]string{name}, args...)...)
 	}
 	paths := map[string]string{
 		"upkeep": "scripts/upkeep.sh",
@@ -206,9 +207,9 @@ func (e entryPoint) command(ctx context.Context, name string, args ...string) *e
 	}
 	path, ok := paths[name]
 	if !ok {
-		return exec.CommandContext(ctx, "false")
+		return proc.CommandContext(ctx, "false")
 	}
-	return exec.CommandContext(ctx, "sh", append([]string{filepath.Join(e.root, path)}, args...)...)
+	return proc.CommandContext(ctx, "sh", append([]string{filepath.Join(e.root, path)}, args...)...)
 }
 
 func kitBinary(t *testing.T) string {
@@ -227,7 +228,7 @@ func kitBinary(t *testing.T) string {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	kit = filepath.Join(dir, "leftlane")
-	cmd := exec.Command("go", "build", "-trimpath", "-o", kit, "./cmd/leftlane")
+	cmd := proc.Command("go", "build", "-trimpath", "-o", kit, "./cmd/leftlane")
 	cmd.Dir = repoRoot()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build leftlane: %v\n%s", err, out)
@@ -310,7 +311,7 @@ func (f *fixture) commitAndPush(t *testing.T, message string) {
 
 func gitRun(t *testing.T, dir string, args ...string) []byte {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	cmd := proc.Command("git", args...)
 	cmd.Dir = dir
 	cmd.Env = mergedEnv(os.Environ(), map[string]string{
 		"GIT_CONFIG_GLOBAL":   "/dev/null",
