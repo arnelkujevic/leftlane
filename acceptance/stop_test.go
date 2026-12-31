@@ -197,10 +197,10 @@ func stopCheckCount(t *testing.T, path string) int {
 
 func TestStopAcceptanceKeepsInvalidUTF8OutputValidJSON(t *testing.T) {
 	_, entry, env := newStopFixture(t, `#!/bin/sh
-printf 'broken \\377 byte\\n'
+printf 'broken \377 byte\n'
 exit 1
 `, false)
-	writeFile(t, entry.root, "change.go", "package change\\n", 0o644)
+	writeFile(t, entry.root, "change.go", "package change\n", 0o644)
 
 	reply := runStop(t, entry, env, "one")
 	if reply.Decision != "block" || !strings.Contains(reply.Reason, "broken") {
@@ -210,12 +210,12 @@ exit 1
 
 func TestStopAcceptanceInvalidatesCachedCheckOnModeAndLinkTargetChange(t *testing.T) {
 	f, entry, env := newStopFixture(t, `#!/bin/sh
-printf 'run\\n' >>"$CHECK_LOG"
+printf 'run\n' >>"$CHECK_LOG"
 exit 0
 `, false)
 	gitRun(t, f.project, "update-ref", "refs/remotes/origin/main", "HEAD")
 
-	writeFile(t, f.project, "tool", "same\\n", 0o755)
+	writeFile(t, f.project, "tool", "same\n", 0o755)
 	runStop(t, entry, env, "one")
 	if err := os.Chmod(filepath.Join(f.project, "tool"), 0o644); err != nil {
 		t.Fatal(err)
@@ -225,8 +225,8 @@ exit 0
 		t.Fatalf("executable mode change checks = %d runs, want 2", got)
 	}
 
-	writeFile(t, f.project, "one", "same\\n", 0o644)
-	writeFile(t, f.project, "two", "same\\n", 0o644)
+	writeFile(t, f.project, "one", "same\n", 0o644)
+	writeFile(t, f.project, "two", "same\n", 0o644)
 	link := filepath.Join(f.project, "link")
 	if err := os.Symlink("one", link); err != nil {
 		t.Fatal(err)
@@ -246,11 +246,11 @@ exit 0
 
 func TestStopAcceptanceStopsTimedOutTry(t *testing.T) {
 	_, entry, env := newStopFixture(t, `#!/bin/sh
-printf 'check passed\\n'
+printf 'check passed\n'
 exit 0
 `, true)
 	writeFile(t, entry.root, "scripts/try.sh", `#!/bin/sh
-printf 'waiting before try timeout\\n'
+printf 'waiting before try timeout\n'
 sleep 30
 `, 0o755)
 	env["CHECK_LIMIT"] = "1"
