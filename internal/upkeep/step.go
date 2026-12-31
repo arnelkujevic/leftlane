@@ -88,11 +88,11 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 	writerOutput := ""
 	if !resume {
 		output, early, done, err := runStepWriter(opts, ticket, checkpoint)
+		if done {
+			return early, err
+		}
 		if err != nil {
 			return StepResult{}, err
-		}
-		if done {
-			return early, nil
 		}
 		writerOutput = output
 	}
