@@ -37,8 +37,8 @@ var coreGoals = []goalSpec{
 	{
 		Subsystem: "stop-push-limit",
 		Invariant: "stop hook JSON contract, 3-strike breaker, process-group kill, secret scan",
-		Proof:     "sh tests/stop.test.sh",
-		Files:     []string{"scripts/stop.sh", "scripts/limit", "tests/stop.test.sh"},
+		Proof:     "go test ./acceptance -run '^(TestStopAcceptance|TestCheckAcceptance)' -count=1",
+		Files:     []string{"scripts/stop.sh", "scripts/limit", "acceptance/harness_test.go", "acceptance/stop_test.go", "acceptance/stop_output_test.go", "acceptance/stop_output_edge_test.go", "acceptance/stop_install_test.go", "acceptance/check_test.go"},
 	},
 	{
 		Subsystem: "upkeep-context",
