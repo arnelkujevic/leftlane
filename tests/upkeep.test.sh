@@ -346,7 +346,7 @@ export LOOK_OUT='Nothing found'
 measure clean 2
 want "choose 12 before eligible 3" "[ \$code = 0 ] && grep -q 'head ticket/12 ' '$HUB/created' && grep -q 'Closes #12' '$HUB/body'"
 export LOOK_OUT='{"findings":[{"severity":"important","path":"fee.sh","line":12,"message":"rounding"}]}' FIX_DO='echo fixed >fixed.txt'
-export LOOK_DO='if [ -f fixed.txt ]; then echo '{"findings":[]}'; exit; fi'
+export LOOK_DO='if [ -f fixed.txt ]; then printf "%s\n" "{\"findings\":[]}"; exit; fi'
 measure repaired 4
 unset LOOK_OUT FIX_DO LOOK_DO
 want "repair gets the finding and follow-up review gets the ticket" 'grep -q rounding "$HUB/input.3" && task "$HUB/input.4" && recorded "ticket 12 opened yes yes"'
@@ -492,7 +492,7 @@ unset LOOK_FAIL
 rev=$(rev_of ticket/12)
 want "failed review opening cannot be overridden by agent success text" "[ \$code = 0 ] && opening | grep -Fq -- '- Verified revision: $rev' && opening | grep -Fq -- '- Checks: scripts/check.sh' && opening | grep -Fq -- '- Repairs kept: 0' && opening | grep -Fq -- '- Review: failed (it is unknown whether Important findings are still open)' && ! opening | grep -Fq 'Review: clean' && below | grep -Fq 'All checks passed, second look clean.' && below | grep -Fq 'nobody has looked' && below | grep -Fq 'Closes #12'"
 export LOOK_OUT='{"findings":[{"severity":"important","message":"first bug"}]}'
-export LOOK_DO='if [ -f first ]; then echo '{"findings":[{"severity":"important","message":"second bug"}]}'; exit; fi'
+export LOOK_DO='if [ -f first ]; then printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"message\":\"second bug\"}]}"; exit; fi'
 export FIX_DO='if [ -f first ]; then touch red; else touch first; fi'
 run 'echo x >fee; echo "Original narrative"' ticket 12
 unset LOOK_OUT LOOK_DO FIX_DO
@@ -739,7 +739,7 @@ rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
 g7_repairs() {
 i="$HUB/issues"
 CHECK_LOG=$HUB/check-runs; export CHECK_LOG
-export LOOK_DO='if [ -f fixed.txt ]; then sleep 1; echo '{"findings":[]}'; exit; fi'
+export LOOK_DO='if [ -f fixed.txt ]; then sleep 1; printf "%s\n" "{\"findings\":[]}"; exit; fi'
 export LOOK_OUT='{"findings":[{"severity":"important","message":"Important): bug"}]}' FIX_DO='echo fixed >fixed.txt; echo "Fix bug"'
 run 'sleep 1; echo x >buggy' cleanup
 unset LOOK_OUT FIX_DO LOOK_DO
@@ -785,7 +785,7 @@ rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
 export LOOK_OUT='{"findings":[{"severity":"important","message":"bug"}]}' FIX_DO='echo "fix stdout"; echo "fix stderr" >&2; exit 3'
 run 'echo x >b' cleanup
 unset LOOK_OUT FIX_DO
-want "a failed fix pass is saved, and the change before it still opens a pull request" "[ \$code = 0 ] && has 'fix pass failed (3)' && grep -q 'fix stderr' .git/upkeep-last/fix.err && grep -q 'findings are still open' '$HUB/body' && grep -q 'findings are still open' '$HUB/body' && git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx b"
+want "a failed fix pass is saved, and the change before it still opens a pull request" "[ \$code = 0 ] && has 'fix pass failed (3)' && grep -q 'fix stderr' .git/upkeep-last/fix.err && grep -q 'findings are still open' '$HUB/body' && git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx b"
 rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
 export LOOK_OUT='{"findings":[{"severity":"important","message":"bug"}]}' FIX_DO='touch red'
 run 'echo x >b2' cleanup
