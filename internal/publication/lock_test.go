@@ -28,7 +28,9 @@ func TestTicketLockHelperProcess(t *testing.T) {
 	if err := os.WriteFile(os.Getenv(lockHelperReadyEnv), []byte("ready"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	select {}
+	for {
+		time.Sleep(time.Hour)
+	}
 }
 
 func TestTicketLockIsReleasedAfterSIGKILL(t *testing.T) {
