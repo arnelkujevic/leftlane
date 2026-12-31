@@ -122,7 +122,7 @@ exit 0
 	writeFile(t, entry.root, "scripts/try.sh", `#!/bin/sh
 printf 'try failed\n'
 exit 1
-`)
+`, 0o755)
 	reply := runStop(t, entry, env, "one")
 	if reply.Decision != "block" || !strings.Contains(reply.Reason, "scripts/try.sh") ||
 		!strings.Contains(reply.Reason, "try failed") {
