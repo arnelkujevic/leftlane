@@ -97,6 +97,9 @@ func TestCheckAcceptanceTimingsLeaveOutputUnchangedAndAvoidProbeLeak(t *testing.
 		t.Fatalf("plain check = %v, %s", err, plain)
 	}
 	timings := filepath.Join(f.root, "timings")
+	if err := os.MkdirAll(timings, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	probe := "acceptance-probe-must-not-leak"
 	timed, err := entry.run(context.Background(), f.baseEnv(map[string]string{
 		"LEFTLANE_TIMINGS": timings,
