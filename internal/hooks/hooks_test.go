@@ -43,6 +43,9 @@ func setupProject(t *testing.T) (repo, remote string) {
 	if err := os.WriteFile(filepath.Join(repo, "scripts", "check.sh"), []byte(checkScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(repo, "scripts", "try.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(repo, "app.txt"), []byte("v1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -101,11 +104,15 @@ func invokeStopWithSettings(t *testing.T, repo, session string, config settings.
 func TestStopBeforeFirstCommit(t *testing.T) {
 	repo, _ := setupProject(t)
 	runGit(t, repo, "checkout", "--orphan", "new")
+	config, err := settings.Load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(repo, "red"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	runGit(t, repo, "add", "red")
-	if got := invokeStop(t, repo, "first"); got["decision"] != "block" || !strings.Contains(got["reason"], "red marker") {
+	if got := invokeStopWithSettings(t, repo, "first", config); got["decision"] != "block" || !strings.Contains(got["reason"], "red marker") {
 		t.Fatalf("expected check feedback before first commit, got %v", got)
 	}
 }
