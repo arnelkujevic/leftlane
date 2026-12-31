@@ -113,9 +113,9 @@ exit 1
 
 func TestStopAcceptanceSearchesLongOutputPromptly(t *testing.T) {
 	_, entry, env := newStopFixture(t, `#!/bin/sh
-printf '%120000s\\n' ''
-printf '%72000s\\n' ''
-printf 'end\\n'
+printf '%120000s\n' ''
+printf '%72000s\n' ''
+printf 'end\n'
 exit 1
 `, false)
 	writeFile(t, entry.root, "change.go", "package change\n", 0o644)
