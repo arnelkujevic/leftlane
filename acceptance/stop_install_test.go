@@ -94,9 +94,9 @@ func assertPinnedPrePushRejectsIntermediateKey(t *testing.T, f *fixture, env map
 	}{
 		{name: "project token", content: []byte("sk-proj-" + strings.Repeat("0", 20) + "\n"), reject: true},
 		{name: "GitHub OAuth token", content: []byte("gho_" + strings.Repeat("0", 20) + "\n"), reject: true},
-		{name: "binary token", content: append([]byte("a\\x00b\n"), []byte("ghp_"+strings.Repeat("0", 20))...), reject: true},
+		{name: "binary token", content: append([]byte{'a', 0, 'b', '\n'}, []byte("ghp_"+strings.Repeat("0", 20))...), reject: true},
 		{name: "private key", content: []byte("-----BEGIN PRIVATE KEY-----\nMIIE\n"), reject: true},
-		{name: "ordinary binary", content: []byte("a\\x00b\nordinary payload\n")},
+		{name: "ordinary binary", content: []byte{'a', 0, 'b', '\n'}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
