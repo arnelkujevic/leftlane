@@ -69,7 +69,6 @@ type StepResult struct {
 type stepCheckpoint func(WorkPhase, string) error
 
 type candidateReview struct {
-	base      string
 	candidate string
 	previous  string
 	verified  judge.Verified
@@ -90,7 +89,6 @@ type repairAttempt struct {
 	candidate string
 	previous  string
 	question  string
-	state     string
 	reason    string
 	failed    bool
 }
@@ -109,6 +107,7 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 	}
 	statePath := WorkStatePathFor(opts.Runner.Dir, opts.Job, opts.Issue)
 	checkpoint := makeStepCheckpoint(opts, statePath)
+	opts = withStepSplitDirectory(opts)
 	resume, err := shouldResumeStep(opts, statePath)
 	if err != nil {
 		return StepResult{}, err
@@ -131,24 +130,12 @@ func RunStep(ctx context.Context, opts StepOptions) (StepResult, error) {
 		}
 		writerOutput = output
 	}
-	if opts.Branch == "" {
-		return StepResult{}, fmt.Errorf("publication branch is required")
-	}
-	if err := checkpoint(WorkCommitting, "writer complete or resuming"); err != nil {
-		return StepResult{}, fmt.Errorf("save commit state: %w", err)
-	}
-	base, candidate, previous, err := opts.Client.CommitCandidate(opts.Branch, subject(writerOutput, opts.Title))
+	base, candidate, previous, noCandidate, err := commitStepCandidate(opts, writerOutput, checkpoint)
 	if err != nil {
-		if saveErr := checkpoint(WorkCommitting, "commit failed: "+err.Error()); saveErr != nil {
-			return StepResult{}, fmt.Errorf("commit failed (%v), save work state: %w", err, saveErr)
-		}
-		return StepResult{}, fmt.Errorf("commit candidate: %w", err)
+		return StepResult{}, err
 	}
-	if candidate == base {
+	if noCandidate {
 		return StepResult{Action: "none"}, nil
-	}
-	if err := checkpoint(WorkChecking, "candidate committed"); err != nil {
-		return StepResult{}, fmt.Errorf("save check state: %w", err)
 	}
 	reviewed, waiting, err := reviewCandidate(ctx, opts, ticket, base, candidate, previous, checkpoint)
 	if err != nil {
@@ -210,7 +197,7 @@ func shouldResumeStep(opts StepOptions, statePath string) (bool, error) {
 	switch state.Phase {
 	case WorkCommitting, WorkChecking, WorkReviewing, WorkPublishing:
 		return true, nil
-	default:
+	case WorkWriting, WorkWaiting:
 		return false, nil
 	}
 }
@@ -290,8 +277,38 @@ func splitWrittenEpic(opts StepOptions, answer string) (StepResult, error) {
 	return StepResult{Action: "epic_split", Body: strings.Join(res.Completed, "\n")}, err
 }
 
+func withStepSplitDirectory(opts StepOptions) StepOptions {
+	if opts.Issue > 0 && opts.SplitDir == "" && opts.GitDir != "" {
+		opts.SplitDir = splitDirectory(opts.GitDir, opts.Issue)
+	}
+	return opts
+}
+
+func commitStepCandidate(opts StepOptions, writerOutput string, checkpoint stepCheckpoint) (string, string, string, bool, error) {
+	if opts.Branch == "" {
+		return "", "", "", false, fmt.Errorf("publication branch is required")
+	}
+	if err := checkpoint(WorkCommitting, "writer complete or resuming"); err != nil {
+		return "", "", "", false, fmt.Errorf("save commit state: %w", err)
+	}
+	base, candidate, previous, err := opts.Client.CommitCandidate(opts.Branch, subject(writerOutput, opts.Title))
+	if err != nil {
+		if saveErr := checkpoint(WorkCommitting, "commit failed: "+err.Error()); saveErr != nil {
+			return "", "", "", false, fmt.Errorf("commit failed (%v), save work state: %w", err, saveErr)
+		}
+		return "", "", "", false, fmt.Errorf("commit candidate: %w", err)
+	}
+	if candidate == base {
+		return base, candidate, previous, true, nil
+	}
+	if err := checkpoint(WorkChecking, "candidate committed"); err != nil {
+		return "", "", "", false, fmt.Errorf("save check state: %w", err)
+	}
+	return base, candidate, previous, false, nil
+}
+
 func reviewCandidate(ctx context.Context, opts StepOptions, ticket StepTicket, base, candidate, previous string, checkpoint stepCheckpoint) (candidateReview, *StepResult, error) {
-	reviewed := candidateReview{base: base, candidate: candidate, previous: previous, state: "failed"}
+	reviewed := candidateReview{candidate: candidate, previous: previous, state: "failed"}
 	var lastVerified judge.Verified
 	for {
 		inspection, err := inspectCandidate(ctx, opts, ticket, base, reviewed.candidate, checkpoint)
@@ -326,14 +343,11 @@ func reviewCandidate(ctx context.Context, opts StepOptions, ticket StepTicket, b
 			return candidateReview{}, nil, err
 		}
 		if repair.question != "" {
-			if err := postOwnerQuestion(opts.Client, opts.Issue, opts.PRNumber, repair.question); err != nil {
-				return candidateReview{}, nil, fmt.Errorf("post owner question: %w", err)
+			waiting, err := waitAfterRepairQuestion(opts, reviewed, repair.question)
+			if err != nil {
+				return candidateReview{}, nil, err
 			}
-			if err := opts.Client.RestoreCandidate(opts.Branch, reviewed.verified.Candidate()); err != nil {
-				return candidateReview{}, nil, fmt.Errorf("restore checked candidate after owner question: %w", err)
-			}
-			waiting := StepResult{Action: "waiting", ReviewState: reviewed.state, Repairs: reviewed.repairs}
-			return candidateReview{}, &waiting, nil
+			return candidateReview{}, waiting, nil
 		}
 		if repair.failed {
 			reviewed.reason = repair.reason
@@ -346,6 +360,17 @@ func reviewCandidate(ctx context.Context, opts StepOptions, ticket StepTicket, b
 		reviewed.repairs++
 	}
 	return reviewed, nil, nil
+}
+
+func waitAfterRepairQuestion(opts StepOptions, reviewed candidateReview, question string) (*StepResult, error) {
+	if err := postOwnerQuestion(opts.Client, opts.Issue, opts.PRNumber, question); err != nil {
+		return nil, fmt.Errorf("post owner question: %w", err)
+	}
+	if err := opts.Client.RestoreCandidate(opts.Branch, reviewed.verified.Candidate()); err != nil {
+		return nil, fmt.Errorf("restore checked candidate after owner question: %w", err)
+	}
+	waiting := StepResult{Action: "waiting", ReviewState: reviewed.state, Repairs: reviewed.repairs}
+	return &waiting, nil
 }
 
 func inspectCandidate(ctx context.Context, opts StepOptions, ticket StepTicket, base, candidate string, checkpoint stepCheckpoint) (candidateInspection, error) {
