@@ -484,8 +484,8 @@ func TestStopAcceptanceLimitStopsDescendantProcesses(t *testing.T) {
 	}
 	for _, pid := range strings.Fields(string(pids)) {
 		status, err := proc.Command("ps", "-o", "stat=", "-p", pid).CombinedOutput()
-		if err != nil {
-			t.Fatal(err)
+		if err != nil && (err.Error() != "exit status 1" || len(bytes.TrimSpace(status)) != 0) {
+			t.Fatalf("inspect process %s: %v: %s", pid, err, status)
 		}
 		state := strings.TrimSpace(string(status))
 		if state != "" && !strings.HasPrefix(state, "Z") {
