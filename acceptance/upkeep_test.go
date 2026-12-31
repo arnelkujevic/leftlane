@@ -93,6 +93,20 @@ func TestUpkeepCleanupDoesNotStartWhenDefaultBranchCheckIsRed(t *testing.T) {
 	}
 }
 
+func TestUpkeepDryRunDoesNotPublish(t *testing.T) {
+	f := newTicketFixture(t)
+	out, err := shellEntryPoint(f.project).run(context.Background(), f.baseEnv(map[string]string{
+		"DO":  `echo should-not-run >result`,
+		"DRY": "1",
+	}), "upkeep", "cleanup")
+	if err != nil {
+		t.Fatalf("dry run failed: exit=%d output=%s", shellStatus(err), out)
+	}
+	if remoteBranchExists(f, "upkeep/cleanup") || fileExists(filepath.Join(f.hub, "created")) {
+		t.Fatal("dry run published a draft")
+	}
+}
+
 func TestUpkeepArchivesFailedWriterOutput(t *testing.T) {
 	f := newTicketFixture(t)
 	out, err := runTicket(f, `echo writer-failure >&2; exit 7`)
@@ -102,6 +116,22 @@ func TestUpkeepArchivesFailedWriterOutput(t *testing.T) {
 	archived, readErr := os.ReadFile(filepath.Join(f.project, ".git", "upkeep-last", "err"))
 	if readErr != nil || !strings.Contains(string(archived), "writer-failure") {
 		t.Fatalf("failed writer output was not archived: %q err=%v", archived, readErr)
+	}
+}
+
+func TestUpkeepTimeoutKeepsRecoverableWorkWithoutPublishing(t *testing.T) {
+	f := newTicketFixture(t)
+	out, err := shellEntryPoint(f.project).run(context.Background(), f.baseEnv(map[string]string{
+		"DO":    `echo timed-out >timeout.txt; sleep 10`,
+		"LIMIT": "1",
+	}), "upkeep", "ticket", "1")
+	if shellStatus(err) != 1 || remoteBranchExists(f, "ticket/1") || fileExists(filepath.Join(f.hub, "created")) {
+		t.Fatalf("timed-out writer reached publication: exit=%d output=%s", shellStatus(err), out)
+	}
+	receipt := filepath.Join(f.project, ".git", "upkeep-wip-1")
+	state, readErr := os.ReadFile(receipt)
+	if readErr != nil || !strings.Contains(string(state), "stage=timeout") || !fileExists(receipt+".d") {
+		t.Fatalf("timed-out writer work was not preserved: receipt=%q err=%v", state, readErr)
 	}
 }
 
@@ -143,6 +173,24 @@ func TestUpkeepDoesNotOpenTwoPullRequestsForOneTicket(t *testing.T) {
 	}
 }
 
+func TestUpkeepSkipsUnansweredOldestTicketAndPublishesNext(t *testing.T) {
+	f := newTicketFixture(t)
+	writeFile(t, f.hub, "issues/3", "Older ticket\nWaiting on an answer\n", 0o644)
+	writeFile(t, f.hub, "issues/3.comment", "Question: which amount?\n", 0o644)
+	writeFile(t, f.hub, "issues/12", "Ready ticket\nMake the change\n", 0o644)
+	writeFile(t, f.hub, "issues/12.comments", "", 0o644)
+	writeFile(t, f.hub, "issue-list", "3\n12\n", 0o644)
+	out, err := shellEntryPoint(f.project).run(context.Background(), f.baseEnv(map[string]string{
+		"DO": `echo chosen >result; echo Done`,
+	}), "upkeep", "ticket")
+	if err != nil {
+		t.Fatalf("next eligible ticket was not processed: exit=%d output=%s", shellStatus(err), out)
+	}
+	if !remoteBranchExists(f, "ticket/12") || remoteBranchExists(f, "ticket/3") || lineCount(t, filepath.Join(f.hub, "writer-calls")) != 1 {
+		t.Fatal("an unanswered ticket blocked or duplicated the next eligible ticket")
+	}
+}
+
 func TestUpkeepPreservesQuestionAndWaitsForAnswer(t *testing.T) {
 	f := newTicketFixture(t)
 	out, err := runTicket(f, `echo "Question: which amount should I use?"`)
@@ -166,6 +214,10 @@ func TestUpkeepRecoversInterruptedWriterWork(t *testing.T) {
 	f := newTicketFixture(t)
 	cmd, outputFile := startInterruptedTicket(t, f)
 	writerPID := waitForInterruptedWriter(t, f, cmd, outputFile)
+	out, err := runTicket(f, `echo competitor >competitor.txt`)
+	if shellStatus(err) != 1 || lineCount(t, filepath.Join(f.hub, "writer-calls")) != 1 {
+		t.Fatalf("competing ticket run was not held by the active lock: exit=%d output=%s", shellStatus(err), out)
+	}
 	_ = cmd.Process.Signal(syscall.SIGTERM)
 	_ = syscall.Kill(writerPID, syscall.SIGTERM)
 	if err := cmd.Wait(); err == nil {
@@ -183,7 +235,7 @@ func TestUpkeepRecoversInterruptedWriterWork(t *testing.T) {
 	if fileExists(filepath.Join(f.hub, "created")) {
 		t.Fatal("interrupted work was published")
 	}
-	out, err := runTicket(f, `test "$(cat interrupted.txt)" = saved; echo resumed >after.txt; echo Recovered`)
+	out, err = runTicket(f, `test "$(cat interrupted.txt)" = saved; echo resumed >after.txt; echo Recovered`)
 	if err != nil || !strings.Contains(string(out), "resuming recovery: ticket=1") {
 		t.Fatalf("retry did not resume work: exit=%d output=%s", shellStatus(err), out)
 	}
@@ -309,6 +361,7 @@ case "$1 $2" in
       *"--json body"*) tail -n +2 "$HUB/issues/$issue" ;;
       *) exit 2 ;;
     esac ;;
+  "issue list") [ ! -f "$HUB/issue-list" ] || cat "$HUB/issue-list" ;;
   "issue comment") printf '%s\n' "$5" >"$HUB/issues/$3.comment" ;;
   "pr list")
     if [ "$3" = --head ]; then
