@@ -317,3 +317,37 @@ fi
 		t.Fatalf("mid-check change checks = %d runs, want 2", got)
 	}
 }
+
+
+func TestStopAcceptanceSkipsUnchangedMainAndNamesChangedRules(t *testing.T) {
+	f, entry, env := newStopFixture(t, `#!/bin/sh
+printf 'run\n' >>"$CHECK_LOG"
+exit 0
+`, false)
+	gitRun(t, f.project, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+	reply := runStop(t, entry, env, "one")
+	if reply.Decision != "" {
+		t.Fatalf("unchanged main = %+v, want no stop reply", reply)
+	}
+	if got := stopCheckCount(t, env["CHECK_LOG"]); got != 0 {
+		t.Fatalf("unchanged main checks = %d runs, want 0", got)
+	}
+
+	writeFile(t, f.project, ".agents/a.md", "rule\n", 0o644)
+	gitRun(t, f.project, "add", ".agents/a.md")
+	gitRun(t, f.project, "commit", "-qm", "add rule")
+	gitRun(t, f.project, "update-ref", "refs/remotes/origin/main", "HEAD")
+	gitRun(t, f.project, "mv", ".agents/a.md", "b.md")
+	writeFile(t, f.project, ".agents/ü.md", "rule\n", 0o644)
+
+	reply = runStop(t, entry, env, "one")
+	if reply.Decision != "allow" ||
+		!strings.Contains(reply.Reason, ".agents/a.md") ||
+		!strings.Contains(reply.Reason, ".agents/ü.md") {
+		t.Fatalf("changed rules = %+v, want allowed stop naming renamed and Unicode rule files", reply)
+	}
+	if got := stopCheckCount(t, env["CHECK_LOG"]); got != 1 {
+		t.Fatalf("changed rule checks = %d runs, want 1", got)
+	}
+}
