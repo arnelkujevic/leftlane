@@ -293,7 +293,7 @@ func inspectCandidate(ctx context.Context, opts StepOptions, ticket StepTicket, 
 	if err != nil {
 		return candidateInspection{}, fmt.Errorf("read candidate diff: %w", err)
 	}
-	reviewPrompt := withTicket(opts.ReviewPrompt, ticket) + "\n\nReturn exactly one JSON object with this shape: {\"findings\":[{\"severity\":\"important|nit|pre-existing\",\"path\":\"optional\",\"line\":0,\"message\":\"required\"}]}. Use an empty findings array for a clean review. Do not return prose outside JSON.\n\nChange:\n" + diff
+	reviewPrompt := withTicket(opts.ReviewPrompt, ticket) + "\n\nReturn exactly one JSON object with this shape: {\"findings\":[{\"severity\":\"important|nit|pre-existing\",\"path\":\"optional\",\"line\":0,\"message\":\"required\"}]}. Use an empty findings array for a clean review. Do not return prose outside JSON.\n\ngit diff " + base + " " + candidate + "\n" + diff
 	review := opts.Runner.RunReviewer(reviewPrompt)
 	if err := checkpoint(WorkReviewing, runOutcome(review)); err != nil {
 		return candidateInspection{}, fmt.Errorf("save review outcome: %w", err)
