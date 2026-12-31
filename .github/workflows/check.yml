@@ -66,10 +66,16 @@ jobs:
       - name: Prepare check timings
         run: mkdir -p "$RUNNER_TEMP/leftlane-check-timings"
       - name: check
+        if: runner.os == 'Linux'
         env:
           LEFTLANE_TIMINGS: ${{ runner.temp }}/leftlane-check-timings
         run: sh scripts/check.sh
-      - run: sh scripts/try.sh
+      - name: Go tests
+        if: runner.os == 'macOS'
+        run: GOPROXY=off go test ./...
+      - name: try
+        if: runner.os == 'Linux'
+        run: sh scripts/try.sh
       - name: Summarize check timings
         if: always()
         continue-on-error: true
