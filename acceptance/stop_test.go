@@ -5,12 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/arnelkujevic/leftlane/internal/proc"
 )
 
 type stopReply struct {
@@ -482,7 +483,7 @@ func TestStopAcceptanceLimitStopsDescendantProcesses(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, pid := range strings.Fields(string(pids)) {
-		status, err := exec.Command("ps", "-o", "stat=", "-p", pid).CombinedOutput()
+		status, err := proc.Command("ps", "-o", "stat=", "-p", pid).CombinedOutput()
 		if err != nil {
 			t.Fatal(err)
 		}
