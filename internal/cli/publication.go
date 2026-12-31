@@ -1,12 +1,18 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/arnelkujevic/leftlane/internal/publication"
+	"github.com/arnelkujevic/leftlane/internal/ticket"
 )
 
 func runPublication(args []string, stdout, stderr io.Writer) int {
@@ -124,4 +130,63 @@ func runPublication(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "publication: unknown subcommand %s\n", args[0])
 		return 2
 	}
+}
+
+func (c *ticketRemote) RemoteTip(branch string) (string, error) {
+	b, err := gitOutput(c.repo, "ls-remote", "--refs", "origin", "refs/heads/"+branch)
+	if err != nil {
+		return "", err
+	}
+	tip, _, _ := strings.Cut(strings.TrimSpace(string(b)), "\t")
+	return tip, nil
+}
+
+func (*ticketRemote) ListDraftHistory(string) ([]byte, error) {
+	return nil, errors.New("inspect pending")
+}
+
+func (c *ticketRemote) IsAncestor(base, revision string) bool {
+	cmd := exec.Command("git", "merge-base", "--is-ancestor", base, revision)
+	cmd.Dir = c.repo
+	return cmd.Run() == nil
+}
+
+func (c *ticketRemote) CheckProtectedPaths(base, revision string) ([]string, error) {
+	diff, err := gitOutput(c.repo, "diff", "--no-renames", "--name-only", "-z", base, revision)
+	if err != nil {
+		return nil, err
+	}
+	return ticket.MatchProtectedPaths(c.body, ticket.ParseNULPaths(diff))
+}
+
+func (c *ticketRemote) RunCheck(ctx context.Context, check string) (int, error) {
+	_, err := ticketCommand(ctx, c.checkDir, cleanTicketCheckEnv(os.Environ()), "sh", check)
+	if err == nil {
+		return 0, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitCode(), err
+	}
+	return 1, err
+}
+
+func (c *ticketRemote) PushBranch(branch, leasePrevious, revision string) error {
+	args := []string{"push"}
+	if leasePrevious != "" {
+		args = append(args, "--force-with-lease=refs/heads/"+branch+":"+leasePrevious)
+	}
+	args = append(args, "origin", revision+":refs/heads/"+branch)
+	_, err := gitOutput(c.repo, args...)
+	return err
+}
+
+func (c *ticketRemote) CreateDraft(branch, title, body string) (int, error) {
+	path := filepath.Join(c.gitDir, fmt.Sprintf("upkeep-body-%s-%d", strings.ReplaceAll(branch, "/", "-"), os.Getpid()))
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		return 0, err
+	}
+	defer func() { _ = os.Remove(path) }()
+	_, err := ticketCommand(context.Background(), c.repo, os.Environ(), "gh", "pr", "create", "--draft", "--head", branch, "--title", title, "--body-file", path)
+	return 0, err
 }

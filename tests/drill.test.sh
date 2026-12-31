@@ -40,6 +40,11 @@ upkeep() { # what an operator sees: the output, then what is new on GitHub
   [ ! -f "$HUB/created" ] || { sed -n 's/.*--head \([^ ]*\) .*/draft pull request: \1/p' "$HUB/created"; grep . "$HUB/body" | sed 's/^/  /'; } >>"$tmp/out"
   echo "exit $code" >>"$tmp/out"; cat "$tmp/out"; cat "$tmp/out" >>"$tmp/all"
 }
+upkeep_go() { # exercise the Go ticket entry point against this same fake GitHub and remote
+  rm -f "$HUB/created" "$HUB/body"
+  "$UPKEEP_CLI" upkeep ticket "$1" >"$tmp/out" 2>&1; code=$?
+  cat "$tmp/out"
+}
 opened() { [ -f "$HUB/created" ]; }
 
 use() { DO=$1 LOOK=$2; export DO LOOK; }
@@ -48,9 +53,9 @@ done_with() { echo url >"$HUB/open-ticket-$1"; } # its draft is open, so upkeep.
 step "Before: a ticket becomes a draft, after a second look"
 use : ''
 base=$(git rev-parse origin/main)
-AGENT_BUDGET_SECONDS=30 upkeep; want "a normal run" '[ $code = 0 ] && grep -q "head ticket/1 " "$HUB/created" && grep -q "no Important findings remain" "$HUB/body"'
+AGENT_BUDGET_SECONDS=30 upkeep_go 1; want "a normal ticket runs end to end through Go" '[ $code = 0 ] && grep -q "head ticket/1 " "$HUB/created" && grep -q "Checks: scripts/check.sh" "$HUB/body"'
 done_with 1
-AGENT_BUDGET_SECONDS=30 sh scripts/upkeep.sh ticket 1 >"$tmp/out" 2>&1
+AGENT_BUDGET_SECONDS=30 upkeep_go 1 >"$tmp/out" 2>&1
 want "retry leaves one writer, one draft and the original main" '[ "$(wc -l <"$HUB/writers")" = 1 ] && [ "$(grep -c "^pr create " "$HUB/log")" = 1 ] && [ "$(git --git-dir="$tmp/remote.git" rev-parse main)" = "$base" ]'
 
 step "1. The check fails"
@@ -134,6 +139,8 @@ upkeep; want "resumed: the ticket is taken again and becomes a draft, also with 
 
 step "5. Complete fixed-budget job and receipts"
 printf 'Ticket 7\nDo it\n' >"$HUB/issues/7"; echo '{"comments":[]}' >"$HUB/issues/7.comments"
+use 'touch .env' ''
+upkeep_go 7; want "Go refuses a secret-named file" '[ $code = 1 ] && ! opened && ! git ls-remote --exit-code -q origin ticket/7 >/dev/null'
 use 'echo budget-check >>work.txt; sleep 3' ''
 AGENT_BUDGET_SECONDS=1 LIMIT=5 sh scripts/upkeep.sh ticket 7 >"$tmp/out" 2>&1; code=$?
 want "exhausted budget stops safely without publishing a draft" '[ $code = 1 ] && grep -q "used up" "$tmp/out" && ! grep -q "head ticket/7 " "$HUB/created" 2>/dev/null'

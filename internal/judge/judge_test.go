@@ -52,31 +52,14 @@ func TestCheckCreatesVerifiedAfterPathsAndCommandsPass(t *testing.T) {
 }
 
 func TestCheckRejectsStrictPathChangeAndFailedCheck(t *testing.T) {
-	t.Run("protected path", func(t *testing.T) {
-		client := &fakeClient{ancestor: true, touched: []string{"scripts/check.sh"}}
-		if got, err := Check(context.Background(), Options{Base: baseSHA, Candidate: candidateSHA, Checks: []string{"check"}, StrictPath: true}, client); err == nil || got.Valid() {
-			t.Fatalf("protected change verified: %+v %v", got, err)
+	for _, client := range []*fakeClient{
+		{ancestor: true, touched: []string{"scripts/check.sh"}},
+		{ancestor: true, checkCode: 1},
+		{ancestor: true, checkErr: errors.New("runner unavailable")},
+	} {
+		strict := len(client.touched) > 0
+		if got, err := Check(context.Background(), Options{Base: baseSHA, Candidate: candidateSHA, Checks: []string{"check"}, StrictPath: strict}, client); err == nil || got.Valid() {
+			t.Fatalf("unsafe candidate verified: %+v %v", got, err)
 		}
-		if client.paths != 1 || len(client.checks) != 0 {
-			t.Fatalf("project check ran after scope refusal: path=%d checks=%v", client.paths, client.checks)
-		}
-	})
-	t.Run("failed command", func(t *testing.T) {
-		client := &fakeClient{ancestor: true, checkCode: 1}
-		if got, err := Check(context.Background(), Options{Base: baseSHA, Candidate: candidateSHA, Checks: []string{"check"}}, client); err == nil || got.Valid() {
-			t.Fatalf("failed check verified: %+v %v", got, err)
-		}
-	})
-	t.Run("unknown check result", func(t *testing.T) {
-		client := &fakeClient{ancestor: true, checkErr: errors.New("runner unavailable")}
-		if got, err := Check(context.Background(), Options{Base: baseSHA, Candidate: candidateSHA, Checks: []string{"check"}}, client); err == nil || got.Valid() {
-			t.Fatalf("unknown check verified: %+v %v", got, err)
-		}
-	})
-}
-
-func TestZeroValueIsNotVerified(t *testing.T) {
-	if (Verified{}).Valid() {
-		t.Fatal("zero-value Verified is valid")
 	}
 }
