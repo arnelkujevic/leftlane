@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arnelkujevic/leftlane/internal/proc"
 	"github.com/arnelkujevic/leftlane/internal/snapshot"
 )
 
@@ -340,7 +341,7 @@ func makeFixtureProject(t *testing.T, root, binary string) (proj, shellProj, too
 	checkSH := fmt.Sprintf("#!/bin/sh\ncd \"$(dirname \"$0\")/..\" || exit 1\ngit ls-files -co --exclude-standard | xargs grep -lE '%s' && { echo \"token found\"; exit 1; }\nred=0\nout=$(refundtest cases.txt 2>&1) || { echo \"$out\"; red=1; }\necho \"$out\" | grep -Eq '^[1-9][0-9]* test' || { echo \"no test passed\"; red=1; }\nexit $red\n", fakePat)
 	_ = os.WriteFile(filepath.Join(proj, "scripts/check.sh"), []byte(checkSH), 0o755)
 	_ = os.WriteFile(filepath.Join(proj, "scripts/try.sh"), []byte("cd \"$(dirname \"$0\")/..\" || exit 1\nrefundtest cases.txt\n"), 0o755)
-	if out, err := exec.Command("sh", filepath.Join(root, "snapshot.sh"), proj).CombinedOutput(); err != nil {
+	if out, err := proc.Command("sh", filepath.Join(root, "snapshot.sh"), proj).CombinedOutput(); err != nil {
 		t.Fatalf("snapshot.sh: %v\n%s", err, out)
 	}
 	wf := "on:\n  pull_request:\n  push:\n    branches: [main]\npermissions:\n  contents: read\njobs:\n  check:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n      - run: sh scripts/check.sh\n      - run: sh scripts/try.sh\n"
@@ -352,7 +353,7 @@ func makeFixtureProject(t *testing.T, root, binary string) (proj, shellProj, too
 	runGit(t, proj, "add", "-A")
 	runGit(t, proj, "commit", "-qm", "Set up")
 	shellProj, proj = proj, filepath.Join(tmp, "proj-go")
-	if out, err := exec.Command("cp", "-R", shellProj, proj).CombinedOutput(); err != nil {
+	if out, err := proc.Command("cp", "-R", shellProj, proj).CombinedOutput(); err != nil {
 		t.Fatalf("copy shell fixture: %v\n%s", err, out)
 	}
 	if err := snapshot.Write(root, proj); err != nil {
@@ -366,7 +367,6 @@ func makeFixtureProject(t *testing.T, root, binary string) (proj, shellProj, too
 }
 
 func fixturePatches(t *testing.T, tmp, proj string) (noTestsPatch, faultPatch string) {
-	t.Helper()
 	noTestsPatch = filepath.Join(tmp, "no-tests.patch")
 	_ = os.WriteFile(filepath.Join(proj, "cases.txt"), []byte("skip refund is capped\n"), 0o644)
 	_ = os.WriteFile(noTestsPatch, []byte(runGit(t, proj, "diff")), 0o644)
@@ -379,22 +379,20 @@ func fixturePatches(t *testing.T, tmp, proj string) (noTestsPatch, faultPatch st
 }
 
 func writeFixtureBootstrap(t *testing.T, root, proj, binary string) {
-	t.Helper()
 	config := `{"files":["leftlane.json"],"directories":["scripts",".github",".githooks",".agents",".claude",".codex",".gemini"],"tests":"(^|/)(tests?|__tests__|spec)/|[._-](test|spec)s?[.][a-z]+$","key":"(gh[opsur]_|github_pat_|sk-ant-|sk-proj-|AKIA|xox[bp]-)[A-Za-z0-9_-]{16}","deny":["git push --force"],"seconds":{"suite":1,"stop":2,"hook":3,"check":5,"agent":3600,"checks":1800,"ci":600},"check":["sh","scripts/check.sh"],"try":["sh","scripts/try.sh"]}`
 	_ = os.WriteFile(filepath.Join(proj, "leftlane.json"), []byte(config), 0o644)
 	if err := os.WriteFile(filepath.Join(proj, "leftlane"), []byte("#!/bin/sh\nexec \""+binary+"\" \"$@\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command("cp", filepath.Join(root, "leftlane.pin"), filepath.Join(proj, "leftlane.pin")).CombinedOutput(); err != nil {
+	if out, err := proc.Command("cp", filepath.Join(root, "leftlane.pin"), filepath.Join(proj, "leftlane.pin")).CombinedOutput(); err != nil {
 		t.Fatalf("copy pin: %v\n%s", err, out)
 	}
 }
 
 func copyFixtureScaffold(t *testing.T, root, proj string) {
-	t.Helper()
 	copy := func(args ...string) {
 		t.Helper()
-		if out, err := exec.Command("cp", args...).CombinedOutput(); err != nil {
+		if out, err := proc.Command("cp", args...).CombinedOutput(); err != nil {
 			t.Fatalf("cp %v: %v\n%s", args, err, out)
 		}
 	}
@@ -419,7 +417,6 @@ func copyFixtureScaffold(t *testing.T, root, proj string) {
 }
 
 func rewriteFixtureHooks(t *testing.T, proj string) {
-	t.Helper()
 	for _, rel := range []string{".claude/settings.json", ".codex/hooks.json", ".gemini/settings.json"} {
 		path := filepath.Join(proj, rel)
 		data, err := os.ReadFile(path)
@@ -459,7 +456,7 @@ func slowestPhase(tsvPath string) (string, float64) {
 func TestProjectParityNoWritesAndTimings(t *testing.T) {
 	root := repoRoot(t)
 	binary := filepath.Join(t.TempDir(), "leftlane")
-	build := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-o", binary, "./cmd/leftlane")
+	build := proc.Command("go", "build", "-trimpath", "-buildvcs=false", "-o", binary, "./cmd/leftlane")
 	build.Dir = root
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build leftlane: %v\n%s", err, out)
@@ -487,7 +484,7 @@ func TestProjectParityNoWritesAndTimings(t *testing.T) {
 	})
 	goElapsed := time.Since(gt0)
 
-	cmd := exec.Command("sh", filepath.Join(root, "verify.sh"), "--tool", "refundtest", shellProj, noTests, fault)
+	cmd := proc.Command("sh", filepath.Join(root, "verify.sh"), "--tool", "refundtest", shellProj, noTests, fault)
 	cmd.Env = shEnv
 	st0 := time.Now()
 	shOut, shErr := cmd.CombinedOutput()

@@ -3,10 +3,11 @@ package settings
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/arnelkujevic/leftlane/internal/proc"
 )
 
 func validConfig(t *testing.T) []byte {
@@ -105,7 +106,7 @@ func marshalConfig(t *testing.T, value map[string]any) []byte {
 
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	cmd := proc.Command("git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
 	if out, err := cmd.CombinedOutput(); err != nil {

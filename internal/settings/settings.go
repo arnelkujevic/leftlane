@@ -8,11 +8,12 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/arnelkujevic/leftlane/internal/proc"
 )
 
 const FileName = "leftlane.json"
@@ -105,7 +106,7 @@ func load(dir string) (Config, []byte, error) {
 }
 
 func LoadCommitted(dir string) (Config, error) {
-	root, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+	root, err := proc.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output()
 	if err != nil {
 		return Config{}, fmt.Errorf("leftlane.json requires a Git project: %w", err)
 	}
@@ -114,11 +115,11 @@ func LoadCommitted(dir string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	tracked := exec.Command("git", "-C", dir, "ls-files", "--error-unmatch", "--", FileName)
+	tracked := proc.Command("git", "-C", dir, "ls-files", "--error-unmatch", "--", FileName)
 	if out, err := tracked.CombinedOutput(); err != nil {
 		return Config{}, fmt.Errorf("%s is not tracked: %s", FileName, strings.TrimSpace(string(out)))
 	}
-	committed := exec.Command("git", "-C", dir, "show", "HEAD:"+FileName)
+	committed := proc.Command("git", "-C", dir, "show", "HEAD:"+FileName)
 	data, err := committed.Output()
 	if err != nil {
 		return Config{}, fmt.Errorf("%s is not in HEAD: %w", FileName, err)

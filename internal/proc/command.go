@@ -8,7 +8,7 @@ import (
 
 // Command creates a process command.
 func Command(name string, args ...string) *exec.Cmd {
-	return exec.Command(name, args...)
+	return CommandContext(context.Background(), name, args...)
 }
 
 // CommandContext creates a process command bound to ctx.
