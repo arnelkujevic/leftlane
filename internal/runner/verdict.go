@@ -70,7 +70,7 @@ func rejectDuplicateKeys(data []byte) error {
 		}
 		switch delim {
 		case '{':
-			keys := make(map[string]bool)
+			var keys []string
 			for decoder.More() {
 				token, err := decoder.Token()
 				if err != nil {
@@ -80,11 +80,10 @@ func rejectDuplicateKeys(data []byte) error {
 				if !ok {
 					return fmt.Errorf("object key is not a string: %v", token)
 				}
-				key = strings.ToLower(key)
-				if keys[key] {
+				if hasCaseFoldedKey(keys, key) {
 					return fmt.Errorf("duplicate object key %q", key)
 				}
-				keys[key] = true
+				keys = append(keys, key)
 				if err := scan(); err != nil {
 					return err
 				}
@@ -111,4 +110,13 @@ func rejectDuplicateKeys(data []byte) error {
 		return err
 	}
 	return nil
+}
+
+func hasCaseFoldedKey(keys []string, key string) bool {
+	for _, seen := range keys {
+		if strings.EqualFold(key, seen) {
+			return true
+		}
+	}
+	return false
 }

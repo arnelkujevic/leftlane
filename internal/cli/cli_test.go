@@ -246,6 +246,22 @@ func TestRunnerFindingsReadOnlyLegacyEnvelope(t *testing.T) {
 	}
 }
 
+func TestRunnerReviewVerdictRejectsUnicodeCaseFoldDuplicates(t *testing.T) {
+	for _, data := range []string{
+		`{"findings":[{"severity":"important","message":"must fix"}],"findingſ":[]}`,
+		`{"findings":[{"severity":"important","ſeverity":"nit","message":"must fix"}]}`,
+	} {
+		path := filepath.Join(t.TempDir(), "review.json")
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errBuf bytes.Buffer
+		if code := Run([]string{"runner", "review-verdict", path}, &out, &errBuf); code != 1 || out.Len() != 0 || !strings.Contains(errBuf.String(), "review failed") {
+			t.Fatalf("Unicode duplicate %q: exit=%d stdout=%q stderr=%q", data, code, out.String(), errBuf.String())
+		}
+	}
+}
+
 func TestPublicationBadArgs(t *testing.T) {
 	cases := [][]string{
 		{"publication"},
