@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -37,7 +38,7 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "%v\n", err)
 			return 2
 		}
-		verdict, err := runner.ParseReviewVerdict(data)
+		verdict, err := parseFindingVerdict(data)
 		if err != nil {
 			writeReviewFailure(stderr, err)
 			return 1
@@ -58,7 +59,7 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "%v\n", err)
 			return 2
 		}
-		verdict, err := runner.ParseReviewVerdict(data)
+		verdict, err := parseFindingVerdict(data)
 		if err != nil {
 			writeReviewFailure(stderr, err)
 			return 1
@@ -110,6 +111,12 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "runner: unknown subcommand %s\n", args[0])
 		return 2
 	}
+}
+
+func parseFindingVerdict(data []byte) (runner.ReviewVerdict, error) {
+	// upkeep.sh adds this exact presentation header before saving the review JSON.
+	data = bytes.TrimPrefix(data, []byte("\n## Second look\n\n"))
+	return runner.ParseReviewVerdict(data)
 }
 
 func writeReviewFailure(stderr io.Writer, err error) {
