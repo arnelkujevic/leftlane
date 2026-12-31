@@ -342,10 +342,9 @@ exit 0
 	writeFile(t, f.project, ".agents/ü.md", "rule\n", 0o644)
 
 	reply = runStop(t, entry, env, "one")
-	if reply.Decision != "allow" ||
-		!strings.Contains(reply.Reason, ".agents/a.md") ||
-		!strings.Contains(reply.Reason, ".agents/ü.md") {
-		t.Fatalf("changed rules = %+v, want allowed stop naming renamed and Unicode rule files", reply)
+	if !strings.Contains(reply.SystemMessage, ".agents/a.md") ||
+		!strings.Contains(reply.SystemMessage, ".agents/ü.md") {
+		t.Fatalf("changed rules = %+v, want a system message naming renamed and Unicode rule files", reply)
 	}
 	if got := stopCheckCount(t, env["CHECK_LOG"]); got != 1 {
 		t.Fatalf("changed rule checks = %d runs, want 1", got)
