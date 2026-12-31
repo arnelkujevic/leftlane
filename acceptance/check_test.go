@@ -23,6 +23,18 @@ func TestCheckAcceptanceNamesBrokenLinkAndKey(t *testing.T) {
 			t.Errorf("check output omitted %q: %s", path, output)
 		}
 	}
+	if got := strings.Count(string(output), "Fix:"); got < 2 {
+		t.Fatalf("check output has %d Fix hints, want one for links and one for keys: %s", got, output)
+	}
+	if err := os.Remove(filepath.Join(f.project, "doc.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.project, "token.txt", "a private key name in program text\n", 0o644)
+	gitRun(t, f.project, "add", "-A")
+	output, err = entry.run(context.Background(), f.baseEnv(nil), "check")
+	if shellStatus(err) != 0 {
+		t.Fatalf("check rejected program text without key material: %v\n%s", err, output)
+	}
 }
 
 func TestCheckAcceptanceResolvesAgentLinks(t *testing.T) {
@@ -143,5 +155,78 @@ func TestCheckAcceptanceRejectsPortableTemplateAndExternalReferenceViolations(t 
 		if !strings.Contains(string(output), issue) {
 			t.Errorf("check output omitted %q: %s", issue, output)
 		}
+	}
+}
+
+
+func TestCheckAcceptanceReportsFailedAndMissingSuitesButSkipsAgents(t *testing.T) {
+	f, entry := newCheckAcceptanceFixture(t)
+	writeFile(t, f.project, "tests/land.test.sh", "#!/bin/sh\nexit 1\n", 0o755)
+	writeFile(t, f.project, "tests/upkeep.test.sh", "#!/bin/sh\necho nothing\n", 0o755)
+	writeFile(t, f.project, "tests/policy.test.sh", "#!/bin/sh\nexit 124\n", 0o755)
+	writeFile(t, f.project, "tests/one-more.test.sh", "#!/bin/sh\nexit 1\n", 0o755)
+	writeFile(t, f.project, "tests/agents.test.sh", "#!/bin/sh\nexit 1\n", 0o755)
+	if err := os.Remove(filepath.Join(f.project, "tests/verify.test.sh")); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, f.project, "add", "-A")
+
+	output, err := entry.run(context.Background(), f.baseEnv(nil), "check")
+	if shellStatus(err) == 0 {
+		t.Fatalf("check accepted missing and failing suites: %s", output)
+	}
+	for _, want := range []string{
+		"land.test.sh is red", "upkeep.test.sh is red", "policy.test.sh is red",
+		"one-more.test.sh is red", "verify.test.sh is red",
+	} {
+		if !strings.Contains(string(output), want) {
+			t.Errorf("check output omitted %q: %s", want, output)
+		}
+	}
+	if strings.Contains(string(output), "agents.test.sh") {
+		t.Fatalf("check unexpectedly ran the agent-client suite: %s", output)
+	}
+}
+
+func TestCheckAcceptanceRecordsRedAndExit124ChildrenInTimings(t *testing.T) {
+	f, entry := newCheckAcceptanceFixture(t)
+	writeFile(t, f.project, "tests/land.test.sh", "#!/bin/sh\nexit 1\n", 0o755)
+	writeFile(t, f.project, "tests/upkeep.test.sh", "#!/bin/sh\necho nothing\n", 0o755)
+	writeFile(t, f.project, "tests/policy.test.sh", "#!/bin/sh\nexit 124\n", 0o755)
+	gitRun(t, f.project, "add", "-A")
+	timings := filepath.Join(f.root, "timings")
+	if err := os.MkdirAll(timings, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := entry.run(context.Background(), f.baseEnv(map[string]string{"LEFTLANE_TIMINGS": timings}), "check")
+	if shellStatus(err) == 0 {
+		t.Fatalf("check accepted red suites while recording timings: %s", output)
+	}
+	data, err := os.ReadFile(filepath.Join(timings, "suites.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][3]string{
+		"land":   {"1", "0", "1"},
+		"upkeep": {"0", "0", "1"},
+		"policy": {"124", "0", "1"},
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) < 7 {
+			continue
+		}
+		values, ok := want[fields[0]]
+		if !ok {
+			continue
+		}
+		if fields[4] != values[0] || fields[5] != values[1] || fields[6] != values[2] {
+			t.Errorf("%s timing = %v, want exit/timeout/failed %v", fields[0], fields[4:7], values)
+		}
+		delete(want, fields[0])
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing suite timing rows: %v\n%s", want, data)
 	}
 }
