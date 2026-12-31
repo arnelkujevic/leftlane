@@ -227,6 +227,27 @@ func TestCrashRecoveryMatrix(t *testing.T) {
 	})
 }
 
+func TestPublishRejectsUnverifiedCandidate(t *testing.T) {
+	dir := t.TempDir()
+	remote := &fakeRemote{ancestors: true, createdNum: 17}
+	_, err := Publish(PublishOptions{
+		LockPath:    filepath.Join(dir, "lock"),
+		GuardPath:   filepath.Join(dir, "guard"),
+		PendingPath: filepath.Join(dir, "pending"),
+		SelfPID:     os.Getpid(),
+		Branch:      "ticket/1",
+		Title:       "Ticket",
+		Body:        "draft body\n",
+		Previous:    "-",
+		Base:        shaBase,
+		Revision:    shaRev1,
+		Client:      remote,
+	})
+	if err == nil || remote.pushCalls != 0 || remote.createCalls != 0 {
+		t.Fatalf("unverified candidate published: err=%v push=%d create=%d", err, remote.pushCalls, remote.createCalls)
+	}
+}
+
 func TestConcurrentWorkersLockRace(t *testing.T) {
 	dir := t.TempDir()
 	lock := filepath.Join(dir, "upkeep-lock-ticket-1")
