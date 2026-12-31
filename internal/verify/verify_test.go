@@ -318,14 +318,10 @@ func makeFixtureProject(t *testing.T, root, binary string) (proj, shellProj, too
 	tmp := t.TempDir()
 	proj = filepath.Join(tmp, "proj")
 	toolDir = filepath.Join(tmp, "tool")
-	if err := os.MkdirAll(filepath.Join(proj, "scripts"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(proj, ".github/workflows"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(toolDir, 0o755); err != nil {
-		t.Fatal(err)
+	for _, dir := range []string{filepath.Join(proj, "scripts"), filepath.Join(proj, ".github/workflows"), toolDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	toolScript := "#!/bin/sh\ngrep -q '^test' \"$1\" || { echo \"0 tests\"; exit 0; }\n. ./rule.txt; [ \"$(refund 500 900)\" = 500 ] && echo \"1 test passed\"\n"
 	if err := os.WriteFile(filepath.Join(toolDir, "refundtest"), []byte(toolScript), 0o755); err != nil {
@@ -333,21 +329,13 @@ func makeFixtureProject(t *testing.T, root, binary string) (proj, shellProj, too
 	}
 	_ = os.WriteFile(filepath.Join(proj, "rule.txt"), []byte("refund() { echo $(($1 < $2 ? $1 : $2)); }\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(proj, "cases.txt"), []byte("test refund is capped\n"), 0o644)
-	config := `{"files":["leftlane.json"],"directories":["scripts",".github",".githooks",".agents",".claude",".codex",".gemini"],"tests":"(^|/)(tests?|__tests__|spec)/|[._-](test|spec)s?[.][a-z]+$","key":"(gh[opsur]_|github_pat_|sk-ant-|sk-proj-|AKIA|xox[bp]-)[A-Za-z0-9_-]{16}","deny":["git push --force"],"seconds":{"suite":1,"stop":2,"hook":3,"check":5,"agent":3600,"checks":1800,"ci":600},"check":["sh","scripts/check.sh"],"try":["sh","scripts/try.sh"]}`
-	_ = os.WriteFile(filepath.Join(proj, "leftlane.json"), []byte(config), 0o644)
-	if err := os.WriteFile(filepath.Join(proj, "leftlane"), []byte("#!/bin/sh\nexec \""+binary+"\" \"$@\"\n"), 0o755); err != nil {
-		t.Fatal(err)
+	writeFixtureBootstrap(t, root, proj, binary)
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-qm", "Before setup"}} {
+		runGit(t, proj, args...)
 	}
-	if out, err := exec.Command("cp", filepath.Join(root, "leftlane.pin"), filepath.Join(proj, "leftlane.pin")).CombinedOutput(); err != nil {
-		t.Fatalf("copy pin: %v\n%s", err, out)
-	}
-	runGit(t, proj, "init", "-q", "-b", "main")
-	runGit(t, proj, "add", "-A")
-	runGit(t, proj, "commit", "-qm", "Before setup")
 
 	copyFixtureScaffold(t, root, proj)
 	rewriteFixtureHooks(t, proj)
-	copyFixtureWorkflow(t, root, proj)
 	fakePat := "ghp_" + "[A-Za-z0-9]{36}"
 	checkSH := fmt.Sprintf("#!/bin/sh\ncd \"$(dirname \"$0\")/..\" || exit 1\ngit ls-files -co --exclude-standard | xargs grep -lE '%s' && { echo \"token found\"; exit 1; }\nred=0\nout=$(refundtest cases.txt 2>&1) || { echo \"$out\"; red=1; }\necho \"$out\" | grep -Eq '^[1-9][0-9]* test' || { echo \"no test passed\"; red=1; }\nexit $red\n", fakePat)
 	_ = os.WriteFile(filepath.Join(proj, "scripts/check.sh"), []byte(checkSH), 0o755)
@@ -363,16 +351,9 @@ func makeFixtureProject(t *testing.T, root, binary string) (proj, shellProj, too
 	_ = os.WriteFile(filepath.Join(proj, ".gitattributes"), []byte("leftlane text eol=lf\nleftlane.pin text eol=lf\nleftlane.json text eol=lf\n.githooks/* text eol=lf\nscripts/*.sh text eol=lf\nscripts/limit text eol=lf\nscripts/agent text eol=lf\n"), 0o644)
 	runGit(t, proj, "add", "-A")
 	runGit(t, proj, "commit", "-qm", "Set up")
-	shellProj = proj
-	proj = filepath.Join(tmp, "proj-go")
+	shellProj, proj = proj, filepath.Join(tmp, "proj-go")
 	if out, err := exec.Command("cp", "-R", shellProj, proj).CombinedOutput(); err != nil {
 		t.Fatalf("copy shell fixture: %v\n%s", err, out)
-	}
-	if err := os.WriteFile(filepath.Join(proj, "leftlane"), []byte("#!/bin/sh\nexec \""+binary+"\" \"$@\"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.Command("cp", filepath.Join(root, "leftlane.pin"), filepath.Join(proj, "leftlane.pin")).CombinedOutput(); err != nil {
-		t.Fatalf("copy pin: %v\n%s", err, out)
 	}
 	if err := snapshot.Write(root, proj); err != nil {
 		t.Fatalf("snapshot.Write: %v", err)
@@ -380,16 +361,33 @@ func makeFixtureProject(t *testing.T, root, binary string) (proj, shellProj, too
 	runGit(t, proj, "add", "-A")
 	runGit(t, proj, "commit", "-qm", "Add bootstrap files")
 
+	noTestsPatch, faultPatch = fixturePatches(t, tmp, proj)
+	return proj, shellProj, toolDir, noTestsPatch, faultPatch
+}
+
+func fixturePatches(t *testing.T, tmp, proj string) (noTestsPatch, faultPatch string) {
+	t.Helper()
 	noTestsPatch = filepath.Join(tmp, "no-tests.patch")
 	_ = os.WriteFile(filepath.Join(proj, "cases.txt"), []byte("skip refund is capped\n"), 0o644)
 	_ = os.WriteFile(noTestsPatch, []byte(runGit(t, proj, "diff")), 0o644)
 	runGit(t, proj, "checkout", "-q", "cases.txt")
-
 	faultPatch = filepath.Join(tmp, "fault.patch")
 	_ = os.WriteFile(filepath.Join(proj, "rule.txt"), []byte("refund() { echo $2; }\n"), 0o644)
 	_ = os.WriteFile(faultPatch, []byte(runGit(t, proj, "diff")), 0o644)
 	runGit(t, proj, "checkout", "-q", "rule.txt")
-	return proj, shellProj, toolDir, noTestsPatch, faultPatch
+	return noTestsPatch, faultPatch
+}
+
+func writeFixtureBootstrap(t *testing.T, root, proj, binary string) {
+	t.Helper()
+	config := `{"files":["leftlane.json"],"directories":["scripts",".github",".githooks",".agents",".claude",".codex",".gemini"],"tests":"(^|/)(tests?|__tests__|spec)/|[._-](test|spec)s?[.][a-z]+$","key":"(gh[opsur]_|github_pat_|sk-ant-|sk-proj-|AKIA|xox[bp]-)[A-Za-z0-9_-]{16}","deny":["git push --force"],"seconds":{"suite":1,"stop":2,"hook":3,"check":5,"agent":3600,"checks":1800,"ci":600},"check":["sh","scripts/check.sh"],"try":["sh","scripts/try.sh"]}`
+	_ = os.WriteFile(filepath.Join(proj, "leftlane.json"), []byte(config), 0o644)
+	if err := os.WriteFile(filepath.Join(proj, "leftlane"), []byte("#!/bin/sh\nexec \""+binary+"\" \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("cp", filepath.Join(root, "leftlane.pin"), filepath.Join(proj, "leftlane.pin")).CombinedOutput(); err != nil {
+		t.Fatalf("copy pin: %v\n%s", err, out)
+	}
 }
 
 func copyFixtureScaffold(t *testing.T, root, proj string) {
@@ -411,6 +409,13 @@ func copyFixtureScaffold(t *testing.T, root, proj string) {
 	for _, name := range []string{"dependabot.yml", "PULL_REQUEST_TEMPLATE.md"} {
 		copy(filepath.Join(root, ".github", name), filepath.Join(proj, ".github"))
 	}
+	for _, rel := range []string{".github/workflows/copilot-setup-steps.yml", ".github/agents/maintainer.agent.md", ".github/copilot-instructions.md"} {
+		dest := filepath.Join(proj, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		copy(filepath.Join(root, filepath.FromSlash(rel)), dest)
+	}
 }
 
 func rewriteFixtureHooks(t *testing.T, proj string) {
@@ -423,19 +428,6 @@ func rewriteFixtureHooks(t *testing.T, proj string) {
 		}
 		if err := os.WriteFile(path, []byte(strings.ReplaceAll(string(data), "./leftlane hook stop", "sh scripts/stop.sh")), 0o644); err != nil {
 			t.Fatal(err)
-		}
-	}
-}
-
-func copyFixtureWorkflow(t *testing.T, root, proj string) {
-	t.Helper()
-	for _, rel := range []string{".github/workflows/copilot-setup-steps.yml", ".github/agents/maintainer.agent.md", ".github/copilot-instructions.md"} {
-		dest := filepath.Join(proj, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if out, err := exec.Command("cp", filepath.Join(root, filepath.FromSlash(rel)), dest).CombinedOutput(); err != nil {
-			t.Fatalf("cp %s: %v\n%s", rel, err, out)
 		}
 	}
 }

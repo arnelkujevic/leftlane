@@ -85,7 +85,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			}
 			return hooks.RunPrePush(hooks.PrePushOptions{Remote: remote, Settings: config, Stdin: os.Stdin, Stderr: stderr})
 		default:
-			fmt.Fprintf(stderr, "unknown hook: %s\n%s", args[1], usage)
+			_, _ = fmt.Fprintf(stderr, "unknown hook: %s\n%s", args[1], usage)
 			return 2
 		}
 	case "check":
@@ -110,7 +110,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		if _, err := settings.Load("."); err != nil {
-			fmt.Fprintf(stderr, "settings: %v\n", err)
+			_, _ = fmt.Fprintf(stderr, "settings: %v\n", err)
 			return 1
 		}
 		return 0
