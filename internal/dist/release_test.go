@@ -95,7 +95,7 @@ func cloneRepo(t *testing.T) string {
 		t.Fatal(err)
 	}
 	dest := filepath.Join(t.TempDir(), "repo")
-	cmd := exec.Command("git", "clone", "--quiet", "--local", root, dest)
+	cmd := exec.Command("git", "clone", "--quiet", "--local", "--no-hardlinks", root, dest)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("clone repo: %v\n%s", err, out)
 	}
