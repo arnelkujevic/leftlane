@@ -53,7 +53,6 @@ func step(state ticketState, event ticketEvent) (ticketState, []ticketEffect, bo
 	}
 	return state, nil, false
 }
-
 func advance(state, from, to ticketState, effects ...ticketEffect) (ticketState, []ticketEffect, bool) {
 	if state != from {
 		return state, nil, false
