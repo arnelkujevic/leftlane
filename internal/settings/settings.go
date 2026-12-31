@@ -133,8 +133,24 @@ func (c Config) Validate() error {
 	if len(c.Files) == 0 || len(c.Directories) == 0 || len(c.Deny) == 0 {
 		return fmt.Errorf("files, directories and deny must be nonempty")
 	}
-	seen := make(map[string]bool, len(c.Files)+len(c.Directories))
-	for _, name := range append(slices.Clone(c.Files), c.Directories...) {
+	if err := protectedPaths(c.Files, c.Directories); err != nil {
+		return err
+	}
+	if err := patterns(c.Tests, c.Key); err != nil {
+		return err
+	}
+	if err := c.Seconds.validate(); err != nil {
+		return err
+	}
+	if err := command("check", c.Check); err != nil {
+		return err
+	}
+	return command("try", c.Try)
+}
+
+func protectedPaths(files, directories []string) error {
+	seen := make(map[string]bool, len(files)+len(directories))
+	for _, name := range append(slices.Clone(files), directories...) {
 		if name == "" || path.IsAbs(name) || path.Clean(name) != name || name == "." || name == ".." || strings.HasPrefix(name, "../") {
 			return fmt.Errorf("invalid protected path %q", name)
 		}
@@ -143,20 +159,22 @@ func (c Config) Validate() error {
 		}
 		seen[name] = true
 	}
-	if strings.TrimSpace(c.Tests) == "" || strings.ContainsAny(c.Tests, "'\r\n\x00") ||
-		strings.TrimSpace(c.Key) == "" || strings.ContainsAny(c.Key, "'\r\n\x00") || strings.Contains(c.Key, "/") {
+	return nil
+}
+
+func patterns(tests, key string) error {
+	if strings.TrimSpace(tests) == "" || strings.ContainsAny(tests, "'\r\n\x00") ||
+		strings.TrimSpace(key) == "" || strings.ContainsAny(key, "'\r\n\x00") || strings.Contains(key, "/") {
 		return fmt.Errorf("tests and key must be single shell patterns")
 	}
-	if c.Seconds.Suite <= 0 || c.Seconds.Stop <= c.Seconds.Suite || c.Seconds.Hook <= c.Seconds.Stop ||
-		c.Seconds.Hook > math.MaxInt/1000 || c.Seconds.Check <= 0 || c.Seconds.Agent <= 0 || c.Seconds.Checks <= 0 ||
-		c.Seconds.CI <= 0 || c.Seconds.CI%60 != 0 {
+	return nil
+}
+
+func (s Seconds) validate() error {
+	if s.Suite <= 0 || s.Stop <= s.Suite || s.Hook <= s.Stop ||
+		s.Hook > math.MaxInt/1000 || s.Check <= 0 || s.Agent <= 0 || s.Checks <= 0 ||
+		s.CI <= 0 || s.CI%60 != 0 {
 		return fmt.Errorf("invalid seconds: use positive values, suite < stop < hook and whole minutes for ci")
-	}
-	if err := command("check", c.Check); err != nil {
-		return err
-	}
-	if err := command("try", c.Try); err != nil {
-		return err
 	}
 	return nil
 }

@@ -23,7 +23,7 @@ const usage = "usage: leftlane <version|help|dist|setup|update|release build|pin
 // It returns 0 on success, 1 on runtime/missing-proof failure, and 2 on invalid usage, with no side effects on usage errors.
 func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprint(stderr, usage)
+		_, _ = fmt.Fprint(stderr, usage)
 		return 2
 	}
 	var config settings.Config
@@ -31,7 +31,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		var err error
 		config, err = settings.LoadCommitted(".")
 		if err != nil {
-			fmt.Fprintf(stderr, "settings: %v\n", err)
+			_, _ = fmt.Fprintf(stderr, "settings: %v\n", err)
 			return 1
 		}
 	}
@@ -64,19 +64,19 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return hooks.RunPrePush(hooks.PrePushOptions{Remote: remote, Settings: config, Stdin: os.Stdin, Stderr: stderr})
 	case "hook":
 		if len(args) < 2 {
-			fmt.Fprint(stderr, usage)
+			_, _ = fmt.Fprint(stderr, usage)
 			return 2
 		}
 		switch args[1] {
 		case "stop":
 			if len(args) != 2 {
-				fmt.Fprintf(stderr, "hook stop takes no arguments\n%s", usage)
+				_, _ = fmt.Fprintf(stderr, "hook stop takes no arguments\n%s", usage)
 				return 2
 			}
 			return hooks.RunStop(hooks.StopOptions{Settings: config, Stdin: os.Stdin, Stdout: stdout, Stderr: stderr})
 		case "pre-push":
 			if len(args) > 3 {
-				fmt.Fprintf(stderr, "hook pre-push accepts at most one remote\n%s", usage)
+				_, _ = fmt.Fprintf(stderr, "hook pre-push accepts at most one remote\n%s", usage)
 				return 2
 			}
 			remote := "origin"

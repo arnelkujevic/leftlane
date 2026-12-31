@@ -345,57 +345,9 @@ func makeFixtureProject(t *testing.T, root, binary string) (proj, shellProj, too
 	runGit(t, proj, "add", "-A")
 	runGit(t, proj, "commit", "-qm", "Before setup")
 
-	cpArgs := []string{"-R",
-		filepath.Join(root, ".githooks"),
-		filepath.Join(root, ".agents"),
-		filepath.Join(root, ".claude"),
-		filepath.Join(root, ".codex"),
-		filepath.Join(root, ".gemini"),
-		filepath.Join(root, "opencode.json"),
-		proj + "/",
-	}
-	if out, err := exec.Command("cp", cpArgs...).CombinedOutput(); err != nil {
-		t.Fatalf("cp setup: %v\n%s", err, out)
-	}
-	for _, f := range []string{"stop.sh", "limit", "agent", "land.sh", "upkeep.sh", "resolve-cli.sh"} {
-		if out, err := exec.Command("cp", "-p", filepath.Join(root, "scripts", f), filepath.Join(proj, "scripts")).CombinedOutput(); err != nil {
-			t.Fatalf("cp %s: %v\n%s", f, err, out)
-		}
-	}
-	_ = os.MkdirAll(filepath.Join(proj, ".github/ISSUE_TEMPLATE"), 0o755)
-	for _, f := range []string{"task.yml", "bug.yml", "epic.yml"} {
-		if out, err := exec.Command("cp", filepath.Join(root, ".github/ISSUE_TEMPLATE", f), filepath.Join(proj, ".github/ISSUE_TEMPLATE")).CombinedOutput(); err != nil {
-			t.Fatalf("cp %s: %v\n%s", f, err, out)
-		}
-	}
-	for _, f := range []string{"dependabot.yml", "PULL_REQUEST_TEMPLATE.md"} {
-		if out, err := exec.Command("cp", filepath.Join(root, ".github", f), filepath.Join(proj, ".github")).CombinedOutput(); err != nil {
-			t.Fatalf("cp %s: %v\n%s", f, err, out)
-		}
-	}
-	for _, rel := range []string{".claude/settings.json", ".codex/hooks.json", ".gemini/settings.json"} {
-		path := filepath.Join(proj, rel)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(strings.ReplaceAll(string(data), "./leftlane hook stop", "sh scripts/stop.sh")), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, rel := range []string{
-		".github/workflows/copilot-setup-steps.yml",
-		".github/agents/maintainer.agent.md",
-		".github/copilot-instructions.md",
-	} {
-		dest := filepath.Join(proj, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if out, err := exec.Command("cp", filepath.Join(root, filepath.FromSlash(rel)), dest).CombinedOutput(); err != nil {
-			t.Fatalf("cp %s: %v\n%s", rel, err, out)
-		}
-	}
+	copyFixtureScaffold(t, root, proj)
+	rewriteFixtureHooks(t, proj)
+	copyFixtureWorkflow(t, root, proj)
 	fakePat := "ghp_" + "[A-Za-z0-9]{36}"
 	checkSH := fmt.Sprintf("#!/bin/sh\ncd \"$(dirname \"$0\")/..\" || exit 1\ngit ls-files -co --exclude-standard | xargs grep -lE '%s' && { echo \"token found\"; exit 1; }\nred=0\nout=$(refundtest cases.txt 2>&1) || { echo \"$out\"; red=1; }\necho \"$out\" | grep -Eq '^[1-9][0-9]* test' || { echo \"no test passed\"; red=1; }\nexit $red\n", fakePat)
 	_ = os.WriteFile(filepath.Join(proj, "scripts/check.sh"), []byte(checkSH), 0o755)
@@ -438,6 +390,54 @@ func makeFixtureProject(t *testing.T, root, binary string) (proj, shellProj, too
 	_ = os.WriteFile(faultPatch, []byte(runGit(t, proj, "diff")), 0o644)
 	runGit(t, proj, "checkout", "-q", "rule.txt")
 	return proj, shellProj, toolDir, noTestsPatch, faultPatch
+}
+
+func copyFixtureScaffold(t *testing.T, root, proj string) {
+	t.Helper()
+	copy := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("cp", args...).CombinedOutput(); err != nil {
+			t.Fatalf("cp %v: %v\n%s", args, err, out)
+		}
+	}
+	copy("-R", filepath.Join(root, ".githooks"), filepath.Join(root, ".agents"), filepath.Join(root, ".claude"), filepath.Join(root, ".codex"), filepath.Join(root, ".gemini"), filepath.Join(root, "opencode.json"), proj+"/")
+	for _, name := range []string{"stop.sh", "limit", "agent", "land.sh", "upkeep.sh", "resolve-cli.sh"} {
+		copy("-p", filepath.Join(root, "scripts", name), filepath.Join(proj, "scripts"))
+	}
+	_ = os.MkdirAll(filepath.Join(proj, ".github/ISSUE_TEMPLATE"), 0o755)
+	for _, name := range []string{"task.yml", "bug.yml", "epic.yml"} {
+		copy(filepath.Join(root, ".github/ISSUE_TEMPLATE", name), filepath.Join(proj, ".github/ISSUE_TEMPLATE"))
+	}
+	for _, name := range []string{"dependabot.yml", "PULL_REQUEST_TEMPLATE.md"} {
+		copy(filepath.Join(root, ".github", name), filepath.Join(proj, ".github"))
+	}
+}
+
+func rewriteFixtureHooks(t *testing.T, proj string) {
+	t.Helper()
+	for _, rel := range []string{".claude/settings.json", ".codex/hooks.json", ".gemini/settings.json"} {
+		path := filepath.Join(proj, rel)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(strings.ReplaceAll(string(data), "./leftlane hook stop", "sh scripts/stop.sh")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func copyFixtureWorkflow(t *testing.T, root, proj string) {
+	t.Helper()
+	for _, rel := range []string{".github/workflows/copilot-setup-steps.yml", ".github/agents/maintainer.agent.md", ".github/copilot-instructions.md"} {
+		dest := filepath.Join(proj, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("cp", filepath.Join(root, filepath.FromSlash(rel)), dest).CombinedOutput(); err != nil {
+			t.Fatalf("cp %s: %v\n%s", rel, err, out)
+		}
+	}
 }
 
 func slowestPhase(tsvPath string) (string, float64) {

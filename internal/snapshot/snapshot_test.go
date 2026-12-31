@@ -63,8 +63,13 @@ func TestBuildAndWriteSnapshotsKitFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(orig) })
+	assertEmptyManifest(t, kit)
+	assertPartialManifest(t, kit)
+	assertFullManifest(t, kit)
+}
 
-	// 1. Empty installation
+func assertEmptyManifest(t *testing.T, kit string) {
+	t.Helper()
 	emptyProj := filepath.Join(t.TempDir(), "empty project")
 	if err := os.MkdirAll(filepath.Join(emptyProj, ".agents"), 0o755); err != nil {
 		t.Fatal(err)
@@ -80,8 +85,10 @@ func TestBuildAndWriteSnapshotsKitFiles(t *testing.T) {
 	if want := []byte("Leftlane " + strings.TrimRight(string(version), "\r\n") + "\n"); !bytes.Equal(gotEmpty, want) {
 		t.Fatalf("empty manifest = %q, want %q", gotEmpty, want)
 	}
+}
 
-	// 2. Partial + edited installation (project edit must still record kit hash)
+func assertPartialManifest(t *testing.T, kit string) {
+	t.Helper()
 	partial := filepath.Join(t.TempDir(), "partial")
 	if err := os.MkdirAll(filepath.Join(partial, ".agents"), 0o755); err != nil {
 		t.Fatal(err)
@@ -109,8 +116,10 @@ func TestBuildAndWriteSnapshotsKitFiles(t *testing.T) {
 	if strings.Contains(string(gotPartial), "scripts/check.sh") || strings.Contains(string(gotPartial), "scripts/try.sh") {
 		t.Fatalf("project check commands appeared in kit manifest:\n%s", gotPartial)
 	}
+}
 
-	// 3. Full installation + atomic Write parity
+func assertFullManifest(t *testing.T, kit string) {
+	t.Helper()
 	full := filepath.Join(t.TempDir(), "full")
 	if err := os.MkdirAll(full, 0o755); err != nil {
 		t.Fatal(err)

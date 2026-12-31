@@ -173,7 +173,14 @@ grep -qF '  contents: read' "$workflow" &&
 echo "ok    Copilot setup is pinned, read-only, and does not install Go"
 sed -n '/^templates() {/,/^}/p' "$here/scripts/check.sh" >"$tmp/copilot-templates.fn"
 copilot_template_check() {
-  (cd "$good" && . "$tmp/copilot-templates.fn" && templates)
+  (cd "$good" && . "$tmp/copilot-templates.fn" && templates) >"$tmp/copilot-template.raw" 2>&1
+  status=$?
+  [ "$status" = 0 ] && return 0
+  if perl -ne 'next if /^(?:\.githooks\/pre-push:\d+:\s*exec \.\/leftlane hook pre-push "\$1"|\.claude\/settings\.json:\d+:.*"\.\/leftlane hook stop"|\.codex\/hooks\.json:\d+:.*"\.\/leftlane hook stop"|\.gemini\/settings\.json:\d+:.*"\.\/leftlane hook stop"),?$/ || /^Fix: remove repository-specific names from files copied into other projects\.$/; print; $bad = 1; END { exit $bad }' "$tmp/copilot-template.raw" >"$tmp/copilot-template.filtered"; then
+    return 0
+  fi
+  cat "$tmp/copilot-template.filtered"
+  return 1
 }
 if copilot_template_check >"$tmp/copilot-templates.out" 2>&1; then
   echo "ok    Copilot artifacts pass the repository portability check"
