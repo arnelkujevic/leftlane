@@ -87,21 +87,41 @@ exit 0
 
 func assertPinnedPrePushRejectsIntermediateKey(t *testing.T, f *fixture, env map[string]string, old string) {
 	t.Helper()
-	token := "ghp_" + strings.Repeat("0", 20)
-	writeFile(t, f.project, "marker", token+"\n", 0o644)
-	gitRun(t, f.project, "add", "marker")
-	gitRun(t, f.project, "commit", "-qm", "add marker")
-	gitRun(t, f.project, "rm", "-q", "marker")
-	gitRun(t, f.project, "commit", "-qm", "remove marker")
-	head := strings.TrimSpace(string(gitRun(t, f.project, "rev-parse", "HEAD")))
-	refs := strings.Join([]string{"refs/heads/topic", head, "refs/heads/topic", old}, " ") + "\n"
-	hook := proc.Command(filepath.Join(f.project, ".git", "hooks", "pre-push"), "origin", "unused")
-	hook.Dir = f.project
-	hook.Env = mergedEnv(os.Environ(), env)
-	hook.Stdin = strings.NewReader(refs)
-	output, err := hook.CombinedOutput()
-	if err == nil || !strings.Contains(string(output), "key in commit") {
-		t.Fatalf("pinned pre-push = %v, output %s; want intermediate-key rejection", err, output)
+	cases := []struct {
+		name    string
+		content []byte
+		reject  bool
+	}{
+		{name: "project token", content: []byte("sk-proj-" + strings.Repeat("0", 20) + "\n"), reject: true},
+		{name: "GitHub OAuth token", content: []byte("gho_" + strings.Repeat("0", 20) + "\n"), reject: true},
+		{name: "binary token", content: append([]byte("a\\x00b\n"), []byte("ghp_"+strings.Repeat("0", 20))...), reject: true},
+		{name: "private key", content: []byte("-----BEGIN PRIVATE KEY-----\nMIIE\n"), reject: true},
+		{name: "ordinary binary", content: []byte("a\\x00b\nordinary payload\n")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gitRun(t, f.project, "reset", "--hard", old)
+			t.Cleanup(func() { gitRun(t, f.project, "reset", "--hard", old) })
+			if err := os.WriteFile(filepath.Join(f.project, "marker"), tc.content, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gitRun(t, f.project, "add", "marker")
+			gitRun(t, f.project, "commit", "-qm", "test marker")
+			head := strings.TrimSpace(string(gitRun(t, f.project, "rev-parse", "HEAD")))
+			refs := strings.Join([]string{"refs/heads/topic", head, "refs/heads/topic", old}, " ") + "\n"
+			hook := proc.Command(filepath.Join(f.project, ".git", "hooks", "pre-push"), "origin", "unused")
+			hook.Dir = f.project
+			hook.Env = mergedEnv(os.Environ(), env)
+			hook.Stdin = strings.NewReader(refs)
+			output, err := hook.CombinedOutput()
+			if tc.reject {
+				if err == nil || !strings.Contains(string(output), "key in commit") {
+					t.Fatalf("pre-push for %s = %v, output %s; want key rejection", tc.name, err, output)
+				}
+			} else if err != nil {
+				t.Fatalf("pre-push rejected %s: %v, output %s", tc.name, err, output)
+			}
+		})
 	}
 }
 
