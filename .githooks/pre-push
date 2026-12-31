@@ -1,2 +1,2 @@
 #!/bin/sh
-exec ./leftlane hook pre-push "$@"
+exec ./leftlane hook pre-push "$1"

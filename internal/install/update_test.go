@@ -29,7 +29,7 @@ func fixture(t *testing.T) (string, string) {
 	}
 	write(t, filepath.Join(kit, "VERSION"), "0.1.0\n")
 	for _, name := range []string{
-		"leftlane.json", "scripts/limit", "scripts/stop.sh", "scripts/agent", "scripts/land.sh", "scripts/upkeep.sh", "scripts/resolve-cli.sh",
+		"leftlane", "leftlane.pin", "leftlane.json", "scripts/limit", "scripts/stop.sh", "scripts/agent", "scripts/land.sh", "scripts/upkeep.sh", "scripts/resolve-cli.sh",
 		".githooks/pre-push", ".agents/ticket.md", ".github/PULL_REQUEST_TEMPLATE.md",
 		".github/workflows/copilot-setup-steps.yml", ".github/agents/maintainer.agent.md", ".github/copilot-instructions.md",
 		".github/ISSUE_TEMPLATE/task.yml", ".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/epic.yml",

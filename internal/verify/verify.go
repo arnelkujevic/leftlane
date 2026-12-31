@@ -88,7 +88,7 @@ var (
 )
 
 var requiredProjectFiles = []string{
-	"scripts/check.sh", "scripts/try.sh", "scripts/stop.sh", "scripts/limit",
+	"leftlane", "leftlane.pin", "leftlane.json", "scripts/check.sh", "scripts/try.sh", "scripts/stop.sh", "scripts/limit",
 	"scripts/agent", "scripts/land.sh", "scripts/upkeep.sh", ".githooks/pre-push",
 	".agents/cleanup.md", ".agents/ticket.md", ".github/workflows/check.yml",
 	".github/workflows/copilot-setup-steps.yml", ".github/agents/maintainer.agent.md", ".github/copilot-instructions.md",
@@ -98,7 +98,7 @@ var requiredProjectFiles = []string{
 }
 
 var lfCheckFiles = []string{
-	"scripts/check.sh", "scripts/try.sh", "scripts/stop.sh", "scripts/limit",
+	"leftlane", "leftlane.pin", "leftlane.json", "scripts/check.sh", "scripts/try.sh", "scripts/stop.sh", "scripts/limit",
 	"scripts/agent", "scripts/land.sh", "scripts/upkeep.sh", ".githooks/pre-push",
 }
 
