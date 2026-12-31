@@ -69,7 +69,7 @@ func TestStopAcceptanceFindsFailuresAcrossCommonOutputFormats(t *testing.T) {
 		},
 		{
 			name:   "failure marker late in a line",
-			output: strings.Repeat("prefix ", 500) + "AssertionError: expected 0 errors got 1" + strings.Repeat("suffix ", 500) + "\nfinal diagnostic\n",
+			output: strings.Repeat("prefix ", 800) + "AssertionError: expected 0 errors got 1" + strings.Repeat("suffix ", 500) + "\nfinal diagnostic\n",
 			want:   []string{"AssertionError: expected 0 errors got 1", "omitted", "final diagnostic"},
 		},
 		{
@@ -118,8 +118,11 @@ sleep 30
 			t.Errorf("timed-out reply omitted %q: %q", want, reply.Reason)
 		}
 	}
-	if reply.Decision != "block" || len(reply.Reason) > 8200 {
-		t.Fatalf("timed-out reply = %+v, want bounded block", reply)
+	if reply.Decision != "block" {
+		t.Fatalf("timed-out reply = %+v, want block", reply)
+	}
+	if got := len(reply.Reason); got > 8200 {
+		t.Fatalf("timed-out reply has %d bytes, want at most 8200", got)
 	}
 }
 
