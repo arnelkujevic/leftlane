@@ -332,6 +332,9 @@ func TestRunStepResumesAtSavedCheckWithoutRerunningWriter(t *testing.T) {
 	if err != nil || result.Action != "published" || result.PRNumber != 93 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
+	if !strings.Contains(result.Body, "Checks passed:\n- scripts/check.sh") {
+		t.Fatalf("published body omitted check evidence: %q", result.Body)
+	}
 	if _, err := os.Stat(writerMarker); !os.IsNotExist(err) {
 		t.Fatalf("writer ran during resume: %v", err)
 	}
