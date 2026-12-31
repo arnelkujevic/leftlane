@@ -147,9 +147,9 @@ n=$(($(ls "$HUB" | grep -c '^input\.') + 1))
 printf '%s' "$1" >"$HUB/input.$n"
 case $n in
 1) echo x >fee ;;
-2) echo "Important: the first thing is wrong" ;;
-4) echo "Important: the second thing is wrong" ;;
-6) echo "Nothing found" ;;
+2) printf '%s\n' '{"findings":[{"severity":"important","message":"Important: the first thing is wrong"}]}' ;;
+4) printf '%s\n' '{"findings":[{"severity":"important","message":"Important: the second thing is wrong"}]}' ;;
+6) printf '%s\n' '{"findings":[]}' ;;
 *) echo "$n" >>fee ;;
 esac
 A
