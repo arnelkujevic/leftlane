@@ -18,9 +18,9 @@ decision() {
     snapshot) rev=c6a439e363b9304e4cb862137a8be4722e047a17
       reason='Keep the prior manifest if Git returns fewer hashes than paths.'
       proof=tests/upgrade.test.sh ;;
-    policy) rev=2f4479fc6603d19d6a36b5cac25032de558a643e
-      reason='Check every consumer. Matching stop and upkeep patterns can hide a stale land list.'
-      proof=internal/policy/policy_test.go ;;
+    policy) rev=01ed9d5b04bcb602bff2a4ec0aed3aff6ac7647c
+      reason='Reject untracked settings and edits to committed policy.'
+      proof=internal/settings/settings_test.go ;;
     gate) rev=d496f981bbbb16ab49dcc69f5e6c18f11eae239e
       reason='Compare successful runs with equal coverage. An empty suite can finish early.'
       proof=tests/stop.test.sh ;;
@@ -30,7 +30,8 @@ decision() {
   git -C "$here" merge-base --is-ancestor "$rev" HEAD 2>/dev/null &&
     git -C "$here" diff-tree --no-commit-id --name-only -r "$rev" -- "$proof" | grep -Fxq "$proof" &&
     [ -s "$here/$proof" ] || { echo "unknown: need local history and $proof for $rev" >&2; return 1; }
-  printf '%s %s\n%s\nProof: sh %s\n' "$1" "$rev" "$reason" "$proof"
+  case $proof in *.go) command="go test ./${proof%/*}" ;; *) command="sh $proof" ;; esac
+  printf '%s %s\n%s\nProof: %s\n' "$1" "$rev" "$reason" "$command"
 }
 
 # Each pair comes from two independent LEFTLANE_TIMINGS directories for the same fixture.

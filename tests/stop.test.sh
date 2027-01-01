@@ -1,6 +1,7 @@
 #!/bin/sh
 # Tests scripts/stop.sh and scripts/limit. Needs git, Go and perl.
 here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/tests/hook-project"
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 fixture=$tmp/fixture
@@ -123,7 +124,9 @@ pinned_hooks() (
   cp -p "$here/scripts/stop.sh" scripts/
   cp -p "$here/.githooks/pre-push" .git/hooks/
   printf 'echo run >>../calls\n[ ! -f red ]\n' >scripts/check.sh
-  git add scripts
+  echo true >scripts/try.sh
+  hook_project pinned
+  git add scripts leftlane leftlane.pin leftlane.json
   git commit -qm base
   old=$(git rev-parse HEAD)
   printf '%s\n' "$tmp/resolver" "$store" "$version" "$tmp/trusted" >.git/agent-cli
@@ -206,6 +209,8 @@ echo 'exit 1' >tests/one-more.test.sh; echo 'exit 1' >tests/agents.test.sh; rm t
 want "check.sh runs every other test file but agents.test.sh, and misses one that is gone" 'printf "%s" "$a" | grep -q "^one-more.test.sh is red" && printf "%s" "$a" | grep -q "^verify.test.sh is red" && ! printf "%s" "$a" | grep -q "^agents.test.sh"'
 rm tests/one-more.test.sh tests/agents.test.sh
 
+hook_project "$tmp/resolver" || exit 2
+git add leftlane leftlane.json leftlane.pin
 git init -q --bare "$tmp/remote.git"; git commit -qm base; git remote add o "$tmp/remote.git"; git checkout -q -b topic
 push() { git add -A; git commit -q --no-verify -m x; a=$(git push o topic 2>&1); code=$?; git reset -q --hard HEAD~1; }
 fake sk-proj- >token.txt; push; want "the push hook refuses an sk-proj- key" '[ $code != 0 ] && printf "%s" "$a" | grep -q "a key in commit"'

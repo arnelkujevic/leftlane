@@ -500,7 +500,7 @@ func stopOf(path, event string) string {
 	}
 	for _, group := range doc.Hooks[event] {
 		for _, h := range group.Hooks {
-			if strings.Contains(h.Command, "stop.sh") {
+			if h.Command == "./leftlane hook stop" || strings.Contains(h.Command, "stop.sh") {
 				return h.Command
 			}
 		}

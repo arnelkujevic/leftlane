@@ -18,6 +18,7 @@ if [ $# -gt 1 ]; then
   exit $red
 fi
 lang=${1:-node} tool=${1:-node}
+. "$here/tests/hook-project"
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 fixture=$tmp/fixture
@@ -156,6 +157,12 @@ run='refundtest cases.txt' passed='^[1-9][0-9]* test'
 esac
 git add -A; git commit -qm "Before the setup"
 cp -R "$here/.githooks" "$here/.agents" "$here/.claude" "$here/.codex" "$here/.gemini" "$here/opencode.json" .
+(cd "$here" && GOPROXY=off CGO_ENABLED=0 go build -trimpath -o "$tmp/hooks" ./cmd/leftlane) || exit 2
+hook_project "$tmp/hooks" || exit 2
+# The fault probes below mutate the shell Stop implementation.
+for f in .claude/settings.json .codex/hooks.json .gemini/settings.json; do
+  sed 's|\./leftlane hook stop|sh scripts/stop.sh|g' "$f" >"$tmp/hook" && cp "$tmp/hook" "$f" || exit 2
+done
 for f in stop.sh limit agent land.sh upkeep.sh resolve-cli.sh; do cp -p "$here/scripts/$f" scripts/; done
 mkdir -p .github/ISSUE_TEMPLATE .github/workflows .github/agents; for f in task bug epic; do cp "$here/.github/ISSUE_TEMPLATE/$f.yml" .github/ISSUE_TEMPLATE/; done
 cp "$here/.github/dependabot.yml" "$here/.github/PULL_REQUEST_TEMPLATE.md" .github/
@@ -173,14 +180,7 @@ grep -qF '  contents: read' "$workflow" &&
 echo "ok    Copilot setup is pinned, read-only, and does not install Go"
 sed -n '/^templates() {/,/^}/p' "$here/scripts/check.sh" >"$tmp/copilot-templates.fn"
 copilot_template_check() {
-  (cd "$good" && . "$tmp/copilot-templates.fn" && templates) >"$tmp/copilot-template.raw" 2>&1
-  status=$?
-  [ "$status" = 0 ] && return 0
-  if perl -ne 'next if /^(?:\.githooks\/pre-push:\d+:\s*exec \.\/leftlane hook pre-push "\$1"|\.claude\/settings\.json:\d+:.*"\.\/leftlane hook stop"|\.codex\/hooks\.json:\d+:.*"\.\/leftlane hook stop"|\.gemini\/settings\.json:\d+:.*"\.\/leftlane hook stop"),?$/ || /^Fix: remove repository-specific names from files copied into other projects\.$/; print; $bad = 1; END { exit $bad }' "$tmp/copilot-template.raw" >"$tmp/copilot-template.filtered"; then
-    return 0
-  fi
-  cat "$tmp/copilot-template.filtered"
-  return 1
+  (cd "$good" && . "$tmp/copilot-templates.fn" && templates)
 }
 if copilot_template_check >"$tmp/copilot-templates.out" 2>&1; then
   echo "ok    Copilot artifacts pass the repository portability check"
@@ -250,7 +250,7 @@ T
 printf 'Refunds.\n\n```sh\n# all of it\nsh scripts/check.sh\n```\n' >AGENTS.md
 echo '@AGENTS.md' >CLAUDE.md
 printf '.env\n.env.*\n!.env.example\ntarget/\nbin/\nobj/\n' >.gitignore
-printf '%s text eol=lf\n' '.githooks/*' 'scripts/*.sh' scripts/limit scripts/agent >.gitattributes
+printf '%s text eol=lf\n' '.githooks/*' 'scripts/*.sh' scripts/limit scripts/agent leftlane leftlane.pin leftlane.json >.gitattributes
 git add -A; git commit -qm "Set up"
 "$fixture" replace-literal "$right" "${wrong:-wanted}" "$src" >"$tmp/r"; cat "$tmp/r" >"$src"; git diff >"$tmp/fault.patch"; git checkout -q "$src"
 sed "$off" "$tests" >"$tmp/r"; cat "$tmp/r" >"$tests"; git diff >"$tmp/no-tests.patch"; git checkout -q "$tests"
@@ -718,7 +718,7 @@ T
 printf 'Refunds.\n\n```sh\n# all of it\nsh scripts/check.sh\n```\n' >AGENTS.md
 echo '@AGENTS.md' >CLAUDE.md
 printf '.env\n.env.*\n!.env.example\ntarget/\nbin/\nobj/\n' >.gitignore
-printf '%s text eol=lf\n' '.githooks/*' 'scripts/*.sh' scripts/limit scripts/agent >.gitattributes
+printf '%s text eol=lf\n' '.githooks/*' 'scripts/*.sh' scripts/limit scripts/agent leftlane leftlane.pin leftlane.json >.gitattributes
 git add -A; git commit -qm "Set up"
 "$fixture" replace-literal "$right" "${wrong:-wanted}" "$src" >"$tmp/r"; cat "$tmp/r" >"$src"; git diff >"$tmp/fault.patch"; git checkout -q "$src"
 sed "$off" "$tests" >"$tmp/r"; cat "$tmp/r" >"$tests"; git diff >"$tmp/no-tests.patch"; git checkout -q "$tests"

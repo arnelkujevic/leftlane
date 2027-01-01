@@ -187,7 +187,7 @@ fi
 [ -z "$tdir" ] || { trec files "$pt0" "$(tnow)" "$bad"; pt0=$(tnow); }
 echo "== Agents"
 # <file> <event>: the command this agent runs when it wants to stop
-stop_of() { jq -r --arg e "$2" '[.hooks[$e][]?.hooks[]?.command | select(contains("stop.sh"))][0] // empty' "$1" 2>/dev/null; }
+stop_of() { jq -r --arg e "$2" '[.hooks[$e][]?.hooks[]?.command | select(. == "./leftlane hook stop" or contains("stop.sh"))][0] // empty' "$1" 2>/dev/null; }
 agents=''
 for a in Claude:.claude/settings.json:Stop Codex:.codex/hooks.json:Stop Gemini:.gemini/settings.json:AfterAgent; do
   f=${a#*:}; event=${f#*:}; f=${f%:*}; a=${a%%:*}

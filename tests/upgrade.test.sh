@@ -4,6 +4,7 @@
 #
 # Needs the tag v0.1.0. A clone without tags gets that one from origin.
 here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/tests/hook-project"
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 old=2c2b3b02c366e27e69f1351d035f547bd295abf7
@@ -14,7 +15,7 @@ want() { if eval "$2"; then echo "ok    $1"; else echo "WRONG $1"; cat "$tmp/out
 
 mkdir "$tmp/old"; git -C "$here" archive "$old" | tar -xf - -C "$tmp/old"
 kit=$tmp/new; mkdir "$kit"
-(cd "$here" && cp -Rp VERSION update.sh snapshot.sh scripts .githooks .agents .github .claude .codex .gemini opencode.json "$kit/")
+(cd "$here" && cp -Rp VERSION leftlane leftlane.json leftlane.pin update.sh snapshot.sh scripts .githooks .agents .github .claude .codex .gemini opencode.json "$kit/")
 
 # A failed hash must not turn a partial list into the baseline for the next update.
 project="$tmp/project with spaces"
@@ -96,7 +97,9 @@ if command -v go >/dev/null && [ -f "$here/go.mod" ]; then
       cp -p "$here/scripts/stop.sh" "$tmp/copied/scripts/"
       cp -p "$here/.githooks/pre-push" "$tmp/copied/.git/hooks/"
       printf 'echo run >>.git/count\n' >"$tmp/copied/scripts/check.sh"
-      git -C "$tmp/copied" add scripts
+      (cd "$tmp/copied" && hook_project pinned)
+      echo true >"$tmp/copied/scripts/try.sh"
+      git -C "$tmp/copied" add scripts leftlane leftlane.json leftlane.pin
       git -C "$tmp/copied" commit -qm base
       export PATH="$tmp/offline"
       old_bin=$("$installer" dist install "$first" "$store" 0.0.1 "$tmp/old.pin")

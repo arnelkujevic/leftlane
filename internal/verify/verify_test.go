@@ -336,7 +336,6 @@ func makeFixtureProject(t *testing.T, root, binary string) (proj, shellProj, too
 	}
 
 	copyFixtureScaffold(t, root, proj)
-	rewriteFixtureHooks(t, proj)
 	fakePat := "ghp_" + "[A-Za-z0-9]{36}"
 	checkSH := fmt.Sprintf("#!/bin/sh\ncd \"$(dirname \"$0\")/..\" || exit 1\ngit ls-files -co --exclude-standard | xargs grep -lE '%s' && { echo \"token found\"; exit 1; }\nred=0\nout=$(refundtest cases.txt 2>&1) || { echo \"$out\"; red=1; }\necho \"$out\" | grep -Eq '^[1-9][0-9]* test' || { echo \"no test passed\"; red=1; }\nexit $red\n", fakePat)
 	_ = os.WriteFile(filepath.Join(proj, "scripts/check.sh"), []byte(checkSH), 0o755)
@@ -413,19 +412,6 @@ func copyFixtureScaffold(t *testing.T, root, proj string) {
 			t.Fatal(err)
 		}
 		copy(filepath.Join(root, filepath.FromSlash(rel)), dest)
-	}
-}
-
-func rewriteFixtureHooks(t *testing.T, proj string) {
-	for _, rel := range []string{".claude/settings.json", ".codex/hooks.json", ".gemini/settings.json"} {
-		path := filepath.Join(proj, rel)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(strings.ReplaceAll(string(data), "./leftlane hook stop", "sh scripts/stop.sh")), 0o644); err != nil {
-			t.Fatal(err)
-		}
 	}
 }
 

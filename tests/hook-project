@@ -1,0 +1,16 @@
+# Install the locally built CLI in an offline test project.
+hook_project() {
+  jq '.check = ["sh","scripts/check.sh"] | .try = ["sh","scripts/try.sh"]' "$here/leftlane.json" >leftlane.json || return 1
+  cp "$here/leftlane.pin" . || return 1
+  if [ "$1" = pinned ]; then
+    cp "$here/scripts/resolve-cli.sh" scripts/ || return 1
+    cat >leftlane <<'SH'
+#!/bin/sh
+cli=$(sh scripts/resolve-cli.sh) || { echo "agent-cli unavailable" >&2; exit 1; }
+exec "$cli" "$@"
+SH
+  else
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$1" >leftlane
+  fi
+  chmod +x leftlane
+}
