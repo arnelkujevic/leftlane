@@ -51,29 +51,28 @@ func TestAgentCommandPreferenceFallbackAndOverride(t *testing.T) {
 		writeFile(t, bin, name, agentCommandStub(name), 0o755)
 	}
 	script := filepath.Join(repoRoot(), "scripts", "agent")
-	if got, code := runAgentCommand(script, bin, ""); code != 0 || got != "claude|-p|--permission-mode|auto|fix it\n" {
-		t.Fatalf("claude preference output=%q exit=%d", got, code)
+	assertAgentCommand(t, script, bin, "", "claude|-p|--permission-mode|auto|fix it\n", 0)
+	removeAgentCommand(t, bin, "claude")
+	assertAgentCommand(t, script, bin, "", "codex|exec|-s|workspace-write|fix it\n", 0)
+	removeAgentCommand(t, bin, "codex")
+	assertAgentCommand(t, script, bin, "", "gemini|--sandbox|--approval-mode|yolo|-p|fix it\n", 0)
+	assertAgentCommand(t, script, bin, "custom --flag", "custom|--flag|fix it\n", 0)
+	removeAgentCommand(t, bin, "gemini")
+	assertAgentCommand(t, script, bin, "", "no agent found", 127)
+}
+
+func assertAgentCommand(t *testing.T, script, bin, agent, expected string, expectedCode int) {
+	t.Helper()
+	got, code := runAgentCommand(script, bin, agent)
+	if code != expectedCode || !strings.Contains(got, expected) {
+		t.Fatalf("agent=%q output=%q exit=%d, want exit=%d and %q", agent, got, code, expectedCode, expected)
 	}
-	if err := os.Remove(filepath.Join(bin, "claude")); err != nil {
+}
+
+func removeAgentCommand(t *testing.T, bin, name string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(bin, name)); err != nil {
 		t.Fatal(err)
-	}
-	if got, code := runAgentCommand(script, bin, ""); code != 0 || got != "codex|exec|-s|workspace-write|fix it\n" {
-		t.Fatalf("codex fallback output=%q exit=%d", got, code)
-	}
-	if err := os.Remove(filepath.Join(bin, "codex")); err != nil {
-		t.Fatal(err)
-	}
-	if got, code := runAgentCommand(script, bin, ""); code != 0 || got != "gemini|--sandbox|--approval-mode|yolo|-p|fix it\n" {
-		t.Fatalf("gemini fallback output=%q exit=%d", got, code)
-	}
-	if got, code := runAgentCommand(script, bin, "custom --flag"); code != 0 || got != "custom|--flag|fix it\n" {
-		t.Fatalf("AGENT override output=%q exit=%d", got, code)
-	}
-	if err := os.Remove(filepath.Join(bin, "gemini")); err != nil {
-		t.Fatal(err)
-	}
-	if got, code := runAgentCommand(script, bin, ""); code != 127 || !strings.Contains(got, "no agent found") {
-		t.Fatalf("missing agent output=%q exit=%d", got, code)
 	}
 }
 
