@@ -1,0 +1,64 @@
+#!/bin/sh
+set -eu
+
+fail() {
+  printf 'leftlane: %s\n' "$1" >&2
+  exit 1
+}
+
+for tool in awk uname curl mkdir rm mv chmod; do
+  command -v "$tool" >/dev/null 2>&1 || fail "$tool is required"
+done
+
+case $0 in */*) root=${0%/*} ;; *) root=. ;; esac
+root=$(CDPATH='' cd "$root" && pwd) || fail "cannot find install directory"
+pin=$root/leftlane.pin
+[ -f "$pin" ] || fail "leftlane.pin is required"
+[ "$(awk 'END { print NR }' "$pin")" = 5 ] || fail "invalid pin file"
+
+pin_value() {
+  awk -F= -v key="$1" '$1 == key { if (NF != 2) exit 2; value = $2; count++ } END { if (count != 1) exit 2; print value }' "$pin"
+}
+
+version=$(pin_value version) || fail "invalid pin file"
+case $version in ''|*[!0-9A-Za-z.+-]*) fail "invalid pinned version" ;; esac
+for platform in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
+  value=$(pin_value "$platform") || fail "invalid pin file"
+  [ "${#value}" -eq 64 ] || fail "invalid pin file"
+  case $value in *[!0-9a-f]*) fail "invalid pin file" ;; esac
+done
+system=$(uname -s) || fail "cannot identify operating system"
+machine=$(uname -m) || fail "cannot identify processor"
+case $system in Linux) os=linux ;; Darwin) os=darwin ;; *) fail "unsupported operating system: $system" ;; esac
+case $machine in x86_64|amd64) arch=amd64 ;; arm64|aarch64) arch=arm64 ;; *) fail "unsupported processor: $machine" ;; esac
+
+digest=$(pin_value "$os-$arch") || fail "missing platform pin"
+[ "${#digest}" -eq 64 ] || fail "invalid platform pin"
+case $digest in *[!0-9a-f]*) fail "invalid platform pin" ;; esac
+case $os in
+  linux) command -v sha256sum >/dev/null 2>&1 || fail "sha256sum is required"; hash_file() { sha256sum "$1" | awk 'NR == 1 { print $1 }'; } ;;
+  darwin) command -v shasum >/dev/null 2>&1 || fail "shasum is required"; hash_file() { shasum -a 256 "$1" | awk 'NR == 1 { print $1 }'; } ;;
+esac
+[ -n "${HOME:-}" ] || fail "HOME is required"
+cache=$HOME/.cache/leftlane/$digest
+binary=$cache/leftlane
+mkdir -p "$cache" || fail "cannot create cache"
+
+if [ -L "$binary" ]; then fail "cached binary is not a regular file"; fi
+if [ -f "$binary" ]; then
+  actual=$(hash_file "$binary") || fail "cannot hash cached binary"
+  [ "$actual" = "$digest" ] || fail "cached binary checksum mismatch"
+  [ -x "$binary" ] || fail "cached binary is not executable"
+  exec "$binary" "$@"
+fi
+
+temporary=$cache/.download.$$
+trap 'rm -f "$temporary"' 0 HUP INT TERM
+url=https://github.com/arnelkujevic/leftlane/releases/download/v$version/leftlane-$version-$os-$arch
+curl -fsSL "$url" -o "$temporary" || fail "download failed"
+actual=$(hash_file "$temporary") || fail "cannot hash downloaded binary"
+[ "$actual" = "$digest" ] || fail "downloaded binary checksum mismatch"
+chmod 755 "$temporary" || fail "cannot make binary executable"
+mv "$temporary" "$binary" || fail "cannot install cached binary"
+trap - 0 HUP INT TERM
+exec "$binary" "$@"
