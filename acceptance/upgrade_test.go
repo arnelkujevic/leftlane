@@ -251,7 +251,7 @@ func TestUpgradeRollbackIsAtomicAndKeepsProjectWork(t *testing.T) {
 	if got := strings.TrimSpace(string(gitRun(t, f.project, "diff", "--cached", "--name-only"))); got != "notes.txt" {
 		t.Fatalf("rollback changed staged work: %q", got)
 	}
-	refuseUpgrade(t, f, "nothing to do", "--undo")
+	refuseUpgrade(t, f, "no update to take back", "--undo")
 }
 
 func TestUpgradeRollbackWaitsForTheBranchThatWasUpdated(t *testing.T) {
