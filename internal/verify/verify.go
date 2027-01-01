@@ -1231,7 +1231,7 @@ func (s *session) phaseJobs(remote string) {
 		return
 	}
 	_, _ = s.runOut(s.clone, "git", "commit", "-q", "--no-verify", "--allow-empty", "-m", "Revert verify-broken")
-	_, _ = s.runOut(s.clone, "git", "push", "-q", "--no-verify", "--force", remote, commit+":refs/heads/"+s.defBr)
+	_, _ = s.runOut(s.clone, "git", "push", "-q", "--no-verify", "--force", remote, "HEAD:refs/heads/"+s.defBr)
 	_, _ = s.runOut(s.clone, "git", "remote", "set-url", "origin", remote)
 	if !fileExists(filepath.Join(s.clone, "scripts/upkeep.sh")) {
 		return
