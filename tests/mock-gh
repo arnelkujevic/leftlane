@@ -24,12 +24,16 @@ case "$1 $2" in
   *"--json comments"*)
     [ "$FAIL_COMMENTS" != issue ] || { echo "network error" >&2; exit 1; }
     shift 6; jq -r "$1" "$HUB/issues/$(sed -n '$p' "$HUB/log" | cut -d' ' -f3).comments" ;;
+  *"--json title,body") jq -Rs 'split("\n") | {title: .[0], body: (.[1:] | join("\n"))}' "$HUB/issues/$3" ;;
   *"--json title"*) head -n 1 "$HUB/issues/$3" ;;
   *) tail -n +2 "$HUB/issues/$3" ;;
   esac ;;
 "api repos/{owner}/{repo}/issues") [ ! -f "$HUB/issue-fail" ] || [ "$4" != "title=$(cat "$HUB/issue-fail")" ] || exit 1; echo "$4" >>"$HUB/made"; cp "${6#body=@}" "$HUB/last-body"; n=$(grep -c "" "$HUB/made"); echo "10$n 90$n" ;;
-"api repos/{owner}/{repo}/pulls?state=all&head={owner}:ticket/40&per_page=100")
+"api repos/{owner}/{repo}/pulls?state=all&head={owner}:ticket/"*"&per_page=100")
   [ "$3" = --paginate ] && [ ! -f "$HUB/history-fail" ] || exit 1
+  if [ "$2" = 'repos/{owner}/{repo}/pulls?state=all&head={owner}:ticket/1&per_page=100' ] && [ -f "$HUB/draft-1" ]; then
+    cat "$HUB/draft-1"; exit
+  fi
   if [ -f "$HUB/history" ]; then cat "$HUB/history"; else echo '[]'; fi ;;
 "api repos/"*"/reviews?per_page=100")
   [ ! -f "$HUB/reviews-fail" ] || { echo "network error" >&2; exit 1; }
@@ -50,5 +54,15 @@ case "$1 $2" in
   [ ! -f "$HUB/said" ] || cat "$HUB/said" ;; *) [ -z "$HUB_PR_BIG" ] && echo "The red one" || perl -e 'print "p" x 17000 . "\n"' ;; esac ;;
 "pr comment") cat "$5" >"$HUB/commented" ;;
 "pr list") cat "$HUB/open-$(echo "$4" | tr / -)" 2>/dev/null; exit 0 ;;
-"pr create") shift 2; echo "$*" >"$HUB/created"; while [ $# -gt 0 ]; do [ "$1" != --body-file ] || cat "$2" >"$HUB/body"; shift; done ;;
+"pr create")
+  if [ "$5" = ticket/1 ]; then
+    printf '[{"number":81,"state":"open","head":{"ref":"ticket/1","sha":"%s","repo":{"id":1}},"base":{"repo":{"id":1}}}]\n' "$(git rev-parse HEAD)" >"$HUB/draft-1"
+  fi
+  shift 2; echo "$*" >"$HUB/created"; while [ $# -gt 0 ]; do
+    case $1 in
+      --body-file) cat "$2" >"$HUB/body"; shift ;;
+      --body) echo "$2" >"$HUB/body"; echo https://github.com/example/project/pull/81; shift ;;
+    esac
+    shift
+  done ;;
 esac

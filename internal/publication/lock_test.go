@@ -5,10 +5,11 @@ package publication
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/arnelkujevic/leftlane/internal/proc"
 )
 
 const lockHelperPathEnv = "LEFTLANE_TEST_TICKET_LOCK_PATH"
@@ -27,14 +28,16 @@ func TestTicketLockHelperProcess(t *testing.T) {
 	if err := os.WriteFile(os.Getenv(lockHelperReadyEnv), []byte("ready"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	select {}
+	for {
+		time.Sleep(time.Hour)
+	}
 }
 
 func TestTicketLockIsReleasedAfterSIGKILL(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ticket.lock")
 	ready := filepath.Join(dir, "ready")
-	cmd := exec.Command(os.Args[0], "-test.run=^TestTicketLockHelperProcess$")
+	cmd := proc.Command(os.Args[0], "-test.run=^TestTicketLockHelperProcess$")
 	cmd.Env = append(os.Environ(), lockHelperPathEnv+"="+path, lockHelperReadyEnv+"="+ready)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

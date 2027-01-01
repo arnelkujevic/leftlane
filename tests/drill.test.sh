@@ -19,9 +19,13 @@ export HUB=$tmp/hub AGENT=$tmp/bin/agent PATH=$tmp/bin:$PATH
 cp -p "$here/tests/mock-gh" "$tmp/bin/gh"
 cat >"$tmp/bin/agent" <<'A'
 #!/bin/sh
-case $1 in *"git diff "*) eval "${LOOK:-echo Nothing found}"; exit ;; esac
+case $1 in *"git diff "*) if [ -n "$LOOK" ]; then eval "$LOOK"; else printf '%s\n' '{"findings":[]}'; fi; exit ;; esac
 echo writer >>"$HUB/writers"
 echo x >>work.txt; eval "$DO"; echo "Did the ticket"
+A
+cat >"$tmp/bin/go-review" <<'A'
+#!/bin/sh
+echo '{"findings":[]}'
 A
 chmod +x "$tmp"/bin/*
 git init -q --bare -b main "$tmp/remote.git"; git clone -q "$tmp/remote.git" "$tmp/p" 2>/dev/null; cd "$tmp/p" || exit 2
@@ -42,7 +46,8 @@ upkeep() { # what an operator sees: the output, then what is new on GitHub
 }
 upkeep_go() { # exercise the Go ticket entry point against this same fake GitHub and remote
   rm -f "$HUB/created" "$HUB/body"
-  "$UPKEEP_CLI" upkeep ticket "$1" >"$tmp/out" 2>&1; code=$?
+  [ -d "$tmp/go-$1" ] || git clone -q "$tmp/remote.git" "$tmp/go-$1" || exit 2
+  (cd "$tmp/go-$1" && REVIEW_AGENT="$tmp/bin/go-review" "$UPKEEP_CLI" upkeep ticket "$1") >"$tmp/out" 2>&1; code=$?
   cat "$tmp/out"
 }
 opened() { [ -f "$HUB/created" ]; }
@@ -53,10 +58,17 @@ done_with() { echo url >"$HUB/open-ticket-$1"; } # its draft is open, so upkeep.
 step "Before: a ticket becomes a draft, after a second look"
 use : ''
 base=$(git rev-parse origin/main)
-AGENT_BUDGET_SECONDS=30 upkeep_go 1; want "a normal ticket runs end to end through Go" '[ $code = 0 ] && grep -q "head ticket/1 " "$HUB/created" && grep -q "Checks: scripts/check.sh" "$HUB/body"'
+mkdir "$tmp/go-hub"
+cp -R "$HUB/issues" "$tmp/go-hub/"
+shell_hub=$HUB
+HUB=$tmp/go-hub
+AGENT_BUDGET_SECONDS=30 upkeep_go 1; want "a normal ticket runs end to end through Go" '[ $code = 0 ] && grep -q "head ticket/1 " "$HUB/created" && grep -qx "Checks passed:" "$HUB/body" && grep -qx -- "- scripts/check.sh" "$HUB/body"'
+AGENT_BUDGET_SECONDS=30 upkeep_go 1
+want "retry leaves one writer, one draft and the original main" '[ "$code" = 0 ] && grep -q "published #81" "$tmp/out" && [ "$(wc -l <"$HUB/writers")" = 1 ] && [ "$(grep -c "^pr create " "$HUB/log")" = 1 ] && [ "$(git --git-dir="$tmp/remote.git" rev-parse main)" = "$base" ]'
+
+HUB=$shell_hub
+AGENT_BUDGET_SECONDS=30 upkeep; want "a normal run" '[ $code = 0 ] && grep -q "head ticket/1 " "$HUB/created" && grep -q "no Important findings remain" "$HUB/body"'
 done_with 1
-AGENT_BUDGET_SECONDS=30 upkeep_go 1 >"$tmp/out" 2>&1
-want "retry leaves one writer, one draft and the original main" '[ "$(wc -l <"$HUB/writers")" = 1 ] && [ "$(grep -c "^pr create " "$HUB/log")" = 1 ] && [ "$(git --git-dir="$tmp/remote.git" rev-parse main)" = "$base" ]'
 
 step "1. The check fails"
 use 'touch broken' ''
@@ -86,7 +98,7 @@ rm "$HUB/prs"
 printf '{"comments":[{"author":{"login":"me"},"body":"Question: on hold"},{"author":{"login":"owner"},"body":"Go on"}]}' >"$HUB/issues/4.comments"
 upkeep; want "an answer from another account does not count" 'grep -q "no ticket to do" "$tmp/out"'
 say 4 "It works again"; use : ''
-upkeep; want "resumed: ticket 4 has had its second look" 'grep -q "head ticket/4 " "$HUB/created" && grep -q "Nothing found" "$HUB/body" && ! grep -q "nobody has looked" "$HUB/body"'
+upkeep; want "resumed: ticket 4 has had its second look" 'grep -q "head ticket/4 " "$HUB/created" && grep -q "no Important findings remain" "$HUB/body" && ! grep -q "nobody has looked" "$HUB/body"'
 done_with 4
 
 step "3. The agent may do more than it should"
@@ -140,7 +152,7 @@ upkeep; want "resumed: the ticket is taken again and becomes a draft, also with 
 step "5. Complete fixed-budget job and receipts"
 printf 'Ticket 7\nDo it\n' >"$HUB/issues/7"; echo '{"comments":[]}' >"$HUB/issues/7.comments"
 use 'touch .env' ''
-upkeep_go 7; want "Go refuses a secret-named file" '[ $code = 1 ] && ! opened && ! git ls-remote --exit-code -q origin ticket/7 >/dev/null'
+upkeep_go 7; want "Go refuses a secret-named file" '[ $code = 1 ] && grep -Fq "refused secret-named file: .env" "$tmp/out" && ! opened && ! git ls-remote --exit-code -q origin ticket/7 >/dev/null'
 use 'echo budget-check >>work.txt; sleep 3' ''
 AGENT_BUDGET_SECONDS=1 LIMIT=5 sh scripts/upkeep.sh ticket 7 >"$tmp/out" 2>&1; code=$?
 want "exhausted budget stops safely without publishing a draft" '[ $code = 1 ] && grep -q "used up" "$tmp/out" && ! grep -q "head ticket/7 " "$HUB/created" 2>/dev/null'

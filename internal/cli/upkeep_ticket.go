@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -60,6 +61,31 @@ func runUpkeepStep(job string, issue int, out, errOut io.Writer) int {
 	if err != nil {
 		return stepFailure(errOut, 1, "upkeep "+job+": prepare working copy", err)
 	}
+	client := &upkeepCommandClient{worktree: repo, base: base, branch: branch}
+	if issue > 0 {
+		state, err := upkeep.LoadWorkStateAt(repo, statePath)
+		if err != nil {
+			return stepFailure(errOut, 1, "read ticket state", err)
+		}
+		if state.Phase == upkeep.WorkPublishing && state.Outcome == "published" {
+			head, err := stepGit(repo, "rev-parse", "HEAD")
+			if err != nil {
+				return stepFailure(errOut, 1, "read ticket revision", err)
+			}
+			history, err := client.ListDraftHistory(branch)
+			if err != nil {
+				return stepFailure(errOut, 1, "read ticket drafts", err)
+			}
+			existing, err := publication.ReconcileDraftHistory(history, branch, strings.TrimSpace(string(head)))
+			if err != nil {
+				return stepFailure(errOut, 1, "reconcile ticket draft", err)
+			}
+			if existing.Outcome == publication.ReconcilePublished {
+				fmt.Fprintf(out, "published #%d\n", existing.PRNumber)
+				return 0
+			}
+		}
+	}
 	prompt, review, err := stepPrompts(repo, promptName)
 	if err != nil {
 		return stepFailure(errOut, 1, "upkeep "+job+": read prompt", err)
@@ -68,7 +94,6 @@ func runUpkeepStep(job string, issue int, out, errOut io.Writer) int {
 	if err != nil {
 		return stepFailure(errOut, 2, "upkeep budget", err)
 	}
-	client := &upkeepCommandClient{worktree: repo, base: base, branch: branch}
 	checks := []string{"scripts/check.sh"}
 	if _, err := os.Stat(filepath.Join(repo, "scripts", "try.sh")); err == nil {
 		checks = append(checks, "scripts/try.sh")
@@ -190,6 +215,9 @@ func (c *upkeepCommandClient) LoadTicket(number int) (upkeep.StepTicket, error) 
 	return t, nil
 }
 
+var secretTicketPath = regexp.MustCompile(`(?i)(^|/)\.env(\..*)?$|\.env$|(^|/)(credentials|secrets)\.json$|\.(pem|key|p12|pfx)$|(^|/)id_(rsa|ed25519)(\.pub)?$`)
+var sampleSecretPath = regexp.MustCompile(`(?i)\.example$|(^|[/._-])(example|sample|template)\.env$`)
+
 func (c *upkeepCommandClient) CommitCandidate(_ string, subject string) (string, string, string, error) {
 	status, err := stepCommand(c.worktree, "git", "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil {
@@ -199,6 +227,17 @@ func (c *upkeepCommandClient) CommitCandidate(_ string, subject string) (string,
 		if _, err := stepCommand(c.worktree, "git", "add", "-A"); err != nil {
 			return "", "", "", err
 		}
+	}
+	paths, err := stepGit(c.worktree, "diff", "--cached", "--no-renames", "--diff-filter=d", "--name-only", "-z", c.base)
+	if err != nil {
+		return "", "", "", err
+	}
+	for _, path := range ticket.ParseNULPaths(paths) {
+		if secretTicketPath.MatchString(path) && !sampleSecretPath.MatchString(path) {
+			return "", "", "", fmt.Errorf("refused secret-named file: %s", path)
+		}
+	}
+	if len(status) > 0 {
 		if _, err := stepCommand(c.worktree, "git", "commit", "-q", "-m", subject); err != nil {
 			return "", "", "", err
 		}
