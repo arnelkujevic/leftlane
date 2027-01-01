@@ -138,97 +138,95 @@ func TestUpgradeReplacesOnlyUnchangedFilesAndIsIdempotent(t *testing.T) {
 	if err := os.Remove(filepath.Join(f.project, "opencode.json")); err != nil {
 		t.Fatal(err)
 	}
-	out, err := f.entry.run(context.Background(), nil, "update", f.project)
-	if err != nil {
-		t.Fatalf("update failed: exit=%d output=%s", shellStatus(err), out)
+	runUpgrade(t, f)
+	assertUpgradeFile(t, f, "scripts/stop.sh", "#!/bin/sh\necho new stop\n")
+	assertUpgradeFile(t, f, "scripts/agent", "project agent\n")
+	assertUpgradeMissing(t, f, "opencode.json")
+	assertUpgradeMissing(t, f, ".github/PULL_REQUEST_TEMPLATE.md")
+	manifest := string(readUpgradeFile(t, f, ".agents/installed"))
+	if !strings.HasPrefix(manifest, "Leftlane 0.5.0\n") || strings.Contains(manifest, "opencode.json") || strings.Contains(manifest, "PULL_REQUEST_TEMPLATE") {
+		t.Fatalf("installed list does not reflect the updated project: %q", manifest)
 	}
-	if got, err := os.ReadFile(filepath.Join(f.project, "scripts", "stop.sh")); err != nil || string(got) != "#!/bin/sh\necho new stop\n" {
-		t.Fatalf("unchanged default was not updated: %q err=%v", got, err)
+	first := string(readUpgradeFile(t, f, ".agents/installed"))
+	out := runUpgrade(t, f)
+	if strings.Contains(string(out), "updated  ") {
+		t.Fatalf("second update changed files: %s", out)
 	}
-	if got, err := os.ReadFile(filepath.Join(f.project, "scripts", "agent")); err != nil || string(got) != "project agent\n" {
-		t.Fatalf("project edit was replaced: %q err=%v", got, err)
-	}
-	if _, err := os.Stat(filepath.Join(f.project, "opencode.json")); !os.IsNotExist(err) {
-		t.Fatalf("deleted project file was restored: err=%v", err)
-	}
-	if _, err := os.Stat(filepath.Join(f.project, ".github", "PULL_REQUEST_TEMPLATE.md")); !os.IsNotExist(err) {
-		t.Fatalf("new kit file was copied into the project: err=%v", err)
-	}
-	manifest, err := os.ReadFile(filepath.Join(f.project, ".agents", "installed"))
-	if err != nil || !strings.HasPrefix(string(manifest), "Leftlane 0.5.0\n") || strings.Contains(string(manifest), "opencode.json") || strings.Contains(string(manifest), "PULL_REQUEST_TEMPLATE") {
-		t.Fatalf("installed list does not reflect the updated project: %q err=%v", manifest, err)
-	}
-	first, err := os.ReadFile(filepath.Join(f.project, ".agents", "installed"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err = f.entry.run(context.Background(), nil, "update", f.project)
-	if err != nil || strings.Contains(string(out), "updated  ") {
-		t.Fatalf("second update changed files: exit=%d output=%s", shellStatus(err), out)
-	}
-	second, err := os.ReadFile(filepath.Join(f.project, ".agents", "installed"))
-	if err != nil || string(second) != string(first) {
-		t.Fatalf("second update changed the manifest: %q err=%v", second, err)
-	}
+	assertUpgradeFile(t, f, ".agents/installed", first)
 }
 
 func TestUpgradeRollbackIsAtomicAndKeepsProjectWork(t *testing.T) {
 	f := newUpgradeFixture(t)
 	f.upgradeKit(t)
 	writeFile(t, f.project, "scripts/agent", "project agent\n", 0o644)
-	if out, err := f.entry.run(context.Background(), nil, "update", f.project); err != nil {
-		t.Fatalf("update failed: exit=%d output=%s", shellStatus(err), out)
-	}
-	postUpdate, err := os.ReadFile(filepath.Join(f.project, "scripts", "stop.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	runUpgrade(t, f)
+	postUpdate := string(readUpgradeFile(t, f, "scripts/stop.sh"))
 	writeFile(t, f.project, "scripts/stop.sh", "operator edit\n", 0o755)
-	manifestBefore, err := os.ReadFile(filepath.Join(f.project, ".agents", "installed"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := f.entry.run(context.Background(), nil, "update", "--undo", f.project)
-	if err == nil || !strings.Contains(string(out), "changed since the update: scripts/stop.sh") {
-		t.Fatalf("rollback did not stop at an edited file: exit=%d output=%s", shellStatus(err), out)
-	}
-	if got, readErr := os.ReadFile(filepath.Join(f.project, "scripts", "stop.sh")); readErr != nil || string(got) != "operator edit\n" {
-		t.Fatalf("failed rollback changed the operator file: %q err=%v", got, readErr)
-	}
-	if got, readErr := os.ReadFile(filepath.Join(f.project, ".agents", "installed")); readErr != nil || string(got) != string(manifestBefore) {
-		t.Fatalf("failed rollback changed the installed list: %q err=%v", got, readErr)
-	}
+	manifestBefore := string(readUpgradeFile(t, f, ".agents/installed"))
+	refuseUpgrade(t, f, "changed since the update: scripts/stop.sh", "--undo")
+	assertUpgradeFile(t, f, "scripts/stop.sh", "operator edit\n")
+	assertUpgradeFile(t, f, ".agents/installed", manifestBefore)
 	if err := os.Remove(filepath.Join(f.project, "scripts", "stop.sh")); err != nil {
 		t.Fatal(err)
 	}
-	out, err = f.entry.run(context.Background(), nil, "update", "--undo", f.project)
-	if err == nil || !strings.Contains(string(out), "changed since the update: scripts/stop.sh") {
-		t.Fatalf("rollback did not stop at a deleted file: exit=%d output=%s", shellStatus(err), out)
-	}
-	if _, err := os.Stat(filepath.Join(f.project, "scripts", "stop.sh")); !os.IsNotExist(err) {
-		t.Fatalf("failed rollback restored a deleted file: err=%v", err)
-	}
-	writeFile(t, f.project, "scripts/stop.sh", string(postUpdate), 0o755)
+	refuseUpgrade(t, f, "changed since the update: scripts/stop.sh", "--undo")
+	assertUpgradeMissing(t, f, "scripts/stop.sh")
+	writeFile(t, f.project, "scripts/stop.sh", postUpdate, 0o755)
 	writeFile(t, f.project, "notes.txt", "unrelated work\n", 0o644)
 	gitRun(t, f.project, "add", "notes.txt")
-	out, err = f.entry.run(context.Background(), nil, "update", "--undo", f.project)
-	if err != nil {
-		t.Fatalf("rollback failed: exit=%d output=%s", shellStatus(err), out)
-	}
-	if got, readErr := os.ReadFile(filepath.Join(f.project, "scripts", "stop.sh")); readErr != nil || string(got) != "#!/bin/sh\necho old stop\n" {
-		t.Fatalf("rollback did not restore old default: %q err=%v", got, readErr)
-	}
-	if info, err := os.Stat(filepath.Join(f.project, "scripts", "stop.sh")); err != nil || info.Mode().Perm()&0o111 == 0 {
+	runUpgrade(t, f, "--undo")
+	assertUpgradeFile(t, f, "scripts/stop.sh", "#!/bin/sh\necho old stop\n")
+	info, err := os.Stat(filepath.Join(f.project, "scripts", "stop.sh"))
+	if err != nil || info.Mode().Perm()&0o111 == 0 {
 		t.Fatalf("rollback did not restore the executable mode: mode=%v err=%v", info, err)
 	}
-	if got, readErr := os.ReadFile(filepath.Join(f.project, "scripts", "agent")); readErr != nil || string(got) != "project agent\n" {
-		t.Fatalf("rollback lost project edit: %q err=%v", got, readErr)
-	}
+	assertUpgradeFile(t, f, "scripts/agent", "project agent\n")
 	if _, err := os.Stat(filepath.Join(f.project, "notes.txt")); err != nil {
 		t.Fatalf("rollback removed unrelated work: %v", err)
 	}
 	if got := strings.TrimSpace(string(gitRun(t, f.project, "diff", "--cached", "--name-only"))); got != "notes.txt" {
 		t.Fatalf("rollback changed staged work: %q", got)
+	}
+}
+
+func runUpgrade(t *testing.T, f *upgradeFixture, args ...string) []byte {
+	t.Helper()
+	out, err := f.entry.run(context.Background(), nil, "update", append(args, f.project)...)
+	if err != nil {
+		t.Fatalf("update %v failed: exit=%d output=%s", args, shellStatus(err), out)
+	}
+	return out
+}
+
+func refuseUpgrade(t *testing.T, f *upgradeFixture, reason string, args ...string) []byte {
+	t.Helper()
+	out, err := f.entry.run(context.Background(), nil, "update", append(args, f.project)...)
+	if err == nil || !strings.Contains(string(out), reason) {
+		t.Fatalf("update %v did not refuse: exit=%d output=%s", args, shellStatus(err), out)
+	}
+	return out
+}
+
+func readUpgradeFile(t *testing.T, f *upgradeFixture, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.project, filepath.FromSlash(path)))
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return data
+}
+
+func assertUpgradeFile(t *testing.T, f *upgradeFixture, path, want string) {
+	t.Helper()
+	if got := string(readUpgradeFile(t, f, path)); got != want {
+		t.Fatalf("%s = %q, want %q", path, got, want)
+	}
+}
+
+func assertUpgradeMissing(t *testing.T, f *upgradeFixture, path string) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(f.project, filepath.FromSlash(path))); !os.IsNotExist(err) {
+		t.Fatalf("%s exists after the operation: %v", path, err)
 	}
 }
 
