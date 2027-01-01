@@ -80,17 +80,7 @@ func runSIGKILLRecoveryCase(t *testing.T, stage, binary, realGit string) {
 	if err != nil || len(strings.Fields(string(created))) != 1 {
 		t.Fatalf("resume after %s created %q PRs: log=%q err=%v", stage, strings.Fields(string(created)), created, err)
 	}
-	effects, err := os.ReadFile(filepath.Join(f.hub, "effects"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantWriterCalls := 1
-	if stage == "writer" {
-		wantWriterCalls = 2
-	}
-	if got := strings.Count(string(effects), "writer\n"); got != wantWriterCalls {
-		t.Fatalf("resume after %s ran writer %d times, want %d", stage, got, wantWriterCalls)
-	}
+	assertWriterRunCount(t, f.hub, stage)
 	lockPath := filepath.Join(f.project, ".git", "upkeep-run.lock")
 	lock, err := publication.AcquireTicketLock(lockPath)
 	if err != nil {
@@ -131,3 +121,18 @@ func killStageScript() string {
 		"  kill -KILL \"$(cat \"$UPKEEP_PID_FILE\")\"\n" +
 		"}\n"
 }
+func assertWriterRunCount(t *testing.T, hub, stage string) {
+	t.Helper()
+	effects, err := os.ReadFile(filepath.Join(hub, "effects"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := 1
+	if stage == "writer" {
+		want = 2
+	}
+	if got := strings.Count(string(effects), "writer\n"); got != want {
+		t.Fatalf("resume after %s ran writer %d times, want %d", stage, got, want)
+	}
+}
+
