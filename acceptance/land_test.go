@@ -239,6 +239,80 @@ func TestLandAllowsCancelledMainCheck(t *testing.T) {
 	}
 }
 
+func TestLandConflictAgentCannotExpandOrHideItsResolution(t *testing.T) {
+	kit := kitBinary(t)
+	cases := []struct {
+		name       string
+		solver     string
+		path       string
+		wantMerged bool
+		wantOutput string
+	}{
+		{name: "resolved conflict merges", solver: "good", path: "base", wantMerged: true, wantOutput: "the agent solved a conflict"},
+		{name: "unresolved conflict stays open", solver: "lazy", path: "base", wantOutput: "could not solve it"},
+		{name: "extra edit stays open", solver: "eager", path: "base", wantOutput: "changed more than that: extra"},
+		{name: "bad resolution fails checks", solver: "wrong", path: "base", wantOutput: "scripts/check.sh is red"},
+		{name: "non-ASCII conflict stays readable", solver: "lazy", path: "café.md", wantOutput: "conflicts with main in café.md"},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			number := 20 + i
+			f, env := newLandConflictFixture(t, number, kit, tc.path)
+			writeFile(t, f.binDir, "solver", `#!/bin/sh
+	echo "$1" >"$GH/prompt"
+	case "$SOLVER" in
+	good) printf 'both\n' >"$CONFLICT_FILE" ;;
+	lazy) echo "They contradict each other." ;;
+	eager) printf 'both\n' >"$CONFLICT_FILE"; echo x >extra ;;
+	wrong) rm "$CONFLICT_FILE" ;;
+	*) exit 2 ;;
+	esac
+	`, 0o755)
+			env["AGENT"] = filepath.Join(f.binDir, "solver")
+			env["SOLVER"] = tc.solver
+			env["CONFLICT_FILE"] = tc.path
+			out, code := runLand(t, f, env, number)
+			merged := code == 0
+			if merged != tc.wantMerged || !strings.Contains(string(out), tc.wantOutput) {
+				t.Fatalf("conflict policy mismatch: exit=%d output=%s", code, out)
+			}
+			if _, err := os.Stat(filepath.Join(f.hub, strconv.Itoa(number), "merged")); merged != (err == nil) {
+				t.Fatalf("merge marker disagrees with result: merged=%v err=%v", merged, err)
+			}
+			wantMain := "main\n"
+			if tc.wantMerged {
+				wantMain = "both\n"
+			}
+			if got := string(gitRun(t, f.project, "--git-dir", f.remote, "show", "main:"+tc.path)); got != wantMain {
+				t.Fatalf("main conflict file is %q, want %q", got, wantMain)
+			}
+			prompt, err := os.ReadFile(filepath.Join(f.hub, "prompt"))
+			if err != nil || !strings.Contains(string(prompt), "conflict markers in: "+tc.path) {
+				t.Fatalf("agent did not receive the conflict path: %q err=%v", prompt, err)
+			}
+		})
+	}
+}
+
+func newLandConflictFixture(t *testing.T, number int, kit, path string) (*fixture, map[string]string) {
+	t.Helper()
+	f, env, _ := newLandFixture(t, number, nil, kit)
+	writeFile(t, f.project, "scripts/check.sh", fmt.Sprintf("#!/bin/sh\ntest -f '%s'\n", path), 0o755)
+	writeFile(t, f.project, path, "main\n", 0o644)
+	gitRun(t, f.project, "add", "-A")
+	gitRun(t, f.project, "commit", "-qm", "main conflict")
+	gitRun(t, f.project, "push", "-q", "origin", "main")
+	branch := fmt.Sprintf("b%d", number)
+	gitRun(t, f.project, "checkout", "-q", branch)
+	writeFile(t, f.project, path, "candidate\n", 0o644)
+	gitRun(t, f.project, "add", "-A")
+	gitRun(t, f.project, "commit", "-qm", "candidate conflict")
+	gitRun(t, f.project, "push", "-q", "origin", branch)
+	gitRun(t, f.project, "checkout", "-q", "main")
+	writeFile(t, f.hub, fmt.Sprintf("%d/review", number), "APPROVED\n", 0o644)
+	return f, env
+}
+
 func newLandFixture(t *testing.T, number int, settings map[string]string, kit string) (*fixture, map[string]string, string) {
 	t.Helper()
 	f := newFixture(t, "main")
