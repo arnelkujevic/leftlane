@@ -27,6 +27,17 @@ func TestLandRequiresApprovalBeforeMerging(t *testing.T) {
 	}
 
 	writeFile(t, f.hub, "36/review", "APPROVED\n", 0o644)
+	writeFile(t, f.hub, "36/stale", "", 0o644)
+	out, code := runLand(t, f, env, 36)
+	if code != 1 || !os.IsNotExist(landMergeAttempt(f, 36)) {
+		t.Fatalf("stale final head was not rejected: exit=%d output=%s", code, out)
+	}
+	if got := trimLine(string(gitRun(t, f.remote, "rev-parse", "main"))); got != base {
+		t.Fatalf("stale approval moved main to %s", got)
+	}
+	if err := os.Remove(filepath.Join(f.hub, "36", "stale")); err != nil {
+		t.Fatal(err)
+	}
 	out, err = entry.run(context.Background(), env, "land", "36")
 	if err != nil {
 		t.Fatalf("approved retry failed: %v: %s", err, out)
@@ -49,6 +60,38 @@ func TestLandRequiresApprovalBeforeMerging(t *testing.T) {
 	}
 }
 
+func landMergeAttempt(f *fixture, number int) error {
+	_, err := os.Stat(filepath.Join(f.hub, strconv.Itoa(number), "attempted"))
+	return err
+}
+
+func TestLandUsesPinnedCLIWithoutDevelopmentTools(t *testing.T) {
+	kit := kitBinary(t)
+	f, env, _ := newLandFixture(t, 37, map[string]string{"review": "APPROVED\n"}, kit)
+	for _, tool := range []string{"go", "perl", "jq"} {
+		writeFile(t, f.binDir, tool, "#!/bin/sh\necho $0 >>\"$GH/hits\"\nexit 99\n", 0o755)
+	}
+	env["LAND_CLI"] = filepath.Join(f.binDir, "missing")
+	if out, code := runLand(t, f, env, 37); code != 2 || !os.IsNotExist(landMergeAttempt(f, 37)) {
+		t.Fatalf("missing CLI did not stop land: exit=%d output=%s", code, out)
+	}
+	writeFile(t, f.binDir, "resolve", "#!/bin/sh\n[ \"$1\" = dist ] || exit 2\necho \"$CLI_PATH\"\n", 0o755)
+	pin := []string{filepath.Join(f.binDir, "resolve"), f.hub, "0.3.0", filepath.Join(f.hub, "manifest")}
+	writeFile(t, f.hub, "manifest", "", 0o644)
+	writeFile(t, f.project, ".git/agent-cli", strings.Join(pin, "\n")+"\n", 0o644)
+	env["LAND_CLI"] = ""
+	env["CLI_PATH"] = kit
+	if out, code := runLand(t, f, env, 37); code != 0 {
+		t.Fatalf("pinned land exited %d: %s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(f.hub, "37", "merged")); err != nil {
+		t.Fatal(err)
+	}
+	if hits, err := os.ReadFile(filepath.Join(f.hub, "hits")); !os.IsNotExist(err) {
+		t.Fatalf("development tools invoked: %s err=%v", hits, err)
+	}
+}
+
 func TestLandRefusesUnsafePullRequests(t *testing.T) {
 	kit := kitBinary(t)
 	cases := []struct {
@@ -64,6 +107,7 @@ func TestLandRefusesUnsafePullRequests(t *testing.T) {
 		{name: "red GitHub check", settings: map[string]string{"red": "\n"}},
 		{name: "check never started", settings: map[string]string{"nochecks": "\n"}},
 		{name: "red main", main: map[string]string{"main-check": "failure\n"}},
+		{name: "main check startup failed", main: map[string]string{"main-check": "startup_failure\n"}},
 		{name: "unreadable main check", main: map[string]string{"main-fail": "\n"}},
 		{name: "Claude cannot start land", env: map[string]string{"CLAUDECODE": "1"}},
 		{name: "OpenCode cannot start land", env: map[string]string{"OPENCODE": "1"}},
@@ -252,6 +296,7 @@ case "$1 $2" in
   branch=$(cat "$d/branch"); sha=$(git -C "$REMOTE" rev-parse "$branch")
   case "$*" in
   *--json\ number,url,state,*)
+    [ ! -f "$d/stale" ] || sha=$(git -C "$REMOTE" rev-parse main)
     st=$(cat "$d/state" 2>/dev/null || echo OPEN)
     dr=$(cat "$d/draft" 2>/dev/null || echo false)
     fk=$(cat "$d/fork" 2>/dev/null || echo false)
@@ -262,8 +307,12 @@ case "$1 $2" in
   *statusCheckRollup*) [ -f "$d/nochecks" ] && echo 0 || echo 1 ;;
   *) printf '%s\n' "$(cat "$d/state" 2>/dev/null || echo OPEN)" "$(cat "$d/draft" 2>/dev/null || echo false)" "$(cat "$d/fork" 2>/dev/null || echo false)" "$(cat "$d/review" 2>/dev/null || echo NONE)" "$(cat "$d/base" 2>/dev/null || echo main)" "$branch" "$sha" ;;
   esac ;;
-"pr checks") [ ! -f "$d/red" ] ;;
+"pr checks")
+  [ ! -f "$d/moves" ] || git -C "$REMOTE" update-ref refs/heads/main "$(git -C "$REMOTE" commit-tree -p main -m moved 'main^{tree}')"
+  [ ! -f "$d/slow" ] || sleep 1000
+  [ ! -f "$d/red" ] ;;
 "pr merge")
+  : >"$d/attempted"
   sha=$(git -C "$REMOTE" rev-parse "$(cat "$d/branch")")
   [ "$6" = "$sha" ] || exit 1
   git -C "$REMOTE" update-ref refs/heads/main "$sha"; echo "$4" >"$d/merged" ;;
