@@ -3,10 +3,11 @@ package acceptance
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/arnelkujevic/leftlane/internal/proc"
 )
 
 func TestUpkeepRejectsInvalidAgentBudgetsBeforeWriter(t *testing.T) {
@@ -81,7 +82,7 @@ func agentCommandStub(name string) string {
 }
 
 func runAgentCommand(script, bin, agent string) (string, int) {
-	cmd := exec.Command("/bin/sh", script, "fix it")
+	cmd := proc.Command("/bin/sh", script, "fix it")
 	cmd.Env = []string{"PATH=" + bin}
 	if agent != "" {
 		cmd.Env = append(cmd.Env, "AGENT="+agent)
@@ -90,8 +91,8 @@ func runAgentCommand(script, bin, agent string) (string, int) {
 	if err == nil {
 		return string(out), 0
 	}
-	if exit, ok := err.(*exec.ExitError); ok {
-		return string(out), exit.ExitCode()
+	if cmd.ProcessState != nil {
+		return string(out), cmd.ProcessState.ExitCode()
 	}
 	return string(out), 1
 }
