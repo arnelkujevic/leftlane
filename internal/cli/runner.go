@@ -33,12 +33,12 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "usage: leftlane runner has-important FILE")
 			return 2
 		}
-		data, err := os.ReadFile(args[1])
+		data, err := readReviewFile(args[1])
 		if err != nil {
 			fmt.Fprintf(stderr, "%v\n", err)
 			return 2
 		}
-		verdict, err := parseFindingVerdict(data)
+		verdict, err := runner.ParseReviewVerdict(data)
 		if err != nil {
 			writeReviewFailure(stderr, err)
 			return 1
@@ -54,12 +54,12 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "usage: leftlane runner important-findings FILE")
 			return 2
 		}
-		data, err := os.ReadFile(args[1])
+		data, err := readReviewFile(args[1])
 		if err != nil {
 			fmt.Fprintf(stderr, "%v\n", err)
 			return 2
 		}
-		verdict, err := parseFindingVerdict(data)
+		verdict, err := runner.ParseReviewVerdict(data)
 		if err != nil {
 			writeReviewFailure(stderr, err)
 			return 1
@@ -115,12 +115,11 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func parseFindingVerdict(data []byte) (runner.ReviewVerdict, error) {
-	// upkeep.sh adds this exact presentation header before saving the review JSON.
-	data = bytes.TrimPrefix(data, []byte("\n## Second look\n\n"))
-	return runner.ParseReviewVerdict(data)
-}
-
 func writeReviewFailure(stderr io.Writer, err error) {
 	_, _ = fmt.Fprintf(stderr, "review failed: %v\n", err)
+}
+
+func readReviewFile(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	return bytes.TrimPrefix(data, []byte("\n## Second look\n\n")), err
 }

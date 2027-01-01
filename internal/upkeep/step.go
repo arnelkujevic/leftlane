@@ -191,3 +191,27 @@ func reviewBody(body, state, reason string, repairs int) string {
 func splitDirectory(gitDir string, issue int) string {
 	return filepath.Join(gitDir, fmt.Sprintf("upkeep-split-%d", issue))
 }
+
+func verificationEvidence(body string, verified judge.Verified) string {
+	checks := verified.Checks()
+	warnings := verified.PathWarnings()
+	if len(checks) == 0 && len(warnings) == 0 {
+		return body
+	}
+	var evidence strings.Builder
+	evidence.WriteString(body)
+	evidence.WriteString("\n\n## Verification\n")
+	if len(checks) > 0 {
+		evidence.WriteString("\nChecks passed:\n")
+		for _, check := range checks {
+			evidence.WriteString("- " + check.Name + "\n")
+		}
+	}
+	if len(warnings) > 0 {
+		evidence.WriteString("\nProtected path warnings:\n")
+		for _, warning := range warnings {
+			evidence.WriteString("- " + warning + "\n")
+		}
+	}
+	return evidence.String()
+}
