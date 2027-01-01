@@ -155,17 +155,7 @@ func TestLandKeepsQueueMovingPastRedAndConflictingPullRequests(t *testing.T) {
 		5: {"c": "1\n"},
 	}
 	for number, edits := range candidates {
-		branch := fmt.Sprintf("b%d", number)
-		gitRun(t, f.project, "checkout", "-qb", branch, "main")
-		for path, content := range edits {
-			writeFile(t, f.project, path, content, 0o644)
-		}
-		gitRun(t, f.project, "add", "-A")
-		gitRun(t, f.project, "commit", "-qm", "candidate")
-		gitRun(t, f.project, "push", "-q", "origin", branch)
-		gitRun(t, f.project, "checkout", "-q", "main")
-		writeFile(t, f.hub, fmt.Sprintf("%d/branch", number), branch+"\n", 0o644)
-		writeFile(t, f.hub, fmt.Sprintf("%d/review", number), "APPROVED\n", 0o644)
+		addLandCandidate(t, f, number, edits)
 	}
 	env := f.baseEnv(map[string]string{
 		"CLAUDECODE": "", "CODEX_THREAD_ID": "", "GEMINI_CLI": "", "OPENCODE": "",
@@ -202,6 +192,21 @@ func TestLandKeepsQueueMovingPastRedAndConflictingPullRequests(t *testing.T) {
 	if tree := "\n" + string(gitRun(t, f.project, "--git-dir", f.remote, "ls-tree", "--name-only", "main")) + "\n"; strings.Contains(tree, "\nb\n") {
 		t.Fatal("red PR change reached main")
 	}
+}
+
+func addLandCandidate(t *testing.T, f *fixture, number int, edits map[string]string) {
+	t.Helper()
+	branch := fmt.Sprintf("b%d", number)
+	gitRun(t, f.project, "checkout", "-qb", branch, "main")
+	for path, content := range edits {
+		writeFile(t, f.project, path, content, 0o644)
+	}
+	gitRun(t, f.project, "add", "-A")
+	gitRun(t, f.project, "commit", "-qm", "candidate")
+	gitRun(t, f.project, "push", "-q", "origin", branch)
+	gitRun(t, f.project, "checkout", "-q", "main")
+	writeFile(t, f.hub, fmt.Sprintf("%d/branch", number), branch+"\n", 0o644)
+	writeFile(t, f.hub, fmt.Sprintf("%d/review", number), "APPROVED\n", 0o644)
 }
 
 func TestLandStopsWhenMainMovesDuringChecks(t *testing.T) {
