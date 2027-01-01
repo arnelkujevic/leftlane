@@ -63,27 +63,13 @@ func runUpkeepStep(job string, issue int, out, errOut io.Writer) int {
 	}
 	client := &upkeepCommandClient{worktree: repo, base: base, branch: branch}
 	if issue > 0 {
-		state, err := upkeep.LoadWorkStateAt(repo, statePath)
+		number, err := client.publishedTicket(statePath)
 		if err != nil {
-			return stepFailure(errOut, 1, "read ticket state", err)
+			return stepFailure(errOut, 1, "reconcile ticket draft", err)
 		}
-		if state.Phase == upkeep.WorkPublishing && state.Outcome == "published" {
-			head, err := stepGit(repo, "rev-parse", "HEAD")
-			if err != nil {
-				return stepFailure(errOut, 1, "read ticket revision", err)
-			}
-			history, err := client.ListDraftHistory(branch)
-			if err != nil {
-				return stepFailure(errOut, 1, "read ticket drafts", err)
-			}
-			existing, err := publication.ReconcileDraftHistory(history, branch, strings.TrimSpace(string(head)))
-			if err != nil {
-				return stepFailure(errOut, 1, "reconcile ticket draft", err)
-			}
-			if existing.Outcome == publication.ReconcilePublished {
-				fmt.Fprintf(out, "published #%d\n", existing.PRNumber)
-				return 0
-			}
+		if number > 0 {
+			_, _ = fmt.Fprintf(out, "published #%d\n", number)
+			return 0
 		}
 	}
 	prompt, review, err := stepPrompts(repo, promptName)
@@ -199,6 +185,26 @@ func prepareStepBranch(repo, statePath, branch, job string, issue int) (string, 
 type upkeepCommandClient struct {
 	worktree, base, branch string
 	body                   []byte
+}
+
+func (c *upkeepCommandClient) publishedTicket(statePath string) (int, error) {
+	state, err := upkeep.LoadWorkStateAt(c.worktree, statePath)
+	if err != nil || state.Phase != upkeep.WorkPublishing || state.Outcome != "published" {
+		return 0, err
+	}
+	head, err := stepGit(c.worktree, "rev-parse", "HEAD")
+	if err != nil {
+		return 0, err
+	}
+	history, err := c.ListDraftHistory(c.branch)
+	if err != nil {
+		return 0, err
+	}
+	existing, err := publication.ReconcileDraftHistory(history, c.branch, strings.TrimSpace(string(head)))
+	if err != nil || existing.Outcome != publication.ReconcilePublished {
+		return 0, err
+	}
+	return existing.PRNumber, nil
 }
 
 func (c *upkeepCommandClient) LoadTicket(number int) (upkeep.StepTicket, error) {
