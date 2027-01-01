@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -28,6 +29,7 @@ func TestSuiteVerdicts(t *testing.T) {
 		"drill":  `[ "$1" = "/fixture/cli" ] && echo 'ok    drill cli argument' || { echo drill-missing; exit 1; }`,
 		"land":   `[ "$1" = "/fixture/cli" ] && echo 'ok    land cli argument' || { echo land-missing; exit 1; }`,
 		"stop":   "echo nothing",
+		"verify": "exit 2",
 		"upkeep": "echo ok; exec sleep 10",
 		"policy": `[ "$1" = "/fixture/cli" ] && [ -z "$LEFTLANE_TIMINGS" ] && echo ok`,
 		"extra":  "echo ok; echo ok",
@@ -70,6 +72,20 @@ func TestSuiteVerdicts(t *testing.T) {
 		if len(fields) != 7 || fields[0] != names[i] || strings.Join(fields[4:6], ",") != want || fields[6] != "1" {
 			t.Errorf("unexpected timing row %s", rows[i])
 		}
+	}
+}
+
+func TestMigratedPolicyIsNotRequiredAsShellSuite(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, name := range []string{"verify", "land", "stop", "upkeep"} {
+		write(t, "tests/"+name+".test.sh", "echo ok")
+	}
+	names, err := suites()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(names, "policy") {
+		t.Fatalf("migrated policy shell suite is still required: %v", names)
 	}
 }
 

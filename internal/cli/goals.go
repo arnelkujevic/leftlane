@@ -25,8 +25,8 @@ var coreGoals = []goalSpec{
 	{
 		Subsystem: "policy",
 		Invariant: "zero drift across kit copies and ordered timeouts",
-		Proof:     "sh scripts/render-policy.sh --check && sh tests/policy.test.sh",
-		Files:     []string{"scripts/policy.json", "scripts/render-policy.sh", "tests/policy.test.sh"},
+		Proof:     "go test ./acceptance -run '^(TestWorkflowPolicyContract|TestPolicyEntrypointsAndPlantedFaults)$' -count=1",
+		Files:     []string{"scripts/policy.json", "scripts/render-policy.sh", "acceptance/policy_test.go"},
 	},
 	{
 		Subsystem: "gate",
