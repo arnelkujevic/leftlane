@@ -1240,7 +1240,7 @@ func (s *session) phaseJobs(remote string) {
 	}
 	asked := filepath.Join(s.tmp, "asked")
 	fakeAgent := filepath.Join(s.tmp, "agent")
-	agentScript := fmt.Sprintf("#!/bin/sh\ncase \"$1\" in *\"git diff \"*) echo x >verify-look.txt; echo verify-found ;; *) echo \"$1\" >%q; echo x >verify-upkeep.txt ;; esac\n", asked)
+	agentScript := fmt.Sprintf("#!/bin/sh\ncase \"$1\" in *\"git diff \"*) echo x >verify-look.txt; echo '%s' ;; *) echo \"$1\" >%q; echo x >verify-upkeep.txt ;; esac\n", `{"findings":[{"severity":"nit","message":"verify-found"}]}`, asked)
 	_ = os.WriteFile(fakeAgent, []byte(agentScript), 0o755)
 	cleanEnv := unsetEnv(s.env, "REVIEW_AGENT", "REVIEW_ISOLATION", "AGENT_BUDGET_SECONDS", "STRICT_PATHS", "CHECK_LIMIT", "TESTS")
 	savedEnv := s.env
