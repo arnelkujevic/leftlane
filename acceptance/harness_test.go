@@ -199,8 +199,10 @@ func (e entryPoint) command(ctx context.Context, name string, args ...string) *e
 		return proc.CommandContext(ctx, e.binary, append([]string{name}, args...)...)
 	}
 	paths := map[string]string{
+		"check":  "scripts/check.sh",
 		"upkeep": "scripts/upkeep.sh",
 		"land":   "scripts/land.sh",
+		"stop":   "scripts/stop.sh",
 		"verify": "verify.sh",
 		"try":    "scripts/try.sh",
 		"limit":  "scripts/limit",
@@ -208,6 +210,9 @@ func (e entryPoint) command(ctx context.Context, name string, args ...string) *e
 	path, ok := paths[name]
 	if !ok {
 		return proc.CommandContext(ctx, "false")
+	}
+	if name == "limit" {
+		return proc.CommandContext(ctx, "perl", append([]string{filepath.Join(e.root, path)}, args...)...)
 	}
 	return proc.CommandContext(ctx, "sh", append([]string{filepath.Join(e.root, path)}, args...)...)
 }
