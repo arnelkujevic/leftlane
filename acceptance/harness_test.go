@@ -196,7 +196,7 @@ func binaryEntryPoint(root, binary string) entryPoint {
 
 func (e entryPoint) command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	if e.binary != "" {
-		return proc.CommandContext(ctx, e.binary, append([]string{name}, args...)...)
+		return exec.CommandContext(ctx, e.binary, append([]string{name}, args...)...)
 	}
 	paths := map[string]string{
 		"upkeep": "scripts/upkeep.sh",
@@ -207,9 +207,9 @@ func (e entryPoint) command(ctx context.Context, name string, args ...string) *e
 	}
 	path, ok := paths[name]
 	if !ok {
-		return proc.CommandContext(ctx, "false")
+		return exec.CommandContext(ctx, "false")
 	}
-	return proc.CommandContext(ctx, "sh", append([]string{filepath.Join(e.root, path)}, args...)...)
+	return exec.CommandContext(ctx, "sh", append([]string{filepath.Join(e.root, path)}, args...)...)
 }
 
 func kitBinary(t *testing.T) string {
