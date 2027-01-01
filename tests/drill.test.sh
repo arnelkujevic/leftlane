@@ -81,7 +81,7 @@ rm "$HUB/prs"
 printf '{"comments":[{"author":{"login":"me"},"body":"Question: on hold"},{"author":{"login":"owner"},"body":"Go on"}]}' >"$HUB/issues/4.comments"
 upkeep; want "an answer from another account does not count" 'grep -q "no ticket to do" "$tmp/out"'
 say 4 "It works again"; use : ''
-upkeep; want "resumed: ticket 4 has had its second look" 'grep -q "head ticket/4 " "$HUB/created" && grep -Fq '{"findings":[]}' "$HUB/body" && ! grep -q "nobody has looked" "$HUB/body"'
+upkeep; want "resumed: ticket 4 has had its second look" 'grep -q "head ticket/4 " "$HUB/created" && grep -Fq "\"{\\"findings\\":[]}\"" "$HUB/body" && ! grep -q "nobody has looked" "$HUB/body"'
 done_with 4
 
 step "3. The agent may do more than it should"
