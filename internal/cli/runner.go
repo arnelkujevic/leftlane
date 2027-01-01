@@ -41,7 +41,7 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 		verdict, err := parseFindingVerdict(data)
 		if err != nil {
 			writeReviewFailure(stderr, err)
-			return 1
+			return 2
 		}
 		for _, finding := range verdict.Findings {
 			if finding.Severity == "important" {
@@ -62,7 +62,7 @@ func runRunner(args []string, stdout, stderr io.Writer) int {
 		verdict, err := parseFindingVerdict(data)
 		if err != nil {
 			writeReviewFailure(stderr, err)
-			return 1
+			return 2
 		}
 		findings := make([]runner.ReviewFinding, 0, len(verdict.Findings))
 		for _, finding := range verdict.Findings {
