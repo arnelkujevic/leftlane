@@ -20,7 +20,7 @@ decision() {
       proof=tests/upgrade.test.sh ;;
     policy) rev=2f4479fc6603d19d6a36b5cac25032de558a643e
       reason='Check every consumer. Matching stop and upkeep patterns can hide a stale land list.'
-      proof=tests/policy.test.sh ;;
+      proof=internal/policy/policy_test.go ;;
     gate) rev=d496f981bbbb16ab49dcc69f5e6c18f11eae239e
       reason='Compare successful runs with equal coverage. An empty suite can finish early.'
       proof=tests/stop.test.sh ;;
