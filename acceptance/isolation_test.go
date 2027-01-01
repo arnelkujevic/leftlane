@@ -90,3 +90,25 @@ func TestReviewPreflightRunnerTimeoutIsUnverified(t *testing.T) {
 		t.Fatalf("timed-out preflight returned status %d and result %q", shellStatus(err), strings.TrimSpace(string(out)))
 	}
 }
+
+func TestLiveReviewPreflight(t *testing.T) {
+	runner := os.Getenv("LIVE_REVIEW_AGENT")
+	if runner == "" {
+		t.Skip("set LIVE_REVIEW_AGENT to verify a live reviewer")
+	}
+	if !filepath.IsAbs(runner) {
+		t.Fatal("LIVE_REVIEW_AGENT must be an absolute path")
+	}
+	f := newFixture(t, "main")
+	if err := copyTree(filepath.Join(repoRoot(), "scripts"), filepath.Join(f.project, "scripts")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.root, "endpoint", "reachable\n", 0o644)
+	out, err := shellEntryPoint(f.project).run(context.Background(), f.baseEnv(map[string]string{
+		"REVIEW_AGENT": runner,
+		"ENDPOINT":     filepath.Join(f.root, "endpoint"),
+	}), "upkeep", "review-preflight")
+	if err != nil || strings.TrimSpace(string(out)) != "pass" {
+		t.Fatalf("live reviewer isolation did not pass (exit %d)", shellStatus(err))
+	}
+}
