@@ -17,6 +17,7 @@ import (
 // ReleaseOptions configures a local, non-publishing release dry run.
 type ReleaseOptions struct {
 	RepoDir          string
+	OutputDir        string
 	ExpectedVersion  string // optional: must match VERSION file
 	ExpectedRevision string // optional: must match HEAD SHA
 	GOOS             string
@@ -157,9 +158,20 @@ func VerifyStagedCandidate(stageDir string) error {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return fmt.Errorf("invalid release manifest: %w", err)
 	}
-	_, data, err := verify(stageDir, m.Version, filepath.Join(stageDir, "SHA256SUMS"))
+	if !validVersion.MatchString(m.Version) || !supportedTarget(m.TargetOS, m.TargetArch) {
+		return fmt.Errorf("invalid release target %s/%s", m.TargetOS, m.TargetArch)
+	}
+	name := fmt.Sprintf("leftlane-%s-%s-%s", m.Version, m.TargetOS, m.TargetArch)
+	data, err := regular(filepath.Join(stageDir, name), true)
 	if err != nil {
 		return err
+	}
+	sums, err := regular(filepath.Join(stageDir, "SHA256SUMS"), false)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(sums, manifest(name, data)) {
+		return fmt.Errorf("SHA-256 mismatch for %s", name)
 	}
 	if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != m.SHA256 {
 		return fmt.Errorf("manifest SHA-256 mismatch: got %s, want %s", got, m.SHA256)
