@@ -29,6 +29,7 @@ func TestSuiteVerdicts(t *testing.T) {
 		"drill":  `[ "$1" = "/fixture/cli" ] && echo 'ok    drill cli argument' || { echo drill-missing; exit 1; }`,
 		"land":   `[ "$1" = "/fixture/cli" ] && echo 'ok    land cli argument' || { echo land-missing; exit 1; }`,
 		"stop":   "echo nothing",
+		"verify": "exit 2",
 		"upkeep": "echo ok; exec sleep 10",
 		"policy": `[ "$1" = "/fixture/cli" ] && [ -z "$LEFTLANE_TIMINGS" ] && echo ok`,
 		"extra":  "echo ok; echo ok",
