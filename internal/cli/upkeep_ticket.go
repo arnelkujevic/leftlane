@@ -38,17 +38,25 @@ func runUpkeepCleanup(args []string, out, errOut io.Writer) int {
 	}
 	return runUpkeepStep("cleanup", 0, out, errOut)
 }
-func runUpkeepStep(job string, issue int, out, errOut io.Writer) int {
+
+func stepDirectories() (string, string, error) {
 	root, err := stepGit(".", "rev-parse", "--show-toplevel")
 	if err != nil {
-		return stepFailure(errOut, 1, "upkeep "+job, err)
+		return "", "", err
 	}
 	repo := strings.TrimSpace(string(root))
 	common, err := stepGit(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
+		return "", "", err
+	}
+	return repo, strings.TrimSpace(string(common)), nil
+}
+
+func runUpkeepStep(job string, issue int, out, errOut io.Writer) int {
+	repo, gitDir, err := stepDirectories()
+	if err != nil {
 		return stepFailure(errOut, 1, "upkeep "+job, err)
 	}
-	gitDir := strings.TrimSpace(string(common))
 	branch, name, promptName, title := stepNames(issue)
 	lockPath := filepath.Join(gitDir, "upkeep-run.lock")
 	lock, err := publication.AcquireTicketLock(lockPath)
