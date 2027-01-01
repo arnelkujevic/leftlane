@@ -1,3 +1,4 @@
+acceptance/upkeep_agent_test.go#runAgentCommand#call#1#957e60a82c1718218c2ce4be03d168519044488078ae7feafe9698a1af2b9b78
 internal/cli/work.go#patchPaths#call#1#652f3d267a011f9a085f1a1e31a5f4e0cd3bccb727a36c3b535ab78480e74c16
 internal/cli/work.go#patchPaths#call#2#c0a8976bf9137d291b55bdcca6eb6822844317bd035f3b76b1a821058425b7da
 internal/cli/work.go#work#call#1#baac6a4def454f07cee42e9dce86560ac823e596631431c3f72a48733929cb3f
