@@ -27,7 +27,7 @@ What changes for people who use Leftlane, newest first. Versions follow [Semanti
 - `REVIEW_AGENT` selects a separate review command. Use `sh scripts/upkeep.sh review-preflight` to test an isolated runner before enabling `REVIEW_ISOLATION=strict`.
 - `sh verify.sh --team .` checks the effective GitHub rules, including required reviews and owner coverage.
 - The kit checks shared gate paths, deny rules, secret patterns and timeouts against `scripts/policy.json`. Installed scripts still work on their own.
-- Ticket replay ignores a review command inherited from the shell. Use `sh tests/replay.test.sh --trial` for one run with an explicit adapter.
+- Ticket replay ignores a review command inherited from the shell.
 - Client tests now target opencode v2 in standalone mode. Support for v1 has ended.
 - The setup gives each rule it keeps in `AGENTS.md` a short reason.
 - `verify.sh` also finds processes left behind by a check where `ps` is not allowed, such as in the sandbox of Codex.
