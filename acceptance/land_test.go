@@ -107,6 +107,7 @@ func TestLandRefusesUnsafePullRequests(t *testing.T) {
 		{name: "red GitHub check", settings: map[string]string{"red": "\n"}},
 		{name: "check never started", settings: map[string]string{"nochecks": "\n"}},
 		{name: "red main", main: map[string]string{"main-check": "failure\n"}},
+		{name: "main check startup failed", main: map[string]string{"main-check": "startup_failure\n"}},
 		{name: "unreadable main check", main: map[string]string{"main-fail": "\n"}},
 		{name: "Claude cannot start land", env: map[string]string{"CLAUDECODE": "1"}},
 		{name: "OpenCode cannot start land", env: map[string]string{"OPENCODE": "1"}},
@@ -138,14 +139,7 @@ func TestLandRefusesUnsafePullRequests(t *testing.T) {
 
 func TestLandKeepsQueueMovingPastRedAndConflictingPullRequests(t *testing.T) {
 	kit := kitBinary(t)
-	f := newFixture(t, "main")
-	if err := copyTree(filepath.Join(repoRoot(), "scripts"), filepath.Join(f.project, "scripts")); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, f.binDir, "gh", landGH, 0o755)
-	f.addProjectFile(t, "scripts/check.sh", "#!/bin/sh\ntest -f base && ! { [ -f a ] && [ -f b ]; }\n")
-	f.addProjectFile(t, "base", "1\n")
-	f.commitAndPush(t, "base")
+	f := newLandScenarioProject(t, "#!/bin/sh\ntest -f base && ! { [ -f a ] && [ -f b ]; }\n", map[string]string{"base": "1\n"})
 
 	candidates := map[int]map[string]string{
 		1: {"a": "1\n"},
@@ -194,6 +188,65 @@ func TestLandKeepsQueueMovingPastRedAndConflictingPullRequests(t *testing.T) {
 	}
 }
 
+func TestLandTimeoutsDoNotBlockLaterPullRequests(t *testing.T) {
+	kit := kitBinary(t)
+	f := newLandScenarioProject(t, "#!/bin/sh\n[ ! -f hang ] || sleep 1000\ntest -f base\n", map[string]string{"base": "1\n"})
+	addLandCandidate(t, f, 17, map[string]string{"hang": "1\n"})
+	addLandCandidate(t, f, 18, map[string]string{"b": "1\n"})
+	addLandCandidate(t, f, 19, map[string]string{"c": "1\n"})
+	writeFile(t, f.hub, "18/slow", "", 0o644)
+	env := f.baseEnv(map[string]string{
+		"CLAUDECODE": "", "CODEX_THREAD_ID": "", "GEMINI_CLI": "", "OPENCODE": "",
+		"GH": f.hub, "REMOTE": f.remote, "LAND_CLI": kit, "REQUIRE_APPROVAL": "1", "WAIT": "0", "AGENT": "none",
+		"LIMIT": "2", "CHECKS": "2",
+	})
+	out, err := shellEntryPoint(f.project).run(context.Background(), env, "land", "17", "18", "19")
+	if code := shellStatus(err); code != 1 {
+		t.Fatalf("timed-out queue exited %d, want 1: %s", code, out)
+	}
+	for _, want := range []string{"#17: scripts/check.sh did not finish", "#18: the checks on GitHub did not finish", "1 merged, 2 left"} {
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("timed-out queue lacks %q: %s", want, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(f.hub, "19/merged")); err != nil {
+		t.Fatalf("safe PR after timeouts did not merge: %v", err)
+	}
+	for _, number := range []int{17, 18} {
+		if _, err := os.Stat(filepath.Join(f.hub, strconv.Itoa(number), "merged")); !os.IsNotExist(err) {
+			t.Fatalf("timed-out PR %d was merged: %v", number, err)
+		}
+	}
+}
+
+func TestLandRefusesChangesToDecisionFiles(t *testing.T) {
+	kit := kitBinary(t)
+	files := []string{"scripts/check.sh", "AGENTS.md", "docs/CODEOWNERS", "REVIEW.md", "scripts/policy.json", "scripts/render-policy.sh"}
+	for i, path := range files {
+		t.Run(path, func(t *testing.T) {
+			number := 70 + i
+			f, env, base := newLandFixture(t, number, map[string]string{"review": "APPROVED\n"}, kit)
+			branch := fmt.Sprintf("b%d", number)
+			gitRun(t, f.project, "checkout", "-q", branch)
+			writeFile(t, f.project, path, "change\n", 0o644)
+			gitRun(t, f.project, "add", "-A")
+			gitRun(t, f.project, "commit", "-qm", "change decision file")
+			gitRun(t, f.project, "push", "-q", "origin", branch)
+			gitRun(t, f.project, "checkout", "-q", "main")
+			out, code := runLand(t, f, env, number)
+			if code != 1 || !strings.Contains(string(out), "changes what decides") || !strings.Contains(string(out), path) {
+				t.Fatalf("decision-file edit was not refused: exit=%d output=%s", code, out)
+			}
+			if _, err := os.Stat(filepath.Join(f.hub, strconv.Itoa(number), "merged")); !os.IsNotExist(err) {
+				t.Fatalf("decision-file edit was merged: %v", err)
+			}
+			if got := trimLine(string(gitRun(t, f.project, "ls-remote", "origin", "refs/heads/main"))); !strings.HasPrefix(got, trimLine(base)) {
+				t.Fatalf("refusing decision file moved main from %s to %s", trimLine(base), got)
+			}
+		})
+	}
+}
+
 func addLandCandidate(t *testing.T, f *fixture, number int, edits map[string]string) {
 	t.Helper()
 	branch := fmt.Sprintf("b%d", number)
@@ -207,6 +260,21 @@ func addLandCandidate(t *testing.T, f *fixture, number int, edits map[string]str
 	gitRun(t, f.project, "checkout", "-q", "main")
 	writeFile(t, f.hub, fmt.Sprintf("%d/branch", number), branch+"\n", 0o644)
 	writeFile(t, f.hub, fmt.Sprintf("%d/review", number), "APPROVED\n", 0o644)
+}
+
+func newLandScenarioProject(t *testing.T, check string, files map[string]string) *fixture {
+	t.Helper()
+	f := newFixture(t, "main")
+	if err := copyTree(filepath.Join(repoRoot(), "scripts"), filepath.Join(f.project, "scripts")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.binDir, "gh", landGH, 0o755)
+	writeFile(t, f.project, "scripts/check.sh", check, 0o644)
+	for path, content := range files {
+		writeFile(t, f.project, path, content, 0o644)
+	}
+	f.commitAndPush(t, "base")
+	return f
 }
 
 func TestLandStopsWhenMainMovesDuringChecks(t *testing.T) {
