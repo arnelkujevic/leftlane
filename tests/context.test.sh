@@ -146,7 +146,7 @@ cat >"$tmp/bin/agent" <<'A'
 #!/bin/sh
 n=$(($(ls "$HUB" | grep -c '^input\.') + 1))
 printf '%s' "$1" >"$HUB/input.$n"
-review() { printf '%s\\n' "$1" | tee "$HUB/review.$n"; }
+review() { printf '%s\n' "$1" | tee "$HUB/review.$n"; }
 case $n in
 1) echo x >fee ;;
 2) review '{"findings":[{"severity":"important","message":"Important: the first thing is wrong"}]}' ;;
