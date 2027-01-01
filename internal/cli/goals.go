@@ -43,8 +43,8 @@ var coreGoals = []goalSpec{
 	{
 		Subsystem: "upkeep-context",
 		Invariant: "bounded prompts, zero duplicates, base-test replay, explicit unknown states",
-		Proof:     "sh tests/context.test.sh && sh tests/replay.test.sh && sh tests/upkeep.test.sh",
-		Files:     []string{"scripts/upkeep.sh", "tests/context.test.sh", "tests/replay.test.sh", "tests/upkeep.test.sh"},
+		Proof:     "go test ./acceptance -run '^(TestTicketPromptsContainOnlyNeededContext|TestUnrelatedRepositoryNotesDoNotChangeTicketPrompts|TestTicketPromptBudgetDetectsPlantedGrowth|TestProjectAgentInstructionsStayBoundedAndDoNotImportFiles|TestGoalsExposeUnknownLiveMetrics|TestInstructionReferenceParserIgnoresEmailAndCode|TestInstructionFileRejectsReferencesToLocalGuides|TestContributionSectionCommandPrintsOnlyRequestedHeading)$' -count=1 && sh tests/replay.test.sh && sh tests/upkeep.test.sh",
+		Files:     []string{"scripts/upkeep.sh", "acceptance/context_test.go", "tests/replay.test.sh", "tests/upkeep.test.sh"},
 	},
 }
 
