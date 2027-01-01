@@ -130,7 +130,7 @@ draft pull request: ticket/2
 
 ```text
 no ticket to do
-  Nothing found
+  {"findings":[]}
   After 0 repairs, no Important findings remain.
 ```
 
