@@ -67,6 +67,8 @@ func TestUpgradeInterruptedUpdateCanBeTakenBack(t *testing.T) {
 			t.Fatalf("recovery did not restore %s: %q err=%v", path, got, readErr)
 		}
 	}
+	runUpgrade(t, f)
+	assertUpgradeFile(t, f, "scripts/limit", "#!/bin/sh\necho new limit\n")
 }
 
 func TestUpgradeKeepsInternalFileLinksDuringUpdateAndRollback(t *testing.T) {

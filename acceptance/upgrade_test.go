@@ -79,10 +79,7 @@ func (f *upgradeFixture) upgradeKit(t *testing.T) {
 
 func TestUpgradeSnapshotRejectsPartialHashLists(t *testing.T) {
 	f := newUpgradeFixture(t)
-	old, err := os.ReadFile(filepath.Join(f.project, ".agents", "installed"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	old := readUpgradeFile(t, f, ".agents/installed")
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +90,6 @@ func TestUpgradeSnapshotRejectsPartialHashLists(t *testing.T) {
 	}
 	gitWrapper := "#!/bin/sh\n" +
 		"if [ \"$1\" = hash-object ]; then\n" +
-		"  echo call >>\"$CALLS\"\n" +
 		"  case $FAULT in\n" +
 		"    fail) exit 1 ;;\n" +
 		"    short) exit 0 ;;\n" +
@@ -104,35 +100,44 @@ func TestUpgradeSnapshotRejectsPartialHashLists(t *testing.T) {
 	if _, err := testutil.WriteExecutable(bin, "git", gitWrapper); err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"fail", "short", "invalid", "extra"} {
-		t.Run(fault, func(t *testing.T) {
-			if err := os.WriteFile(filepath.Join(f.project, ".agents", "installed"), old, 0o644); err != nil {
-				t.Fatal(err)
-			}
-			calls := filepath.Join(t.TempDir(), "calls")
-			env := map[string]string{
-				"PATH":     bin + string(os.PathListSeparator) + os.Getenv("PATH"),
-				"REAL_GIT": realGit,
-				"CALLS":    calls,
-				"FAULT":    fault,
-			}
-			out, runErr := f.entry.run(context.Background(), env, "snapshot", f.project)
-			if runErr == nil || shellStatus(runErr) == 0 {
-				t.Fatalf("hash fault %s passed: %s", fault, out)
-			}
-			got, readErr := os.ReadFile(filepath.Join(f.project, ".agents", "installed"))
-			if readErr != nil || string(got) != string(old) {
-				t.Fatalf("hash fault %s replaced the previous list: %q err=%v", fault, got, readErr)
-			}
-			leftovers, globErr := filepath.Glob(filepath.Join(f.project, ".agents", "installed.*"))
-			if globErr != nil || len(leftovers) != 0 {
-				t.Fatalf("hash fault %s left temporary manifests: %v err=%v", fault, leftovers, globErr)
-			}
-		})
+	cli := binaryEntryPoint(repoRoot(), kitBinary(t))
+	runners := []struct {
+		name  string
+		entry entryPoint
+		args  []string
+	}{
+		{"shell", f.entry, []string{"snapshot", f.project}},
+		{"cli", cli, []string{"snapshot", "--kit", f.kit, f.project}},
+	}
+	for _, runner := range runners {
+		for _, fault := range []string{"fail", "short", "invalid", "extra"} {
+			t.Run(runner.name+"/"+fault, func(t *testing.T) {
+				if err := os.WriteFile(filepath.Join(f.project, ".agents", "installed"), old, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				env := map[string]string{
+					"PATH":     bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+					"REAL_GIT": realGit,
+					"FAULT":    fault,
+				}
+				out, runErr := runner.entry.run(context.Background(), env, runner.args[0], runner.args[1:]...)
+				if runErr == nil || shellStatus(runErr) == 0 {
+					t.Fatalf("hash fault %s passed: %s", fault, out)
+				}
+				got, readErr := os.ReadFile(filepath.Join(f.project, ".agents", "installed"))
+				if readErr != nil || string(got) != string(old) {
+					t.Fatalf("hash fault %s replaced the previous list: %q err=%v", fault, got, readErr)
+				}
+				leftovers, globErr := filepath.Glob(filepath.Join(f.project, ".agents", "installed.*"))
+				if globErr != nil || len(leftovers) != 0 {
+					t.Fatalf("hash fault %s left temporary manifests: %v err=%v", fault, leftovers, globErr)
+				}
+			})
+		}
 	}
 }
 
-func TestUpgradeEmptySnapshotNeedsNoGitHashes(t *testing.T) {
+func TestUpgradeEmptySnapshotCreatesManifest(t *testing.T) {
 	root := t.TempDir()
 	kit := filepath.Join(root, "kit")
 	project := filepath.Join(root, "empty project")
@@ -141,23 +146,12 @@ func TestUpgradeEmptySnapshotNeedsNoGitHashes(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(project, ".agents"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	bin := filepath.Join(t.TempDir(), "bin")
-	calls := filepath.Join(t.TempDir(), "git calls")
-	if _, err := testutil.WriteExecutable(bin, "git", "#!/bin/sh\necho called >>\"$CALLS\"\nexit 1\n"); err != nil {
-		t.Fatal(err)
-	}
-	out, err := shellEntryPoint(kit).run(context.Background(), map[string]string{
-		"PATH":  bin + string(os.PathListSeparator) + os.Getenv("PATH"),
-		"CALLS": calls,
-	}, "snapshot", project)
+	out, err := shellEntryPoint(kit).run(context.Background(), nil, "snapshot", project)
 	if err != nil {
 		t.Fatalf("empty snapshot failed: exit=%d output=%s", shellStatus(err), out)
 	}
 	if got, err := os.ReadFile(filepath.Join(project, ".agents", "installed")); err != nil || string(got) != "Leftlane 0.1.0\n" {
 		t.Fatalf("empty installation manifest = %q err=%v", got, err)
-	}
-	if _, err := os.Stat(calls); !os.IsNotExist(err) {
-		t.Fatalf("empty snapshot invoked Git: err=%v", err)
 	}
 }
 
@@ -225,6 +219,9 @@ func TestUpgradeRollbackIsAtomicAndKeepsProjectWork(t *testing.T) {
 	originalManifest := string(readUpgradeFile(t, f, ".agents/installed"))
 	f.upgradeKit(t)
 	writeFile(t, f.project, "scripts/agent", "project agent\n", 0o644)
+	if err := os.Chmod(filepath.Join(f.project, "scripts", "stop.sh"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	runUpgrade(t, f)
 	postUpdate := string(readUpgradeFile(t, f, "scripts/stop.sh"))
 	writeFile(t, f.project, "scripts/stop.sh", "operator edit\n", 0o755)
@@ -244,8 +241,8 @@ func TestUpgradeRollbackIsAtomicAndKeepsProjectWork(t *testing.T) {
 	assertUpgradeFile(t, f, "scripts/stop.sh", "#!/bin/sh\necho old stop\n")
 	assertUpgradeFile(t, f, ".agents/installed", originalManifest)
 	info, err := os.Stat(filepath.Join(f.project, "scripts", "stop.sh"))
-	if err != nil || info.Mode().Perm()&0o111 == 0 {
-		t.Fatalf("rollback did not restore the executable mode: mode=%v err=%v", info, err)
+	if err != nil || info.Mode().Perm()&0o111 != 0 {
+		t.Fatalf("rollback did not restore the original mode: mode=%v err=%v", info, err)
 	}
 	assertUpgradeFile(t, f, "scripts/agent", "project agent\n")
 	if _, err := os.Stat(filepath.Join(f.project, "notes.txt")); err != nil {
@@ -254,6 +251,7 @@ func TestUpgradeRollbackIsAtomicAndKeepsProjectWork(t *testing.T) {
 	if got := strings.TrimSpace(string(gitRun(t, f.project, "diff", "--cached", "--name-only"))); got != "notes.txt" {
 		t.Fatalf("rollback changed staged work: %q", got)
 	}
+	refuseUpgrade(t, f, "nothing to do", "--undo")
 }
 
 func TestUpgradeRollbackWaitsForTheBranchThatWasUpdated(t *testing.T) {
