@@ -330,11 +330,11 @@ func makeFixtureProject(t *testing.T, root, binary string) (proj, shellProj, too
 	}
 	_ = os.WriteFile(filepath.Join(proj, "rule.txt"), []byte("refund() { echo $(($1 < $2 ? $1 : $2)); }\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(proj, "cases.txt"), []byte("test refund is capped\n"), 0o644)
-	writeFixtureBootstrap(t, root, proj, binary)
 	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-qm", "Before setup"}} {
 		runGit(t, proj, args...)
 	}
 
+	writeFixtureBootstrap(t, root, proj, binary)
 	copyFixtureScaffold(t, root, proj)
 	fakePat := "ghp_" + "[A-Za-z0-9]{36}"
 	checkSH := fmt.Sprintf("#!/bin/sh\ncd \"$(dirname \"$0\")/..\" || exit 1\ngit ls-files -co --exclude-standard | xargs grep -lE '%s' && { echo \"token found\"; exit 1; }\nred=0\nout=$(refundtest cases.txt 2>&1) || { echo \"$out\"; red=1; }\necho \"$out\" | grep -Eq '^[1-9][0-9]* test' || { echo \"no test passed\"; red=1; }\nexit $red\n", fakePat)
@@ -358,8 +358,7 @@ func makeFixtureProject(t *testing.T, root, binary string) (proj, shellProj, too
 	if err := snapshot.Write(root, proj); err != nil {
 		t.Fatalf("snapshot.Write: %v", err)
 	}
-	runGit(t, proj, "add", "-A")
-	runGit(t, proj, "commit", "-qm", "Add bootstrap files")
+	runGit(t, proj, "diff", "--exit-code", "--", ".agents/installed")
 
 	noTestsPatch, faultPatch = fixturePatches(t, tmp, proj)
 	return proj, shellProj, toolDir, noTestsPatch, faultPatch
