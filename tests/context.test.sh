@@ -13,7 +13,6 @@ unset LOOK_OUT LOOK_DO FIX_DO
 # GitHub is the stand-in from upkeep.test.sh, and the agent only writes down what it gets. What a
 # real agent loads by itself, such as AGENTS.md, comes on top and is not counted.
 here=$(cd "$(dirname "$0")/.." && pwd)
-if [ -n "$1" ] && [ -x "$1" ]; then export UPKEEP_CLI=$1; shift; fi
 # Check the cited change against local history. A shallow checkout can still run the normal suite.
 decision() {
   case $1 in
