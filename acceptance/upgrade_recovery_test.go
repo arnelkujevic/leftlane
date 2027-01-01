@@ -178,11 +178,14 @@ func TestUpgradeBrokenHookBlocksPushUntilRollback(t *testing.T) {
 	f.upgradeKit(t)
 	writeFile(t, f.kit, ".githooks/pre-push", "#!/bin/sh\nif then\n", 0o755)
 	runUpgrade(t, f)
+	gitRun(t, f.project, "commit", "-qam", "install broken hook update")
+	updatedHead := strings.TrimSpace(string(gitRun(t, f.project, "rev-parse", "HEAD")))
 	copyFile(t, filepath.Join(f.project, ".githooks", "pre-push"), filepath.Join(f.project, ".git", "hooks", "pre-push"))
 	if out, err := pushHookBranch(f.project, "topic"); err == nil {
 		t.Fatalf("broken installed hook allowed a branch push: %s", out)
 	}
 	runUpgrade(t, f, "--undo")
+	if got := strings.TrimSpace(string(gitRun(t, f.project, "rev-parse", "HEAD"))); got != updatedHead { t.Fatal("rollback changed the update commit") }
 	if out, err := pushHookBranch(f.project, "topic"); err != nil {
 		t.Fatalf("restored hook rejected a branch push: %v\n%s", err, out)
 	}

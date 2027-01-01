@@ -51,7 +51,6 @@ func newUpgradeFixture(t *testing.T) *upgradeFixture {
 		writeFile(t, kit, path, content, mode)
 		writeFile(t, project, path, content, mode)
 	}
-	writeFile(t, kit, "VERSION", "0.1.0\n", 0o644)
 	if err := testutil.InitGitRepo(project, "main"); err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +173,8 @@ func TestUpgradeSnapshotOfEditedFileKeepsKitBaseline(t *testing.T) {
 	}
 	writeFile(t, project, ".agents/ready", "ready\n", 0o644)
 	writeFile(t, project, "scripts/agent", "project edit\n", 0o644)
-	if out, err := shellEntryPoint(kit).run(context.Background(), nil, "snapshot", project); err != nil {
+	entry := shellEntryPoint(kit)
+	if out, err := entry.run(context.Background(), nil, "snapshot", project); err != nil {
 		t.Fatalf("snapshot failed: exit=%d output=%s", shellStatus(err), out)
 	}
 	kitHash := strings.TrimSpace(string(gitRun(t, kit, "hash-object", "--no-filters", "scripts/agent")))
@@ -182,6 +182,9 @@ func TestUpgradeSnapshotOfEditedFileKeepsKitBaseline(t *testing.T) {
 	if err != nil || !strings.Contains(string(manifest), kitHash+" scripts/agent\n") {
 		t.Fatalf("snapshot recorded the project edit instead of kit baseline: %q err=%v", manifest, err)
 	}
+	shellPrint, shellErr := entry.runFrom(context.Background(), t.TempDir(), nil, "snapshot", "--print", project)
+	cliPrint, cliErr := binaryEntryPoint(repoRoot(), kitBinary(t)).runFrom(context.Background(), t.TempDir(), nil, "snapshot", "--kit", kit, "--print", project)
+	if shellErr != nil || cliErr != nil || string(shellPrint) != string(cliPrint) { t.Fatal("snapshot --print differs across entry points") }
 }
 
 func copySnapshotScript(t *testing.T, kit string) {
