@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -15,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/arnelkujevic/leftlane/internal/proc"
 )
 
 type fakeListener struct {
@@ -389,7 +390,7 @@ func processGroupHasLiveProcess(pgid int) bool {
 }
 
 func TestProcessGroupHasLiveProcessDetectsRunningChild(t *testing.T) {
-	cmd := exec.Command("sleep", "30")
+	cmd := proc.Command("sleep", "30")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
