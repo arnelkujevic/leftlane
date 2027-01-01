@@ -320,6 +320,10 @@ func TestUpgradeShellWrapperUsesPinnedCLIAndFailsClosed(t *testing.T) {
 	resolver, version, store, pin, _ := installPinnedTestCLI(t)
 	kit, project, entry := pinnedUpgradeProject(t, resolver, version, store, pin)
 	writeFile(t, kit, "scripts/agent", "updated agent default\n", 0o644)
+	baselineAgent, err := os.ReadFile(filepath.Join(project, "scripts", "agent"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	env := pinnedEnv(resolver, store, pin)
 	offlinePath, toolHits := upgradeSentinelPath(t)
 	env["PATH"] = offlinePath
@@ -331,13 +335,18 @@ func TestUpgradeShellWrapperUsesPinnedCLIAndFailsClosed(t *testing.T) {
 	if out, err := entry.runFrom(context.Background(), workDir, env, "update", project); err != nil {
 		t.Fatalf("pinned update failed: exit=%d output=%s", shellStatus(err), out)
 	}
-	updated, err := os.ReadFile(filepath.Join(project, "scripts", "agent"))
-	if err != nil {
-		t.Fatal(err)
+	if got, err := os.ReadFile(filepath.Join(project, "scripts", "agent")); err != nil || string(got) != "updated agent default\n" {
+		t.Fatalf("pinned update did not install its kit default: %q err=%v", got, err)
+	}
+	if out, err := entry.runFrom(context.Background(), workDir, env, "update", "--undo", project); err != nil {
+		t.Fatalf("pinned rollback failed: exit=%d output=%s", shellStatus(err), out)
+	}
+	if got, err := os.ReadFile(filepath.Join(project, "scripts", "agent")); err != nil || string(got) != string(baselineAgent) {
+		t.Fatalf("pinned rollback did not restore the default: %q err=%v", got, err)
 	}
 	assertPinnedWrapperRefusesExternalLink(t, entry, kit, project, workDir, env)
 	assertMissingPinnedUpgradeRefused(t, entry, project, resolver, store, workDir)
-	if got, readErr := os.ReadFile(filepath.Join(project, "scripts", "agent")); readErr != nil || string(got) != string(updated) {
+	if got, readErr := os.ReadFile(filepath.Join(project, "scripts", "agent")); readErr != nil || string(got) != string(baselineAgent) {
 		t.Fatalf("missing pin changed project files: %q err=%v", got, readErr)
 	}
 	if got, readErr := os.ReadFile(filepath.Join(project, "scripts", "check.sh")); readErr != nil || string(got) != "#!/bin/sh\necho project check\n" {
@@ -442,7 +451,7 @@ func upgradeSentinelPath(t *testing.T) (string, string) {
 	t.Helper()
 	bin := t.TempDir()
 	hits := filepath.Join(t.TempDir(), "tool hits")
-	for _, name := range []string{"go", "perl", "jq"} {
+	for _, name := range []string{"go", "perl", "jq", "leftlane"} {
 		writeFile(t, bin, name, "#!/bin/sh\necho "+name+" >>\"$TOOL_HITS\"\nexit 99\n", 0o755)
 	}
 	for _, name := range []string{"sh", "git", "dirname", "cat"} {
