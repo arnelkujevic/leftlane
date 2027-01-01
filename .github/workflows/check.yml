@@ -9,7 +9,7 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  check:
+  check-platforms:
     name: check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -124,3 +124,13 @@ jobs:
             ${{ runner.temp }}/leftlane-check-timings/suites.tsv
           if-no-files-found: warn
           retention-days: 7
+  check:
+    name: check
+    needs: check-platforms
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require platform checks
+        env:
+          RESULT: ${{ needs.check-platforms.result }}
+        run: test "$RESULT" = success
