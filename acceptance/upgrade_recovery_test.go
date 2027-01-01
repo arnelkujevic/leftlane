@@ -186,7 +186,7 @@ func TestUpgradeBrokenHookBlocksPushUntilRollback(t *testing.T) {
 	if out, err := pushHookBranch(f.project, "topic"); err != nil {
 		t.Fatalf("restored hook rejected a branch push: %v\n%s", err, out)
 	}
-	if _, err := exec.Command("git", "--git-dir", remote, "rev-parse", "refs/heads/topic").Output(); err != nil {
+	if _, err := proc.Command("git", "--git-dir", remote, "rev-parse", "refs/heads/topic").Output(); err != nil {
 		t.Fatalf("restored hook did not publish the branch: %v", err)
 	}
 }
@@ -430,7 +430,7 @@ func copyUpgradeKit(t *testing.T) string {
 		t.Fatal(err)
 	}
 	args := []string{"-Rp", "VERSION", "snapshot.sh", "update.sh", "scripts", ".githooks", ".agents", ".github", ".claude", ".codex", ".gemini", "opencode.json", kit + string(filepath.Separator)}
-	cmd := exec.Command("cp", args...)
+	cmd := proc.Command("cp", args...)
 	cmd.Dir = repoRoot()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("copy kit: %v\n%s", err, out)
