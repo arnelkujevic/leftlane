@@ -37,7 +37,7 @@ echo "$1" >"$HUB/prompt"; eval "$DO"
 A
 chmod +x "$tmp"/bin/*
 bad=0
-want() { if eval "$2"; then echo "ok    $1"; else result=$?; echo "WRONG $1 (assertion=$result, command=$code)"; echo "$out"; [ "$1" != "the repair is ended, and the last green change stays" ] || { echo "roles:"; cat "$HUB/roles"; echo "body:"; cat "$HUB/body"; echo "remote fee:"; git -C "$tmp/remote.git" show upkeep/cleanup:fee; }; bad=1; fi; }
+want() { if eval "$2"; then echo "ok    $1"; else echo "WRONG $1"; echo "$out"; bad=1; fi; }
 call_upkeep() {
   if [ -n "${SENTINEL_BIN:-}" ]; then PATH="$SENTINEL_BIN:$PATH"; export PATH; fi
   exec /bin/sh scripts/upkeep.sh "$@"
