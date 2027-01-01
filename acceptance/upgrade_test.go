@@ -446,6 +446,27 @@ func TestUpgradeSetupKeepsProjectChecks(t *testing.T) {
 
 func TestUpgradeShellWrapperUsesPinnedCLIAndFailsClosed(t *testing.T) {
 	resolver, version, store, pin, _ := installPinnedTestCLI(t)
+	kit, project, entry := pinnedUpgradeProject(t, resolver, version, store, pin)
+	writeFile(t, kit, "scripts/agent", "updated agent default\n", 0o644)
+	env := pinnedEnv(resolver, store, pin)
+	if out, err := entry.run(context.Background(), env, "update", project); err != nil {
+		t.Fatalf("pinned update failed: exit=%d output=%s", shellStatus(err), out)
+	}
+	updated, err := os.ReadFile(filepath.Join(project, "scripts", "agent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertMissingPinnedUpgradeRefused(t, entry, project, resolver, store)
+	if got, readErr := os.ReadFile(filepath.Join(project, "scripts", "agent")); readErr != nil || string(got) != string(updated) {
+		t.Fatalf("missing pin changed project files: %q err=%v", got, readErr)
+	}
+	if got, readErr := os.ReadFile(filepath.Join(project, "scripts", "check.sh")); readErr != nil || string(got) != "#!/bin/sh\necho project check\n" {
+		t.Fatalf("packaged update changed the project check: %q err=%v", got, readErr)
+	}
+}
+
+func pinnedUpgradeProject(t *testing.T, resolver, version, store, pin string) (string, string, entryPoint) {
+	t.Helper()
 	kit := copyUpgradeKit(t)
 	writeFile(t, kit, "VERSION", version+"\n", 0o644)
 	project := filepath.Join(t.TempDir(), "project")
@@ -457,12 +478,8 @@ func TestUpgradeShellWrapperUsesPinnedCLIAndFailsClosed(t *testing.T) {
 	if out, err := setup.run(context.Background(), nil, "setup", "--kit", kit, project); err != nil {
 		t.Fatalf("setup failed: exit=%d output=%s", shellStatus(err), out)
 	}
-	env := map[string]string{
-		"LEFTLANE_RESOLVER": resolver,
-		"LEFTLANE_STORE":    store,
-		"LEFTLANE_PIN":      pin,
-	}
 	entry := shellEntryPoint(kit)
+	env := pinnedEnv(resolver, store, pin)
 	printOut, err := entry.run(context.Background(), env, "snapshot", "--print", project)
 	if err != nil {
 		t.Fatalf("pinned snapshot failed: exit=%d output=%s", shellStatus(err), printOut)
@@ -471,32 +488,27 @@ func TestUpgradeShellWrapperUsesPinnedCLIAndFailsClosed(t *testing.T) {
 	if err != nil || string(printOut) != string(installed) {
 		t.Fatalf("pinned snapshot differs from installed list: output=%q installed=%q err=%v", printOut, installed, err)
 	}
-	writeFile(t, kit, "scripts/agent", "updated agent default\n", 0o644)
-	if out, err := entry.run(context.Background(), env, "update", project); err != nil {
-		t.Fatalf("pinned update failed: exit=%d output=%s", shellStatus(err), out)
-	}
-	updated, err := os.ReadFile(filepath.Join(project, "scripts", "agent"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	badEnv := map[string]string{
+	return kit, project, entry
+}
+
+func pinnedEnv(resolver, store, pin string) map[string]string {
+	return map[string]string{
 		"LEFTLANE_RESOLVER": resolver,
 		"LEFTLANE_STORE":    store,
-		"LEFTLANE_PIN":      filepath.Join(t.TempDir(), "missing pin"),
+		"LEFTLANE_PIN":      pin,
 	}
-	out, err := entry.run(context.Background(), badEnv, "update", project)
+}
+
+func assertMissingPinnedUpgradeRefused(t *testing.T, entry entryPoint, project, resolver, store string) {
+	t.Helper()
+	env := pinnedEnv(resolver, store, filepath.Join(t.TempDir(), "missing pin"))
+	out, err := entry.run(context.Background(), env, "update", project)
 	if err == nil || !strings.Contains(string(out), "previous pin") {
 		t.Fatalf("missing pin fell back to another CLI: exit=%d output=%s", shellStatus(err), out)
 	}
-	printOut, err = entry.run(context.Background(), badEnv, "snapshot", "--print", project)
-	if err == nil || !strings.Contains(string(printOut), "previous pin") {
-		t.Fatalf("snapshot fell back when the pin was missing: exit=%d output=%s", shellStatus(err), printOut)
-	}
-	if got, readErr := os.ReadFile(filepath.Join(project, "scripts", "agent")); readErr != nil || string(got) != string(updated) {
-		t.Fatalf("missing pin changed project files: %q err=%v", got, readErr)
-	}
-	if got, readErr := os.ReadFile(filepath.Join(project, "scripts", "check.sh")); readErr != nil || string(got) != "#!/bin/sh\necho project check\n" {
-		t.Fatalf("packaged update changed the project check: %q err=%v", got, readErr)
+	out, err = entry.run(context.Background(), env, "snapshot", "--print", project)
+	if err == nil || !strings.Contains(string(out), "previous pin") {
+		t.Fatalf("snapshot fell back when the pin was missing: exit=%d output=%s", shellStatus(err), out)
 	}
 }
 
