@@ -1290,20 +1290,16 @@ What it is for: $title$intent$earlier"
       [ -z "$out_of_time" ] || review_state="incomplete, the time was used up ($status)"
       break
     fi
-    has_important "$tmp/look"
-    code=$?
-    if [ "$code" = 1 ]; then
-      status="no Important findings remain"
-      review_state="clean ($status)"
-      break
-    elif [ "$code" != 0 ]; then
+    has_important "$tmp/look"; code=$?
+    [ "$code" != 1 ] || { status="no Important findings remain"; review_state="clean ($status)"; break; }
+    [ "$code" = 0 ] || {
       [ "$repairs" -gt 0 ] || important=failed
       save
       printf '\n## Second look\n\nIt failed, nobody has looked at this.\n' >"$tmp/look"
       status="it is unknown whether Important findings are still open"
       review_state="failed ($status)"
       break
-    fi
+    }
     important=yes
     [ "$repairs" -gt 0 ] || kept=no
     status="Important findings are still open"
