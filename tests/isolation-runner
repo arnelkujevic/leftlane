@@ -1,6 +1,6 @@
 #!/bin/sh
 # Offline protocol double. The endpoint is a file, and denials are simulated.
-[ "$1" = --probe ] || { echo review >>"$HUB/routes"; echo "Nothing found"; exit; }
+[ "$1" = --probe ] || { echo review >>"$HUB/routes"; printf '%s\n' '{"findings":[]}'; exit; }
 if [ "$2" = review ]; then
   [ "$MODE" != "unknown-$3" ] || exit 2
   case "$MODE-$3" in
