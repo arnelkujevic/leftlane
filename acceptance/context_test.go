@@ -98,7 +98,7 @@ func TestGoalsExposeUnknownLiveMetrics(t *testing.T) {
 		"real_reviewer_host_sandbox\tunknown (requires operator host probe)",
 		"upkeep-context\tok\tbounded prompts, zero duplicates, base-test replay, explicit unknown states",
 		"TestTicketPromptsContainOnlyNeededContext",
-		"sh tests/replay.test.sh && sh tests/upkeep.test.sh",
+		"go test ./acceptance -run '^TestReplay' -count=1 && sh tests/upkeep.test.sh",
 	} {
 		if !strings.Contains(string(out), line) {
 			t.Errorf("goals output missing %q", line)
