@@ -253,7 +253,7 @@ func TestRunnerFindingCommandsAcceptSecondLookJSONEnvelope(t *testing.T) {
 	}
 	for _, command := range []string{"has-important", "important-findings"} {
 		var out, errBuf bytes.Buffer
-		if code := Run([]string{"runner", command, path}, &out, &errBuf); code != 2 {
+		if code := Run([]string{"runner", command, path}, &out, &errBuf); code != 1 {
 			t.Fatalf("%s prose: exit %d, want 1", command, code)
 		}
 		if out.Len() != 0 || !strings.Contains(errBuf.String(), "review failed") {
