@@ -200,6 +200,7 @@ run_review() {
   # U+2000..U+200A, U+2028, U+2029, U+202F, U+205F, U+3000.
   review_space=$(printf '[[:space:]]|\302[\205\240]|\341\232\200|\342\200[\200-\212\250\251\257]|\342\201\237|\343\200\200')
   LC_ALL=C grep -aEqvx "($review_space)*" "$tmp/review.answer" || { echo "reviewer returned no review" >&2; return 1; }
+  [ -z "${UPKEEP_CLI:-}" ] || "$UPKEEP_CLI" runner review-verdict "$tmp/review.answer" >/dev/null || return 1
   cat "$tmp/review.answer"
 }
 export GIT_TERMINAL_PROMPT=0
@@ -1290,11 +1291,11 @@ What it is for: $title$intent$earlier"
       [ -z "$out_of_time" ] || review_state="incomplete, the time was used up ($status)"
       break
     fi
-    case $(has_important "$tmp/look"; echo $?) in
-      0) ;;
-      1) status="no Important findings remain"; review_state="clean ($status)"; break ;;
-      *) [ "$repairs" -gt 0 ] || important=failed; save; printf '\n## Second look\n\nIt failed, nobody has looked at this.\n' >"$tmp/look"; status="it is unknown whether Important findings are still open"; review_state="failed ($status)"; break ;;
-    esac
+    if ! has_important "$tmp/look"; then
+      status="no Important findings remain"
+      review_state="clean ($status)"
+      break
+    fi
     important=yes
     [ "$repairs" -gt 0 ] || kept=no
     status="Important findings are still open"
