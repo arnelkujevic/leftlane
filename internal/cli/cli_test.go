@@ -237,7 +237,7 @@ func TestRunnerFindingCommandsAcceptSecondLookJSONEnvelope(t *testing.T) {
 		code    int
 	}{
 		{command: "has-important", code: 0},
-		{command: "important-findings", code: 0, want: "missing guard\\n"},
+		{command: "important-findings", code: 0, want: "missing guard\n"},
 	} {
 		var out, errBuf bytes.Buffer
 		if code := Run([]string{"runner", tc.command, path}, &out, &errBuf); code != tc.code {
