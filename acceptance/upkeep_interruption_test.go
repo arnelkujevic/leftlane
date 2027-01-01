@@ -82,17 +82,7 @@ func runSIGKILLRecoveryCase(t *testing.T, stage, binary, realGit string) {
 	}
 	assertWriterRunCount(t, f.hub, stage)
 	lockPath := filepath.Join(f.project, ".git", "upkeep-run.lock")
-	lock, err := publication.AcquireTicketLock(lockPath)
-	if err != nil {
-		t.Fatalf("resume after %s left lock held: %v", stage, err)
-	}
-	if err := lock.Close(); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(lockPath)
-	if err != nil || info.Size() != 0 {
-		t.Fatalf("lock file after %s = size %v, err=%v", stage, info, err)
-	}
+	assertLockReleased(t, lockPath, stage)
 }
 
 func runUpkeepBinary(entry entryPoint, env map[string]string, pidFile string) (string, error) {
@@ -133,6 +123,20 @@ func assertWriterRunCount(t *testing.T, hub, stage string) {
 	}
 	if got := strings.Count(string(effects), "writer\n"); got != want {
 		t.Fatalf("resume after %s ran writer %d times, want %d", stage, got, want)
+	}
+}
+func assertLockReleased(t *testing.T, path, stage string) {
+	t.Helper()
+	lock, err := publication.AcquireTicketLock(path)
+	if err != nil {
+		t.Fatalf("resume after %s left lock held: %v", stage, err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Size() != 0 {
+		t.Fatalf("lock file after %s = size %v, err=%v", stage, info, err)
 	}
 }
 
