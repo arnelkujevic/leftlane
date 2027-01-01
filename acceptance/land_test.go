@@ -247,6 +247,56 @@ func TestLandRefusesChangesToDecisionFiles(t *testing.T) {
 	}
 }
 
+func TestLandRefusesTestMovedToDisabledSuffix(t *testing.T) {
+	kit := kitBinary(t)
+	f, env, _ := newLandFixture(t, 29, map[string]string{"review": "APPROVED\n"}, kit)
+	seedLandAcceptanceTests(t, f, 29)
+	before := trimLine(string(gitRun(t, f.project, "ls-remote", "origin", "refs/heads/main")))
+	branch := "b29"
+	gitRun(t, f.project, "checkout", "-q", branch)
+	gitRun(t, f.project, "mv", "tests/one.sh", "tests/one.sh.tmp")
+	gitRun(t, f.project, "commit", "-qm", "disable test")
+	gitRun(t, f.project, "push", "-q", "origin", branch)
+	gitRun(t, f.project, "checkout", "-q", "main")
+	out, code := runLand(t, f, env, 29)
+	if code != 1 || !strings.Contains(string(out), "takes tests away") || !strings.Contains(string(out), "tests/one.sh") {
+		t.Fatalf("disabled test rename was not refused: exit=%d output=%s", code, out)
+	}
+	if got := trimLine(string(gitRun(t, f.project, "ls-remote", "origin", "refs/heads/main"))); !strings.HasPrefix(got, before) {
+		t.Fatalf("refusing disabled test moved main from %s to %s", before, got)
+	}
+}
+
+func TestLandAllowsTestFilesInOtherLanguages(t *testing.T) {
+	kit := kitBinary(t)
+	f, env, _ := newLandFixture(t, 31, map[string]string{"review": "APPROVED\n"}, kit)
+	gitRun(t, f.project, "checkout", "-q", "b31")
+	writeFile(t, f.project, "tests/four.js", "echo four\n", 0o644)
+	gitRun(t, f.project, "add", "-A")
+	gitRun(t, f.project, "commit", "-qm", "add JavaScript test")
+	gitRun(t, f.project, "push", "-q", "origin", "b31")
+	gitRun(t, f.project, "checkout", "-q", "main")
+	if out, code := runLand(t, f, env, 31); code != 0 {
+		t.Fatalf("new test in another language was refused: exit=%d output=%s", code, out)
+	}
+	gitRun(t, f.project, "fetch", "-q", "origin")
+	gitRun(t, f.project, "reset", "-q", "--hard", "origin/main")
+	gitRun(t, f.project, "checkout", "-qb", "b32", "main")
+	writeFile(t, f.project, "q", "other\n", 0o644)
+	gitRun(t, f.project, "add", "-A")
+	gitRun(t, f.project, "commit", "-qm", "other change")
+	gitRun(t, f.project, "mv", "tests/four.js", "tests/four.ts")
+	gitRun(t, f.project, "commit", "-am", "move test to TypeScript")
+	gitRun(t, f.project, "push", "-q", "origin", "b32")
+	gitRun(t, f.project, "checkout", "-q", "main")
+	writeFile(t, f.hub, "32/branch", "b32\n", 0o644)
+	writeFile(t, f.hub, "32/review", "APPROVED\n", 0o644)
+	out, code := runLand(t, f, env, 32)
+	if code != 0 || !strings.Contains(string(out), "changed existing tests") || !strings.Contains(string(out), "tests/four.ts") {
+		t.Fatalf("test language rename was not safely merged and named: exit=%d output=%s", code, out)
+	}
+}
+
 func addLandCandidate(t *testing.T, f *fixture, number int, edits map[string]string) {
 	t.Helper()
 	branch := fmt.Sprintf("b%d", number)
@@ -260,6 +310,20 @@ func addLandCandidate(t *testing.T, f *fixture, number int, edits map[string]str
 	gitRun(t, f.project, "checkout", "-q", "main")
 	writeFile(t, f.hub, fmt.Sprintf("%d/branch", number), branch+"\n", 0o644)
 	writeFile(t, f.hub, fmt.Sprintf("%d/review", number), "APPROVED\n", 0o644)
+}
+
+func seedLandAcceptanceTests(t *testing.T, f *fixture, number int) {
+	t.Helper()
+	gitRun(t, f.project, "checkout", "-q", "main")
+	writeFile(t, f.project, "tests/one.sh", "echo one\n", 0o644)
+	writeFile(t, f.project, "tests/two.sh", "echo two\n", 0o644)
+	gitRun(t, f.project, "add", "-A")
+	gitRun(t, f.project, "commit", "-qm", "add tests")
+	gitRun(t, f.project, "push", "-q", "origin", "main")
+	branch := fmt.Sprintf("b%d", number)
+	gitRun(t, f.project, "checkout", "-q", branch)
+	gitRun(t, f.project, "merge", "-q", "main")
+	gitRun(t, f.project, "push", "-q", "origin", branch)
 }
 
 func newLandScenarioProject(t *testing.T, check string, files map[string]string) *fixture {
