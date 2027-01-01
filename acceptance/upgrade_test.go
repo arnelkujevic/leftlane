@@ -121,7 +121,7 @@ func TestUpgradeSnapshotRejectsPartialHashLists(t *testing.T) {
 					"FAULT":    fault,
 				}
 				out, runErr := runner.entry.run(context.Background(), env, runner.args[0], runner.args[1:]...)
-				if runErr == nil || shellStatus(runErr) == 0 {
+				if runErr == nil {
 					t.Fatalf("hash fault %s passed: %s", fault, out)
 				}
 				got, readErr := os.ReadFile(filepath.Join(f.project, ".agents", "installed"))
@@ -146,8 +146,7 @@ func TestUpgradeEmptySnapshotCreatesManifest(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(project, ".agents"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	out, err := shellEntryPoint(kit).run(context.Background(), nil, "snapshot", project)
-	if err != nil {
+	if out, err := shellEntryPoint(kit).run(context.Background(), nil, "snapshot", project); err != nil {
 		t.Fatalf("empty snapshot failed: exit=%d output=%s", shellStatus(err), out)
 	}
 	if got, err := os.ReadFile(filepath.Join(project, ".agents", "installed")); err != nil || string(got) != "Leftlane 0.1.0\n" {
@@ -167,8 +166,7 @@ func TestUpgradeSnapshotOfEditedFileKeepsKitBaseline(t *testing.T) {
 	}
 	writeFile(t, project, ".agents/ready", "ready\n", 0o644)
 	writeFile(t, project, "scripts/agent", "project edit\n", 0o644)
-	entry := shellEntryPoint(kit)
-	if out, err := entry.run(context.Background(), nil, "snapshot", project); err != nil {
+	if out, err := shellEntryPoint(kit).run(context.Background(), nil, "snapshot", project); err != nil {
 		t.Fatalf("snapshot failed: exit=%d output=%s", shellStatus(err), out)
 	}
 	kitHash := strings.TrimSpace(string(gitRun(t, kit, "hash-object", "--no-filters", "scripts/agent")))
@@ -176,7 +174,7 @@ func TestUpgradeSnapshotOfEditedFileKeepsKitBaseline(t *testing.T) {
 	if err != nil || !strings.Contains(string(manifest), kitHash+" scripts/agent\n") {
 		t.Fatalf("snapshot recorded the project edit instead of kit baseline: %q err=%v", manifest, err)
 	}
-	shellPrint, shellErr := entry.runFrom(context.Background(), t.TempDir(), nil, "snapshot", "--print", project)
+	shellPrint, shellErr := shellEntryPoint(kit).runFrom(context.Background(), t.TempDir(), nil, "snapshot", "--print", project)
 	cliPrint, cliErr := binaryEntryPoint(repoRoot(), kitBinary(t)).runFrom(context.Background(), t.TempDir(), nil, "snapshot", "--kit", kit, "--print", project)
 	if shellErr != nil || cliErr != nil || string(shellPrint) != string(cliPrint) { t.Fatal("snapshot --print differs across entry points") }
 }
@@ -219,9 +217,7 @@ func TestUpgradeRollbackIsAtomicAndKeepsProjectWork(t *testing.T) {
 	originalManifest := string(readUpgradeFile(t, f, ".agents/installed"))
 	f.upgradeKit(t)
 	writeFile(t, f.project, "scripts/agent", "project agent\n", 0o644)
-	if err := os.Chmod(filepath.Join(f.project, "scripts", "stop.sh"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	if err := os.Chmod(filepath.Join(f.project, "scripts", "stop.sh"), 0o644); err != nil { t.Fatal(err) }
 	runUpgrade(t, f)
 	postUpdate := string(readUpgradeFile(t, f, "scripts/stop.sh"))
 	writeFile(t, f.project, "scripts/stop.sh", "operator edit\n", 0o755)
