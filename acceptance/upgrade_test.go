@@ -198,6 +198,16 @@ func TestUpgradeRollbackIsAtomicAndKeepsProjectWork(t *testing.T) {
 	if got, readErr := os.ReadFile(filepath.Join(f.project, ".agents", "installed")); readErr != nil || string(got) != string(manifestBefore) {
 		t.Fatalf("failed rollback changed the installed list: %q err=%v", got, readErr)
 	}
+	if err := os.Remove(filepath.Join(f.project, "scripts", "stop.sh")); err != nil {
+		t.Fatal(err)
+	}
+	out, err = f.entry.run(context.Background(), nil, "update", "--undo", f.project)
+	if err == nil || !strings.Contains(string(out), "changed since the update: scripts/stop.sh") {
+		t.Fatalf("rollback did not stop at a deleted file: exit=%d output=%s", shellStatus(err), out)
+	}
+	if _, err := os.Stat(filepath.Join(f.project, "scripts", "stop.sh")); !os.IsNotExist(err) {
+		t.Fatalf("failed rollback restored a deleted file: err=%v", err)
+	}
 	writeFile(t, f.project, "scripts/stop.sh", string(postUpdate), 0o755)
 	writeFile(t, f.project, "notes.txt", "unrelated work\n", 0o644)
 	gitRun(t, f.project, "add", "notes.txt")
@@ -207,6 +217,9 @@ func TestUpgradeRollbackIsAtomicAndKeepsProjectWork(t *testing.T) {
 	}
 	if got, readErr := os.ReadFile(filepath.Join(f.project, "scripts", "stop.sh")); readErr != nil || string(got) != "#!/bin/sh\necho old stop\n" {
 		t.Fatalf("rollback did not restore old default: %q err=%v", got, readErr)
+	}
+	if info, err := os.Stat(filepath.Join(f.project, "scripts", "stop.sh")); err != nil || info.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("rollback did not restore the executable mode: mode=%v err=%v", info, err)
 	}
 	if got, readErr := os.ReadFile(filepath.Join(f.project, "scripts", "agent")); readErr != nil || string(got) != "project agent\n" {
 		t.Fatalf("rollback lost project edit: %q err=%v", got, readErr)
@@ -307,4 +320,197 @@ func TestUpgradeKeepsInternalFileLinksDuringUpdateAndRollback(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(f.project, "limit-target")); err != nil || string(got) != "#!/bin/sh\necho old limit\n" {
 		t.Fatalf("rollback did not restore link target: %q err=%v", got, err)
 	}
+}
+
+func TestUpgradeRefusesExternalLinksWithoutChangingTheirTargets(t *testing.T) {
+	f := newUpgradeFixture(t)
+	f.upgradeKit(t)
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("outside bytes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(f.project, "scripts", "limit")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.entry.run(context.Background(), nil, "update", f.project)
+	if err == nil {
+		t.Fatalf("update followed an external link: %s", out)
+	}
+	if got, readErr := os.ReadFile(outside); readErr != nil || string(got) != "outside bytes\n" {
+		t.Fatalf("external link target changed: %q err=%v", got, readErr)
+	}
+}
+
+func TestUpgradeRestoresOnlyTheActiveHookInstalledByTheUpdate(t *testing.T) {
+	for _, custom := range []bool{false, true} {
+		name := "active hook from update"
+		if custom {
+			name = "operator hook"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newUpgradeFixture(t)
+			oldHook := filepath.Join(f.project, ".githooks", "pre-push")
+			activeHook := filepath.Join(f.project, ".git", "hooks", "pre-push")
+			copyFile(t, oldHook, activeHook)
+			f.upgradeKit(t)
+			if out, err := f.entry.run(context.Background(), nil, "update", f.project); err != nil {
+				t.Fatalf("update failed: exit=%d output=%s", shellStatus(err), out)
+			}
+			if custom {
+				if err := os.WriteFile(activeHook, []byte("#!/bin/sh\necho my hook\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				copyFile(t, filepath.Join(f.kit, ".githooks", "pre-push"), activeHook)
+			}
+			out, err := f.entry.run(context.Background(), nil, "update", "--undo", f.project)
+			if err != nil {
+				t.Fatalf("rollback failed: exit=%d output=%s", shellStatus(err), out)
+			}
+			got, readErr := os.ReadFile(activeHook)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if custom {
+				if string(got) != "#!/bin/sh\necho my hook\n" || !strings.Contains(string(out), "yours    "+activeHook) {
+					t.Fatalf("rollback changed or did not name the operator hook: %q output=%s", got, out)
+				}
+			} else if string(got) != "#!/bin/sh\necho old hook\n" {
+				t.Fatalf("rollback did not restore the hook it updated: %q", got)
+			}
+		})
+	}
+}
+
+func TestUpgradeKeepsEachMonorepoProjectRollbackSeparate(t *testing.T) {
+	f := newUpgradeFixture(t)
+	repo := filepath.Join(t.TempDir(), "mono repo")
+	first := filepath.Join(repo, "a", "b")
+	second := filepath.Join(repo, "a-b")
+	for _, project := range []string{first, second} {
+		for _, path := range []string{
+			"scripts/limit", "scripts/stop.sh", "scripts/agent", "scripts/check.sh",
+			".githooks/pre-push", ".agents/guide.md", ".agents/installed", "opencode.json",
+		} {
+			source := filepath.Join(f.project, filepath.FromSlash(path))
+			info, err := os.Stat(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, project, path, string(data), info.Mode().Perm())
+		}
+	}
+	if err := testutil.InitGitRepo(repo, "main"); err != nil {
+		t.Fatal(err)
+	}
+	f.upgradeKit(t)
+	for _, project := range []string{first, second} {
+		if out, err := f.entry.run(context.Background(), nil, "update", project); err != nil {
+			t.Fatalf("update %s failed: exit=%d output=%s", project, shellStatus(err), out)
+		}
+	}
+	if out, err := f.entry.run(context.Background(), nil, "update", "--undo", first); err != nil {
+		t.Fatalf("rollback first project failed: exit=%d output=%s", shellStatus(err), out)
+	}
+	if got, err := os.ReadFile(filepath.Join(second, ".agents", "installed")); err != nil || !strings.HasPrefix(string(got), "Leftlane 0.5.0\n") {
+		t.Fatalf("first rollback changed the second project: %q err=%v", got, err)
+	}
+	if out, err := f.entry.run(context.Background(), nil, "update", "--undo", second); err != nil {
+		t.Fatalf("rollback second project failed: exit=%d output=%s", shellStatus(err), out)
+	}
+}
+
+func TestUpgradeSetupKeepsProjectChecks(t *testing.T) {
+	project := filepath.Join(t.TempDir(), "fresh project")
+	writeFile(t, project, "scripts/check.sh", "#!/bin/sh\necho project check\n", 0o755)
+	entry := binaryEntryPoint(repoRoot(), kitBinary(t))
+	out, err := entry.run(context.Background(), nil, "setup", "--kit", repoRoot(), project)
+	if err != nil {
+		t.Fatalf("setup failed: exit=%d output=%s", shellStatus(err), out)
+	}
+	if got, err := os.ReadFile(filepath.Join(project, "scripts", "check.sh")); err != nil || string(got) != "#!/bin/sh\necho project check\n" {
+		t.Fatalf("setup replaced the project check: %q err=%v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(project, "scripts", "agent")); err != nil {
+		t.Fatalf("setup did not install kit defaults: %v", err)
+	}
+}
+
+func TestUpgradeShellWrapperUsesPinnedCLIAndFailsClosed(t *testing.T) {
+	resolver, version, store, pin, _ := installPinnedTestCLI(t)
+	kit := copyUpgradeKit(t)
+	writeFile(t, kit, "VERSION", version+"\n", 0o644)
+	project := filepath.Join(t.TempDir(), "project")
+	writeFile(t, project, "scripts/check.sh", "#!/bin/sh\necho project check\n", 0o755)
+	if err := testutil.InitGitRepo(project, "main"); err != nil {
+		t.Fatal(err)
+	}
+	setup := binaryEntryPoint(repoRoot(), resolver)
+	if out, err := setup.run(context.Background(), nil, "setup", "--kit", kit, project); err != nil {
+		t.Fatalf("setup failed: exit=%d output=%s", shellStatus(err), out)
+	}
+	env := map[string]string{
+		"LEFTLANE_RESOLVER": resolver,
+		"LEFTLANE_STORE":    store,
+		"LEFTLANE_PIN":      pin,
+	}
+	entry := shellEntryPoint(kit)
+	printOut, err := entry.run(context.Background(), env, "snapshot", "--print", project)
+	if err != nil {
+		t.Fatalf("pinned snapshot failed: exit=%d output=%s", shellStatus(err), printOut)
+	}
+	installed, err := os.ReadFile(filepath.Join(project, ".agents", "installed"))
+	if err != nil || string(printOut) != string(installed) {
+		t.Fatalf("pinned snapshot differs from installed list: output=%q installed=%q err=%v", printOut, installed, err)
+	}
+	writeFile(t, kit, "scripts/agent", "updated agent default\n", 0o644)
+	if out, err := entry.run(context.Background(), env, "update", project); err != nil {
+		t.Fatalf("pinned update failed: exit=%d output=%s", shellStatus(err), out)
+	}
+	updated, err := os.ReadFile(filepath.Join(project, "scripts", "agent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	badEnv := map[string]string{
+		"LEFTLANE_RESOLVER": resolver,
+		"LEFTLANE_STORE":    store,
+		"LEFTLANE_PIN":      filepath.Join(t.TempDir(), "missing pin"),
+	}
+	out, err := entry.run(context.Background(), badEnv, "update", project)
+	if err == nil || !strings.Contains(string(out), "previous pin") {
+		t.Fatalf("missing pin fell back to another CLI: exit=%d output=%s", shellStatus(err), out)
+	}
+	printOut, err = entry.run(context.Background(), badEnv, "snapshot", "--print", project)
+	if err == nil || !strings.Contains(string(printOut), "previous pin") {
+		t.Fatalf("snapshot fell back when the pin was missing: exit=%d output=%s", shellStatus(err), printOut)
+	}
+	if got, readErr := os.ReadFile(filepath.Join(project, "scripts", "agent")); readErr != nil || string(got) != string(updated) {
+		t.Fatalf("missing pin changed project files: %q err=%v", got, readErr)
+	}
+	if got, readErr := os.ReadFile(filepath.Join(project, "scripts", "check.sh")); readErr != nil || string(got) != "#!/bin/sh\necho project check\n" {
+		t.Fatalf("packaged update changed the project check: %q err=%v", got, readErr)
+	}
+}
+
+func copyUpgradeKit(t *testing.T) string {
+	t.Helper()
+	kit := filepath.Join(t.TempDir(), "kit")
+	if err := os.MkdirAll(kit, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"-Rp", "VERSION", "snapshot.sh", "update.sh", "scripts", ".githooks", ".agents", ".github", ".claude", ".codex", ".gemini", "opencode.json", kit + string(filepath.Separator)}
+	cmd := exec.Command("cp", args...)
+	cmd.Dir = repoRoot()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("copy kit: %v\n%s", err, out)
+	}
+	return kit
 }
