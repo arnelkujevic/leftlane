@@ -410,7 +410,7 @@ rm -f "$HUB"/input.*; : >"$HUB/bytes"
 run 'echo x >chosen' ticket 12
 unset FIX_DO LOOK_DO
 want "explicit JSON severity keeps nit text out of repair" \
-  'grep -q "check \`Nit\` handling when empty" "$HUB/input.4" && ! grep -q "rename \`Important\` variable" "$HUB/input.4"'
+  'grep -q "check Nit handling when empty" "$HUB/input.4" && ! grep -q "rename Important variable" "$HUB/input.4"'
 want "multiple explicit important findings survive while nits are dropped" \
   'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "fee\.sh:12: negative input crashes" "$HUB/input.6" && ! grep -q "minor style note" "$HUB/input.6"'
 export FIX_DO='echo 1 >n1'
