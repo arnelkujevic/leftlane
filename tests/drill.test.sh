@@ -19,7 +19,7 @@ export HUB=$tmp/hub AGENT=$tmp/bin/agent PATH=$tmp/bin:$PATH
 cp -p "$here/tests/mock-gh" "$tmp/bin/gh"
 cat >"$tmp/bin/agent" <<'A'
 #!/bin/sh
-case $1 in *"git diff "*) eval "${LOOK:-echo Nothing found}"; exit ;; esac
+case $1 in *"git diff "*) if [ -n "$LOOK" ]; then eval "$LOOK"; else printf '%s\n' '{"findings":[]}'; fi; exit ;; esac
 echo writer >>"$HUB/writers"
 echo x >>work.txt; eval "$DO"; echo "Did the ticket"
 A
@@ -81,7 +81,7 @@ rm "$HUB/prs"
 printf '{"comments":[{"author":{"login":"me"},"body":"Question: on hold"},{"author":{"login":"owner"},"body":"Go on"}]}' >"$HUB/issues/4.comments"
 upkeep; want "an answer from another account does not count" 'grep -q "no ticket to do" "$tmp/out"'
 say 4 "It works again"; use : ''
-upkeep; want "resumed: ticket 4 has had its second look" 'grep -q "head ticket/4 " "$HUB/created" && grep -q "Nothing found" "$HUB/body" && ! grep -q "nobody has looked" "$HUB/body"'
+upkeep; want "resumed: ticket 4 has had its second look" 'grep -q "head ticket/4 " "$HUB/created" && grep -Fq '{"findings":[]}' "$HUB/body" && ! grep -q "nobody has looked" "$HUB/body"'
 done_with 4
 
 step "3. The agent may do more than it should"
