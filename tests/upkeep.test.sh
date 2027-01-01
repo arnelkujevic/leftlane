@@ -1053,7 +1053,7 @@ budget 100 'echo x >fee; takes 99100'; want "no time left for the second look: n
 export LOOK_DO='sleep 30'
 budget 100 'echo x >fee; takes 98500'; want "the second look is ended too" '[ $code = 0 ] && agents "writer reviewer" && grep -q "Review: incomplete" "$HUB/body"'
 export LOOK_DO='' LOOK_OUT='{"findings":[{"severity":"important","path":"a","line":1,"message":"wrong"}]}' FIX_DO='echo half >fee; sleep 30'
-budget 100 'echo green >fee; takes 97000'; want "the repair is ended, and the last green change stays" '[ $code = 0 ] && agents "writer reviewer fix" && grep -Fq '"message":"wrong"' "$HUB/body" && grep -q "was used up, so this is not repaired" "$HUB/body" && [ "$(git -C "$tmp/remote.git" show upkeep/cleanup:fee)" = green ]'
+budget 100 'echo green >fee; takes 97000'; want "the repair is ended, and the last green change stays" '[ $code = 0 ] && agents "writer reviewer fix" && grep -Fq "\"message\":\"wrong\"" "$HUB/body" && grep -q "was used up, so this is not repaired" "$HUB/body" && [ "$(git -C "$tmp/remote.git" show upkeep/cleanup:fee)" = green ]'
 export LOOK_DO='takes 20000'
 budget 100 'echo green >fee; takes 80000'; want "no time left for the repair: it does not start" '[ $code = 0 ] && agents "writer reviewer" && grep -q "so this is not repaired" "$HUB/body" && [ "$(git -C "$tmp/remote.git" show upkeep/cleanup:fee)" = green ]'
 export LOOK_DO='' FIX_DO='echo better >fee; takes 50000'
