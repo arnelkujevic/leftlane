@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/arnelkujevic/leftlane/internal/proc"
 	"github.com/arnelkujevic/leftlane/internal/testutil"
 )
 
@@ -61,6 +62,8 @@ func newUpgradeFixture(t *testing.T) *upgradeFixture {
 	if out, err := entry.run(context.Background(), nil, "snapshot", project); err != nil {
 		t.Fatalf("initial snapshot failed: exit=%d output=%s", shellStatus(err), out)
 	}
+	gitRun(t, project, "add", ".agents/installed")
+	gitRun(t, project, "commit", "-qm", "record old installation")
 	return &upgradeFixture{kit: kit, project: project, entry: entry}
 }
 
@@ -157,6 +160,7 @@ func TestUpgradeReplacesOnlyUnchangedFilesAndIsIdempotent(t *testing.T) {
 
 func TestUpgradeRollbackIsAtomicAndKeepsProjectWork(t *testing.T) {
 	f := newUpgradeFixture(t)
+	originalManifest := string(readUpgradeFile(t, f, ".agents/installed"))
 	f.upgradeKit(t)
 	writeFile(t, f.project, "scripts/agent", "project agent\n", 0o644)
 	runUpgrade(t, f)
@@ -176,6 +180,7 @@ func TestUpgradeRollbackIsAtomicAndKeepsProjectWork(t *testing.T) {
 	gitRun(t, f.project, "add", "notes.txt")
 	runUpgrade(t, f, "--undo")
 	assertUpgradeFile(t, f, "scripts/stop.sh", "#!/bin/sh\necho old stop\n")
+	assertUpgradeFile(t, f, ".agents/installed", originalManifest)
 	info, err := os.Stat(filepath.Join(f.project, "scripts", "stop.sh"))
 	if err != nil || info.Mode().Perm()&0o111 == 0 {
 		t.Fatalf("rollback did not restore the executable mode: mode=%v err=%v", info, err)
@@ -187,6 +192,23 @@ func TestUpgradeRollbackIsAtomicAndKeepsProjectWork(t *testing.T) {
 	if got := strings.TrimSpace(string(gitRun(t, f.project, "diff", "--cached", "--name-only"))); got != "notes.txt" {
 		t.Fatalf("rollback changed staged work: %q", got)
 	}
+}
+
+func TestUpgradeRollbackWaitsForTheBranchThatWasUpdated(t *testing.T) {
+	f := newUpgradeFixture(t)
+	originalManifest := string(readUpgradeFile(t, f, ".agents/installed"))
+	f.upgradeKit(t)
+	gitRun(t, f.project, "checkout", "-qb", "update")
+	runUpgrade(t, f)
+	gitRun(t, f.project, "add", "-A")
+	gitRun(t, f.project, "commit", "-qm", "update kit")
+	gitRun(t, f.project, "checkout", "-q", "main")
+	refuseUpgrade(t, f, "nothing to do", "--undo")
+	assertUpgradeFile(t, f, "scripts/stop.sh", "#!/bin/sh\necho old stop\n")
+	gitRun(t, f.project, "checkout", "-q", "update")
+	runUpgrade(t, f, "--undo")
+	assertUpgradeFile(t, f, "scripts/stop.sh", "#!/bin/sh\necho old stop\n")
+	assertUpgradeFile(t, f, ".agents/installed", originalManifest)
 }
 
 func runUpgrade(t *testing.T, f *upgradeFixture, args ...string) []byte {
@@ -442,24 +464,110 @@ func TestUpgradeSetupKeepsProjectChecks(t *testing.T) {
 	}
 }
 
+func TestUpgradeLegacyV010HookAllowsBranchesAndBlocksMain(t *testing.T) {
+	const release = "2c2b3b02c366e27e69f1351d035f547bd295abf"
+	project := newFixture(t, "main")
+	version := gitFileAt(t, release, "VERSION")
+	if strings.TrimSpace(string(version)) != "0.1.0" {
+		t.Fatalf("legacy release version = %q", version)
+	}
+	writeFile(t, project.project, "scripts/check.sh", "#!/bin/sh\ngrep -q right app.txt && echo '1 passed'\n", 0o755)
+	writeFile(t, project.project, "app.txt", "right\n", 0o644)
+	hook := gitFileAt(t, release, ".githooks/pre-push")
+	writeFile(t, project.project, ".githooks/pre-push", string(hook), 0o755)
+	writeFile(t, project.project, ".git/hooks/pre-push", string(hook), 0o755)
+	project.commitAndPush(t, "install v0.1.0")
+	gitRun(t, project.project, "remote", "set-head", "origin", "main")
+	if _, err := shellEntryPoint(project.project).run(context.Background(), project.baseEnv(nil), "check"); err != nil {
+		t.Fatalf("v0.1.0 project check failed: %v", err)
+	}
+	gitRun(t, project.project, "checkout", "-qb", "update")
+	gitRun(t, project.project, "commit", "-q", "--allow-empty", "-m", "something to push")
+	branchPush := proc.Command("git", "push", "-q", "origin", "HEAD:refs/heads/try-a")
+	branchPush.Dir = project.project
+	branchPush.Env = mergedEnv(os.Environ(), map[string]string{"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0"})
+	if out, err := branchPush.CombinedOutput(); err != nil {
+		t.Fatalf("v0.1.0 hook rejected a topic branch: %v\n%s", err, out)
+	}
+	mainPush := proc.Command("git", "push", "-q", "origin", "HEAD:refs/heads/main")
+	mainPush.Dir = project.project
+	mainPush.Env = mergedEnv(os.Environ(), map[string]string{"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0"})
+	if out, err := mainPush.CombinedOutput(); err == nil {
+		t.Fatalf("v0.1.0 hook allowed direct main push: %s", out)
+	}
+	if got := strings.TrimSpace(string(gitRun(t, project.remote, "rev-parse", "refs/heads/main"))); got != strings.TrimSpace(string(gitRun(t, project.project, "rev-parse", "main"))) {
+		t.Fatal("blocked main push changed the remote branch")
+	}
+}
+
+func gitFileAt(t *testing.T, revision, path string) []byte {
+	t.Helper()
+	root := repoRoot()
+	commit := proc.Command("git", "cat-file", "-e", revision+"^{commit}")
+	commit.Dir = root
+	if err := commit.Run(); err != nil {
+		fetch := proc.Command("git", "fetch", "-q", "--depth", "1", "origin", revision)
+		fetch.Dir = root
+		if out, err := fetch.CombinedOutput(); err != nil {
+			t.Fatalf("fetch legacy release commit: %v\n%s", err, out)
+		}
+	}
+	show := proc.Command("git", "show", revision+":"+path)
+	show.Dir = root
+	data, err := show.Output()
+	if err != nil {
+		t.Fatalf("read %s at %s: %v", path, revision, err)
+	}
+	return data
+}
+
 func TestUpgradeShellWrapperUsesPinnedCLIAndFailsClosed(t *testing.T) {
 	resolver, version, store, pin, _ := installPinnedTestCLI(t)
 	kit, project, entry := pinnedUpgradeProject(t, resolver, version, store, pin)
 	writeFile(t, kit, "scripts/agent", "updated agent default\n", 0o644)
 	env := pinnedEnv(resolver, store, pin)
-	if out, err := entry.run(context.Background(), env, "update", project); err != nil {
+	workDir := t.TempDir()
+	if out, err := entry.runFrom(context.Background(), workDir, env, "update", project); err != nil {
 		t.Fatalf("pinned update failed: exit=%d output=%s", shellStatus(err), out)
 	}
 	updated, err := os.ReadFile(filepath.Join(project, "scripts", "agent"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertMissingPinnedUpgradeRefused(t, entry, project, resolver, store)
+	assertPinnedWrapperRefusesExternalLink(t, entry, kit, project, workDir, env)
+	assertMissingPinnedUpgradeRefused(t, entry, project, resolver, store, workDir)
 	if got, readErr := os.ReadFile(filepath.Join(project, "scripts", "agent")); readErr != nil || string(got) != string(updated) {
 		t.Fatalf("missing pin changed project files: %q err=%v", got, readErr)
 	}
 	if got, readErr := os.ReadFile(filepath.Join(project, "scripts", "check.sh")); readErr != nil || string(got) != "#!/bin/sh\necho project check\n" {
 		t.Fatalf("packaged update changed the project check: %q err=%v", got, readErr)
+	}
+}
+
+func assertPinnedWrapperRefusesExternalLink(t *testing.T, entry entryPoint, kit, project, workDir string, env map[string]string) {
+	t.Helper()
+	outside := filepath.Join(t.TempDir(), "outside limit")
+	limit := filepath.Join(project, "scripts", "limit")
+	limitData, err := os.ReadFile(limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outside, limitData, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(limit); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, limit); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, kit, "scripts/limit", "updated limit default\n", 0o755)
+	out, err := entry.runFrom(context.Background(), workDir, env, "update", project)
+	if err == nil {
+		t.Fatalf("pinned updater followed an external link: %s", out)
+	}
+	if got, readErr := os.ReadFile(outside); readErr != nil || string(got) != string(limitData) {
+		t.Fatalf("pinned updater changed external link target: %q err=%v", got, readErr)
 	}
 }
 
@@ -478,7 +586,8 @@ func pinnedUpgradeProject(t *testing.T, resolver, version, store, pin string) (s
 	}
 	entry := shellEntryPoint(kit)
 	env := pinnedEnv(resolver, store, pin)
-	printOut, err := entry.run(context.Background(), env, "snapshot", "--print", project)
+	workDir := t.TempDir()
+	printOut, err := entry.runFrom(context.Background(), workDir, env, "snapshot", "--print", project)
 	if err != nil {
 		t.Fatalf("pinned snapshot failed: exit=%d output=%s", shellStatus(err), printOut)
 	}
@@ -497,14 +606,14 @@ func pinnedEnv(resolver, store, pin string) map[string]string {
 	}
 }
 
-func assertMissingPinnedUpgradeRefused(t *testing.T, entry entryPoint, project, resolver, store string) {
+func assertMissingPinnedUpgradeRefused(t *testing.T, entry entryPoint, project, resolver, store, workDir string) {
 	t.Helper()
 	env := pinnedEnv(resolver, store, filepath.Join(t.TempDir(), "missing pin"))
-	out, err := entry.run(context.Background(), env, "update", project)
+	out, err := entry.runFrom(context.Background(), workDir, env, "update", project)
 	if err == nil || !strings.Contains(string(out), "previous pin") {
 		t.Fatalf("missing pin fell back to another CLI: exit=%d output=%s", shellStatus(err), out)
 	}
-	out, err = entry.run(context.Background(), env, "snapshot", "--print", project)
+	out, err = entry.runFrom(context.Background(), workDir, env, "snapshot", "--print", project)
 	if err == nil || !strings.Contains(string(out), "previous pin") {
 		t.Fatalf("snapshot fell back when the pin was missing: exit=%d output=%s", shellStatus(err), out)
 	}

@@ -244,8 +244,12 @@ func kitBinary(t *testing.T) string {
 }
 
 func (e entryPoint) run(ctx context.Context, env map[string]string, name string, args ...string) ([]byte, error) {
+	return e.runFrom(ctx, e.root, env, name, args...)
+}
+
+func (e entryPoint) runFrom(ctx context.Context, dir string, env map[string]string, name string, args ...string) ([]byte, error) {
 	cmd := e.command(ctx, name, args...)
-	cmd.Dir = e.root
+	cmd.Dir = dir
 	cmd.Env = mergedEnv(os.Environ(), env)
 	return cmd.CombinedOutput()
 }
