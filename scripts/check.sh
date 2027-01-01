@@ -114,9 +114,9 @@ templates() {
   [ -z "$files" ] && return 0
   # shellcheck disable=SC2086
   found=$(perl -ne '
-    next if $ARGV eq ".githooks/pre-push" && /^exec \.\/leftlane hook pre-push "\$1"$/;
-    next if $ARGV =~ m{^\.(?:claude/settings|codex/hooks|gemini/settings)\.json$} && /^\s*"command":\s*"\.\/leftlane hook stop",?$/;
-    print "$ARGV:$.: $_" if /leftlane|arnelkujevic|verify\.sh/i; close ARGV if eof' $files)
+    my $hook = $ARGV eq ".githooks/pre-push" && /^exec \.\/leftlane hook pre-push "\$1"$/;
+    $hook ||= $ARGV =~ m{^\.(?:claude/settings|codex/hooks|gemini/settings)\.json$} && /^\s*"command":\s*"\.\/leftlane hook stop",?$/;
+    print "$ARGV:$.: $_" if !$hook && /leftlane|arnelkujevic|verify\.sh/i; close ARGV if eof' $files)
   [ -z "$found" ] && return 0
   printf '%s\n' "$found"
   echo "Fix: remove repository-specific names from files copied into other projects."

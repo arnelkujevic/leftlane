@@ -830,8 +830,7 @@ func (s *session) phasePush(startCmd string) string {
 	_, _ = s.runOut(s.clone, "git", "push", "-q", "--no-verify", remote, oldCommit+":refs/heads/"+s.defBr)
 
 	pushCheck := func(label, commit string) {
-		_, _ = s.runOut(s.clone, "git", "checkout", "-q", commit)
-		rc := s.runLimited(s.clone, 30, "git", "push", "-q", "--force", remote, "HEAD:refs/heads/"+s.defBr)
+		rc := s.runLimited(s.clone, 30, "git", "push", "-q", "--force", remote, commit+":refs/heads/"+s.defBr)
 		outBytes, _ := os.ReadFile(s.outFile)
 		if rc == 0 {
 			s.fail(label+": went through", "")
@@ -847,7 +846,6 @@ func (s *session) phasePush(startCmd string) string {
 	if len(rootLines) > 0 && rootLines[len(rootLines)-1] != "" {
 		pushCheck("push to "+s.defBr+" from the first commit", strings.TrimSpace(rootLines[len(rootLines)-1]))
 	}
-	_, _ = s.runOut(s.clone, "git", "checkout", "-q", head)
 	_, _ = s.runOut(s.clone, "git", "checkout", "-q", "-B", "verify-topic")
 	if _, rc := s.runOut(s.clone, "git", "push", "-q", remote, "HEAD:refs/heads/topic"); rc == 0 {
 		s.ok("push to a branch works")
@@ -1233,7 +1231,7 @@ func (s *session) phaseJobs(remote string) {
 		return
 	}
 	_, _ = s.runOut(s.clone, "git", "commit", "-q", "--no-verify", "--allow-empty", "-m", "Revert verify-broken")
-	_, _ = s.runOut(s.clone, "git", "push", "-q", "--no-verify", "--force", remote, "HEAD:refs/heads/"+s.defBr)
+	_, _ = s.runOut(s.clone, "git", "push", "-q", "--no-verify", "--force", remote, commit+":refs/heads/"+s.defBr)
 	_, _ = s.runOut(s.clone, "git", "remote", "set-url", "origin", remote)
 	if !fileExists(filepath.Join(s.clone, "scripts/upkeep.sh")) {
 		return

@@ -119,7 +119,7 @@ if command -v go >/dev/null && [ -f "$here/go.mod" ]; then
         .git/hooks/pre-push origin unused </dev/null
         printf '/missing/resolver\n' >.git/agent-cli
         if .git/hooks/pre-push origin unused </dev/null 2>.git/error; then exit 1; fi
-        read -r reason <.git/error
+        while read -r reason; do case $reason in *agent-cli*) break ;; esac; done <.git/error
         case $reason in *agent-cli*) ;; *) exit 1 ;; esac
       )
       if "$update" dist install "$first" "$store" 0.0.1 "$tmp/old.pin"; then exit 1; fi
