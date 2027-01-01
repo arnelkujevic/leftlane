@@ -27,6 +27,17 @@ func TestLandRequiresApprovalBeforeMerging(t *testing.T) {
 	}
 
 	writeFile(t, f.hub, "36/review", "APPROVED\n", 0o644)
+	writeFile(t, f.hub, "36/stale", "", 0o644)
+	out, code := runLand(t, f, env, 36)
+	if code != 1 || !os.IsNotExist(landMergeAttempt(f, 36)) {
+		t.Fatalf("stale final head was not rejected: exit=%d output=%s", code, out)
+	}
+	if got := trimLine(string(gitRun(t, f.remote, "rev-parse", "main"))); got != base {
+		t.Fatalf("stale approval moved main to %s", got)
+	}
+	if err := os.Remove(filepath.Join(f.hub, "36", "stale")); err != nil {
+		t.Fatal(err)
+	}
 	out, err = entry.run(context.Background(), env, "land", "36")
 	if err != nil {
 		t.Fatalf("approved retry failed: %v: %s", err, out)
@@ -46,6 +57,38 @@ func TestLandRequiresApprovalBeforeMerging(t *testing.T) {
 	}
 	if got := string(gitRun(t, f.project, "worktree", "list", "--porcelain")); countWorktrees(got) != 1 {
 		t.Fatalf("land left worktrees behind: %s", got)
+	}
+}
+
+func landMergeAttempt(f *fixture, number int) error {
+	_, err := os.Stat(filepath.Join(f.hub, strconv.Itoa(number), "attempted"))
+	return err
+}
+
+func TestLandUsesPinnedCLIWithoutDevelopmentTools(t *testing.T) {
+	kit := kitBinary(t)
+	f, env, _ := newLandFixture(t, 37, map[string]string{"review": "APPROVED\n"}, kit)
+	for _, tool := range []string{"go", "perl", "jq"} {
+		writeFile(t, f.binDir, tool, "#!/bin/sh\necho $0 >>\"$GH/hits\"\nexit 99\n", 0o755)
+	}
+	env["LAND_CLI"] = filepath.Join(f.binDir, "missing")
+	if out, code := runLand(t, f, env, 37); code != 2 || !os.IsNotExist(landMergeAttempt(f, 37)) {
+		t.Fatalf("missing CLI did not stop land: exit=%d output=%s", code, out)
+	}
+	writeFile(t, f.binDir, "resolve", "#!/bin/sh\n[ \"$1\" = dist ] || exit 2\necho \"$CLI_PATH\"\n", 0o755)
+	pin := []string{filepath.Join(f.binDir, "resolve"), f.hub, "0.3.0", filepath.Join(f.hub, "manifest")}
+	writeFile(t, f.hub, "manifest", "", 0o644)
+	writeFile(t, f.project, ".git/agent-cli", strings.Join(pin, "\n")+"\n", 0o644)
+	env["LAND_CLI"] = ""
+	env["CLI_PATH"] = kit
+	if out, code := runLand(t, f, env, 37); code != 0 {
+		t.Fatalf("pinned land exited %d: %s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(f.hub, "37", "merged")); err != nil {
+		t.Fatal(err)
+	}
+	if hits, err := os.ReadFile(filepath.Join(f.hub, "hits")); !os.IsNotExist(err) {
+		t.Fatalf("development tools invoked: %s err=%v", hits, err)
 	}
 }
 
@@ -153,6 +196,7 @@ case "$1 $2" in
   branch=$(cat "$d/branch"); sha=$(git -C "$REMOTE" rev-parse "$branch")
   case "$*" in
   *--json\ number,url,state,*)
+    [ ! -f "$d/stale" ] || sha=$(git -C "$REMOTE" rev-parse main)
     st=$(cat "$d/state" 2>/dev/null || echo OPEN)
     dr=$(cat "$d/draft" 2>/dev/null || echo false)
     fk=$(cat "$d/fork" 2>/dev/null || echo false)
@@ -165,6 +209,7 @@ case "$1 $2" in
   esac ;;
 "pr checks") [ ! -f "$d/red" ] ;;
 "pr merge")
+  : >"$d/attempted"
   sha=$(git -C "$REMOTE" rev-parse "$(cat "$d/branch")")
   [ "$6" = "$sha" ] || exit 1
   git -C "$REMOTE" update-ref refs/heads/main "$sha"; echo "$4" >"$d/merged" ;;
