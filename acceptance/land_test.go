@@ -136,6 +136,104 @@ func TestLandRefusesUnsafePullRequests(t *testing.T) {
 	}
 }
 
+func TestLandKeepsQueueMovingPastRedAndConflictingPullRequests(t *testing.T) {
+	kit := kitBinary(t)
+	f := newFixture(t, "main")
+	if err := copyTree(filepath.Join(repoRoot(), "scripts"), filepath.Join(f.project, "scripts")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.binDir, "gh", landGH, 0o755)
+	f.addProjectFile(t, "scripts/check.sh", "#!/bin/sh\ntest -f base && ! { [ -f a ] && [ -f b ]; }\n")
+	f.addProjectFile(t, "base", "1\n")
+	f.commitAndPush(t, "base")
+
+	candidates := map[int]map[string]string{
+		1: {"a": "1\n"},
+		2: {"b": "1\n"},
+		3: {"base": "2\n"},
+		4: {"base": "3\n"},
+		5: {"c": "1\n"},
+	}
+	for number, edits := range candidates {
+		branch := fmt.Sprintf("b%d", number)
+		gitRun(t, f.project, "checkout", "-qb", branch, "main")
+		for path, content := range edits {
+			writeFile(t, f.project, path, content, 0o644)
+		}
+		gitRun(t, f.project, "add", "-A")
+		gitRun(t, f.project, "commit", "-qm", "candidate")
+		gitRun(t, f.project, "push", "-q", "origin", branch)
+		gitRun(t, f.project, "checkout", "-q", "main")
+		writeFile(t, f.hub, fmt.Sprintf("%d/branch", number), branch+"\n", 0o644)
+		writeFile(t, f.hub, fmt.Sprintf("%d/review", number), "APPROVED\n", 0o644)
+	}
+	env := f.baseEnv(map[string]string{
+		"CLAUDECODE": "", "CODEX_THREAD_ID": "", "GEMINI_CLI": "", "OPENCODE": "",
+		"GH": f.hub, "REMOTE": f.remote, "LAND_CLI": kit, "REQUIRE_APPROVAL": "1", "WAIT": "0", "AGENT": "none",
+	})
+	out, err := shellEntryPoint(f.project).run(context.Background(), env, "land", "1", "2", "3", "4", "5")
+	if code := shellStatus(err); code != 1 {
+		t.Fatalf("partly blocked queue exited %d, want 1: %s", code, out)
+	}
+	if !strings.Contains(string(out), "#2: scripts/check.sh is red") || !strings.Contains(string(out), "#4: conflicts with main in base") {
+		t.Fatalf("blocked candidates were not explained: %s", out)
+	}
+	if !strings.Contains(string(out), "3 merged, 2 left") {
+		t.Fatalf("later safe candidates did not get a turn: %s", out)
+	}
+	for _, number := range []int{1, 3, 5} {
+		if _, err := os.Stat(filepath.Join(f.hub, strconv.Itoa(number), "merged")); err != nil {
+			t.Fatalf("safe PR %d did not merge: %v", number, err)
+		}
+	}
+	for _, number := range []int{2, 4} {
+		if _, err := os.Stat(filepath.Join(f.hub, strconv.Itoa(number), "merged")); !os.IsNotExist(err) {
+			t.Fatalf("unsafe PR %d was merged: %v", number, err)
+		}
+	}
+	if got := string(gitRun(t, f.project, "--git-dir", f.remote, "show", "main:base")); got != "2\n" {
+		t.Fatalf("main has base %q, want the safe queue result", got)
+	}
+	for _, path := range []string{"a", "c"} {
+		if got := string(gitRun(t, f.project, "--git-dir", f.remote, "show", "main:"+path)); got != "1\n" {
+			t.Fatalf("main lost safe change %s: %q", path, got)
+		}
+	}
+	if tree := "\n" + string(gitRun(t, f.project, "--git-dir", f.remote, "ls-tree", "--name-only", "main")) + "\n"; strings.Contains(tree, "\nb\n") {
+		t.Fatal("red PR change reached main")
+	}
+}
+
+func TestLandStopsWhenMainMovesDuringChecks(t *testing.T) {
+	kit := kitBinary(t)
+	f, env, _ := newLandFixture(t, 11, map[string]string{"review": "APPROVED\n"}, kit)
+	writeFile(t, f.hub, "11/moves", "", 0o644)
+	before := trimLine(string(gitRun(t, f.project, "ls-remote", "origin", "refs/heads/main")))
+	out, code := runLand(t, f, env, 11)
+	if code != 1 || !strings.Contains(string(out), "#11: main moved in the meantime") {
+		t.Fatalf("moving main was not rejected: exit=%d output=%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(f.hub, "11/merged")); !os.IsNotExist(err) {
+		t.Fatalf("PR merged after main moved: %v", err)
+	}
+	after := trimLine(string(gitRun(t, f.project, "ls-remote", "origin", "refs/heads/main")))
+	if before == after {
+		t.Fatal("fake GitHub check did not move main")
+	}
+}
+
+func TestLandAllowsCancelledMainCheck(t *testing.T) {
+	kit := kitBinary(t)
+	f, env, _ := newLandFixture(t, 28, map[string]string{"review": "APPROVED\n"}, kit)
+	writeFile(t, f.hub, "main-check", "cancelled\n", 0o644)
+	if out, code := runLand(t, f, env, 28); code != 0 {
+		t.Fatalf("cancelled main check blocked an approved PR: exit=%d output=%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(f.hub, "28/merged")); err != nil {
+		t.Fatalf("approved PR did not merge after cancelled main check: %v", err)
+	}
+}
+
 func newLandFixture(t *testing.T, number int, settings map[string]string, kit string) (*fixture, map[string]string, string) {
 	t.Helper()
 	f := newFixture(t, "main")
@@ -207,7 +305,10 @@ case "$1 $2" in
   *statusCheckRollup*) [ -f "$d/nochecks" ] && echo 0 || echo 1 ;;
   *) printf '%s\n' "$(cat "$d/state" 2>/dev/null || echo OPEN)" "$(cat "$d/draft" 2>/dev/null || echo false)" "$(cat "$d/fork" 2>/dev/null || echo false)" "$(cat "$d/review" 2>/dev/null || echo NONE)" "$(cat "$d/base" 2>/dev/null || echo main)" "$branch" "$sha" ;;
   esac ;;
-"pr checks") [ ! -f "$d/red" ] ;;
+"pr checks")
+  [ ! -f "$d/moves" ] || git -C "$REMOTE" update-ref refs/heads/main "$(git -C "$REMOTE" commit-tree -p main -m moved 'main^{tree}')"
+  [ ! -f "$d/slow" ] || sleep 1000
+  [ ! -f "$d/red" ] ;;
 "pr merge")
   : >"$d/attempted"
   sha=$(git -C "$REMOTE" rev-parse "$(cat "$d/branch")")
