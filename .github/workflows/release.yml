@@ -1,0 +1,92 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build reproducible release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          version=${GITHUB_REF_NAME#v}
+          test "$version" = "$(cat VERSION)"
+          go build -trimpath -buildvcs=false \
+            -ldflags "-X github.com/arnelkujevic/leftlane/internal/cli.Version=$version" \
+            -o "$RUNNER_TEMP/leftlane" ./cmd/leftlane
+          "$RUNNER_TEMP/leftlane" release build "$RUNNER_TEMP/release"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/*
+      - name: Verify binaries before generating the pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for asset in "$RUNNER_TEMP"/release/*; do
+            gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY"
+          done
+          version=${GITHUB_REF_NAME#v}
+          "$RUNNER_TEMP/leftlane" release pin "$version" \
+            "$RUNNER_TEMP/release/SHA256SUMS" "$RUNNER_TEMP/release/leftlane.pin"
+          cmp leftlane.pin "$RUNNER_TEMP/release/leftlane.pin"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/leftlane.pin
+      - name: Verify every release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for asset in "$RUNNER_TEMP"/release/*; do
+            gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY"
+          done
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          case $version in
+            *-*) gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --generate-notes "$RUNNER_TEMP"/release/* ;;
+            *) gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "$RUNNER_TEMP"/release/* ;;
+          esac
+  bootstrap:
+    needs: release
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Fetch the two bootstrap files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/project" "$RUNNER_TEMP/empty-home"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --pattern leftlane --pattern leftlane.pin --dir "$RUNNER_TEMP/project"
+          chmod +x "$RUNNER_TEMP/project/leftlane"
+      - name: Install and run the real release
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          output=$(HOME="$RUNNER_TEMP/empty-home" "$RUNNER_TEMP/project/leftlane" version)
+          test "$output" = "$version"
