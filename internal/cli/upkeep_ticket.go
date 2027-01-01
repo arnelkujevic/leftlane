@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"github.com/arnelkujevic/leftlane/internal/proc"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/arnelkujevic/leftlane/internal/limit"
+	"github.com/arnelkujevic/leftlane/internal/proc"
 	"github.com/arnelkujevic/leftlane/internal/publication"
 	"github.com/arnelkujevic/leftlane/internal/runner"
 	"github.com/arnelkujevic/leftlane/internal/ticket"

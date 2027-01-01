@@ -90,9 +90,13 @@ func TestInstalledCommandsAvoidPerlJQAndGoSentinels(t *testing.T) {
 		t.Fatalf("match-paths got %q", got)
 	}
 	revFile := filepath.Join(t.TempDir(), "rev")
-	_ = os.WriteFile(revFile, []byte(`{"findings":[{"severity":"important","message":"check"},{"severity":"important","message":"check"}]}`), 0o600)
-	_ = run("has-important", "", "runner", "has-important", revFile)
-	_ = run("important-findings", "", "runner", "important-findings", revFile)
+	_ = os.WriteFile(revFile, []byte(`{"findings":[{"severity":"important","message":"check"},{"severity":"nit","message":"style"}]}`), 0o600)
+	if got := run("has-important", "", "runner", "has-important", revFile); got != "" {
+		t.Fatalf("has-important output = %q", got)
+	}
+	if got := run("important-findings", "", "runner", "important-findings", revFile); !strings.Contains(got, "check") || strings.Contains(got, "style") {
+		t.Fatalf("important-findings output = %q", got)
+	}
 	_ = run("reconcile", "[]", "publication", "reconcile", "--branch", "ticket/1", "--revision", strings.Repeat("a", 40))
 	_ = run("prioritize-prs", "[]", "upkeep", "prioritize-prs", "--owner", "me")
 	prJSON := `{"number":1,"state":"OPEN","isDraft":false,"isCrossRepository":false,"reviewDecision":"APPROVED","baseRefName":"main","headRefName":"x","headRefOid":"` + strings.Repeat("a", 40) + `","statusCheckRollup":[{"name":"check","status":"COMPLETED","conclusion":"SUCCESS"}]}`
