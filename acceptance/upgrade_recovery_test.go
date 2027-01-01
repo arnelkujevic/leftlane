@@ -166,6 +166,41 @@ func TestUpgradeRestoresOnlyTheActiveHookInstalledByTheUpdate(t *testing.T) {
 	}
 }
 
+func TestUpgradeBrokenHookBlocksPushUntilRollback(t *testing.T) {
+	f := newUpgradeFixture(t)
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	gitRun(t, t.TempDir(), "init", "--bare", "-q", "-b", "main", remote)
+	gitRun(t, f.project, "remote", "add", "origin", remote)
+	gitRun(t, f.project, "push", "-q", "origin", "main")
+	gitRun(t, f.project, "remote", "set-head", "origin", "main")
+	gitRun(t, f.project, "checkout", "-qb", "update")
+	gitRun(t, f.project, "commit", "-q", "--allow-empty", "-m", "something to push")
+	f.upgradeKit(t)
+	writeFile(t, f.kit, ".githooks/pre-push", "#!/bin/sh\nif then\n", 0o755)
+	runUpgrade(t, f)
+	copyFile(t, filepath.Join(f.project, ".githooks", "pre-push"), filepath.Join(f.project, ".git", "hooks", "pre-push"))
+	if out, err := pushHookBranch(f.project, "topic"); err == nil {
+		t.Fatalf("broken installed hook allowed a branch push: %s", out)
+	}
+	runUpgrade(t, f, "--undo")
+	if out, err := pushHookBranch(f.project, "topic"); err != nil {
+		t.Fatalf("restored hook rejected a branch push: %v\n%s", err, out)
+	}
+	if _, err := exec.Command("git", "--git-dir", remote, "rev-parse", "refs/heads/topic").Output(); err != nil {
+		t.Fatalf("restored hook did not publish the branch: %v", err)
+	}
+}
+
+func pushHookBranch(project, branch string) ([]byte, error) {
+	cmd := proc.Command("git", "push", "-q", "origin", "HEAD:refs/heads/"+branch)
+	cmd.Dir = project
+	cmd.Env = mergedEnv(os.Environ(), map[string]string{
+		"GIT_CONFIG_GLOBAL":   "/dev/null",
+		"GIT_TERMINAL_PROMPT": "0",
+	})
+	return cmd.CombinedOutput()
+}
+
 func TestUpgradeKeepsEachMonorepoProjectRollbackSeparate(t *testing.T) {
 	f := newUpgradeFixture(t)
 	repo := filepath.Join(t.TempDir(), "mono repo")
@@ -286,7 +321,13 @@ func TestUpgradeShellWrapperUsesPinnedCLIAndFailsClosed(t *testing.T) {
 	kit, project, entry := pinnedUpgradeProject(t, resolver, version, store, pin)
 	writeFile(t, kit, "scripts/agent", "updated agent default\n", 0o644)
 	env := pinnedEnv(resolver, store, pin)
+	offlinePath, toolHits := upgradeSentinelPath(t)
+	env["PATH"] = offlinePath
+	env["TOOL_HITS"] = toolHits
 	workDir := t.TempDir()
+	if out, err := entry.runFrom(context.Background(), workDir, env, "snapshot", "--print", project); err != nil {
+		t.Fatalf("pinned snapshot failed without development tools: exit=%d output=%s", shellStatus(err), out)
+	}
 	if out, err := entry.runFrom(context.Background(), workDir, env, "update", project); err != nil {
 		t.Fatalf("pinned update failed: exit=%d output=%s", shellStatus(err), out)
 	}
@@ -301,6 +342,9 @@ func TestUpgradeShellWrapperUsesPinnedCLIAndFailsClosed(t *testing.T) {
 	}
 	if got, readErr := os.ReadFile(filepath.Join(project, "scripts", "check.sh")); readErr != nil || string(got) != "#!/bin/sh\necho project check\n" {
 		t.Fatalf("packaged update changed the project check: %q err=%v", got, readErr)
+	}
+	if hits, err := os.ReadFile(toolHits); err == nil && len(strings.TrimSpace(string(hits))) > 0 {
+		t.Fatalf("packaged upgrade invoked a development tool: %s", hits)
 	}
 }
 
@@ -392,4 +436,23 @@ func copyUpgradeKit(t *testing.T) string {
 		t.Fatalf("copy kit: %v\n%s", err, out)
 	}
 	return kit
+}
+
+func upgradeSentinelPath(t *testing.T) (string, string) {
+	t.Helper()
+	bin := t.TempDir()
+	hits := filepath.Join(t.TempDir(), "tool hits")
+	for _, name := range []string{"go", "perl", "jq"} {
+		writeFile(t, bin, name, "#!/bin/sh\necho "+name+" >>\"$TOOL_HITS\"\nexit 99\n", 0o755)
+	}
+	for _, name := range []string{"sh", "git", "dirname", "cat"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatalf("find %s for the offline path: %v", name, err)
+		}
+		if err := os.Symlink(path, filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return bin, hits
 }

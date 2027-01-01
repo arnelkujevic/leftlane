@@ -133,6 +133,66 @@ func TestUpgradeSnapshotRejectsPartialHashLists(t *testing.T) {
 	}
 }
 
+func TestUpgradeEmptySnapshotNeedsNoGitHashes(t *testing.T) {
+	root := t.TempDir()
+	kit := filepath.Join(root, "kit")
+	project := filepath.Join(root, "empty project")
+	copySnapshotScript(t, kit)
+	writeFile(t, kit, "VERSION", "0.1.0\n", 0o644)
+	if err := os.MkdirAll(filepath.Join(project, ".agents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "bin")
+	calls := filepath.Join(t.TempDir(), "git calls")
+	if _, err := testutil.WriteExecutable(bin, "git", "#!/bin/sh\necho called >>\"$CALLS\"\nexit 1\n"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := shellEntryPoint(kit).run(context.Background(), map[string]string{
+		"PATH":  bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"CALLS": calls,
+	}, "snapshot", project)
+	if err != nil {
+		t.Fatalf("empty snapshot failed: exit=%d output=%s", shellStatus(err), out)
+	}
+	if got, err := os.ReadFile(filepath.Join(project, ".agents", "installed")); err != nil || string(got) != "Leftlane 0.1.0\n" {
+		t.Fatalf("empty installation manifest = %q err=%v", got, err)
+	}
+	if _, err := os.Stat(calls); !os.IsNotExist(err) {
+		t.Fatalf("empty snapshot invoked Git: err=%v", err)
+	}
+}
+
+func TestUpgradeSnapshotOfEditedFileKeepsKitBaseline(t *testing.T) {
+	root := t.TempDir()
+	kit := filepath.Join(root, "kit")
+	project := filepath.Join(root, "project")
+	copySnapshotScript(t, kit)
+	writeFile(t, kit, "VERSION", "0.1.0\n", 0o644)
+	writeFile(t, kit, "scripts/agent", "kit default\n", 0o644)
+	if err := testutil.InitGitRepo(kit, "main"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, project, ".agents/ready", "ready\n", 0o644)
+	writeFile(t, project, "scripts/agent", "project edit\n", 0o644)
+	if out, err := shellEntryPoint(kit).run(context.Background(), nil, "snapshot", project); err != nil {
+		t.Fatalf("snapshot failed: exit=%d output=%s", shellStatus(err), out)
+	}
+	kitHash := strings.TrimSpace(string(gitRun(t, kit, "hash-object", "--no-filters", "scripts/agent")))
+	manifest, err := os.ReadFile(filepath.Join(project, ".agents", "installed"))
+	if err != nil || !strings.Contains(string(manifest), kitHash+" scripts/agent\n") {
+		t.Fatalf("snapshot recorded the project edit instead of kit baseline: %q err=%v", manifest, err)
+	}
+}
+
+func copySnapshotScript(t *testing.T, kit string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(repoRoot(), "snapshot.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, kit, "snapshot.sh", string(data), 0o755)
+}
+
 func TestUpgradeReplacesOnlyUnchangedFilesAndIsIdempotent(t *testing.T) {
 	f := newUpgradeFixture(t)
 	f.upgradeKit(t)
