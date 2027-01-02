@@ -19,8 +19,8 @@ var coreGoals = []goalSpec{
 	{
 		Subsystem: "snapshot",
 		Invariant: "byte parity, atomic manifest write, preserves prior list on error",
-		Proof:     "sh tests/upgrade.test.sh && sh tests/verify.test.sh",
-		Files:     []string{"snapshot.sh", "tests/upgrade.test.sh", "tests/verify.test.sh"},
+		Proof:     "go test ./acceptance -run '^TestUpgrade' -count=1 && sh tests/verify.test.sh",
+		Files:     []string{"snapshot.sh", "update.sh", "acceptance/upgrade_test.go", "acceptance/upgrade_recovery_test.go", "tests/verify.test.sh"},
 	},
 	{
 		Subsystem: "policy",
@@ -37,14 +37,14 @@ var coreGoals = []goalSpec{
 	{
 		Subsystem: "stop-push-limit",
 		Invariant: "stop hook JSON contract, 3-strike breaker, process-group kill, secret scan",
-		Proof:     "sh tests/stop.test.sh",
-		Files:     []string{"scripts/stop.sh", "scripts/limit", "tests/stop.test.sh"},
+		Proof:     "go test ./acceptance -run '^(TestStopAcceptance|TestCheckAcceptance)$' -count=1 && go test ./internal/check -run '^(TestMigratedStopAndPolicyAreNotRequiredAsShellSuites|TestSuiteVerdicts)$' -count=1",
+		Files:     []string{"scripts/stop.sh", "scripts/limit", "internal/check/check.go", "internal/check/check_test.go", "acceptance/harness_test.go", "acceptance/stop_test.go", "acceptance/stop_output_test.go", "acceptance/stop_output_edge_test.go", "acceptance/stop_install_test.go", "acceptance/check_test.go"},
 	},
 	{
 		Subsystem: "upkeep-context",
 		Invariant: "bounded prompts, zero duplicates, base-test replay, explicit unknown states",
-		Proof:     "sh tests/context.test.sh && sh tests/replay.test.sh && sh tests/upkeep.test.sh",
-		Files:     []string{"scripts/upkeep.sh", "tests/context.test.sh", "tests/replay.test.sh", "tests/upkeep.test.sh"},
+		Proof:     "go test ./acceptance -run '^(TestTicketPromptsContainOnlyNeededContext|TestUnrelatedRepositoryNotesDoNotChangeTicketPrompts|TestTicketPromptBudgetDetectsPlantedGrowth|TestProjectAgentInstructionsStayBoundedAndDoNotImportFiles|TestGoalsExposeUnknownLiveMetrics|TestInstructionReferenceParserIgnoresEmailAndCode|TestInstructionFileRejectsReferencesToLocalGuides|TestContributionSectionCommandPrintsOnlyRequestedHeading)$' -count=1 && go test ./acceptance -run '^TestReplay' -count=1 && sh tests/upkeep.test.sh",
+		Files:     []string{"scripts/upkeep.sh", "acceptance/context_test.go", "acceptance/replay_test.go", "acceptance/replay_contract_test.go", "tests/upkeep.test.sh"},
 	},
 }
 
