@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/arnelkujevic/leftlane/internal/proc"
 	"github.com/arnelkujevic/leftlane/internal/testutil"
 )
 
@@ -199,15 +198,22 @@ func (e entryPoint) command(ctx context.Context, name string, args ...string) *e
 		return exec.CommandContext(ctx, e.binary, append([]string{name}, args...)...)
 	}
 	paths := map[string]string{
-		"upkeep": "scripts/upkeep.sh",
-		"land":   "scripts/land.sh",
-		"verify": "verify.sh",
-		"try":    "scripts/try.sh",
-		"limit":  "scripts/limit",
+		"check":    "scripts/check.sh",
+		"upkeep":   "scripts/upkeep.sh",
+		"land":     "scripts/land.sh",
+		"stop":     "scripts/stop.sh",
+		"verify":   "verify.sh",
+		"try":      "scripts/try.sh",
+		"limit":    "scripts/limit",
+		"snapshot": "snapshot.sh",
+		"update":   "update.sh",
 	}
 	path, ok := paths[name]
 	if !ok {
 		return exec.CommandContext(ctx, "false")
+	}
+	if name == "limit" {
+		return exec.CommandContext(ctx, "perl", append([]string{filepath.Join(e.root, path)}, args...)...)
 	}
 	return exec.CommandContext(ctx, "sh", append([]string{filepath.Join(e.root, path)}, args...)...)
 }
@@ -237,8 +243,12 @@ func kitBinary(t *testing.T) string {
 }
 
 func (e entryPoint) run(ctx context.Context, env map[string]string, name string, args ...string) ([]byte, error) {
+	return e.runFrom(ctx, e.root, env, name, args...)
+}
+
+func (e entryPoint) runFrom(ctx context.Context, dir string, env map[string]string, name string, args ...string) ([]byte, error) {
 	cmd := e.command(ctx, name, args...)
-	cmd.Dir = e.root
+	cmd.Dir = dir
 	cmd.Env = mergedEnv(os.Environ(), env)
 	return cmd.CombinedOutput()
 }

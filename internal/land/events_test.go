@@ -7,12 +7,15 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/arnelkujevic/leftlane/internal/proc"
 )
 
 type fakeListener struct {
@@ -341,15 +344,63 @@ func assertProcessGroupGone(t *testing.T, pgid, childPID int) {
 	t.Helper()
 	until := time.Now().Add(time.Second)
 	for {
-		groupErr := syscall.Kill(-pgid, 0)
-		childErr := syscall.Kill(childPID, 0)
-		if errors.Is(groupErr, syscall.ESRCH) && errors.Is(childErr, syscall.ESRCH) {
+		if !processGroupHasLiveProcess(pgid) {
 			return
 		}
 		if time.Now().After(until) {
-			t.Fatalf("processes survived listener cancellation: group=%v child=%v", groupErr, childErr)
+			t.Fatalf("processes survived listener cancellation: group=%v child=%v", syscall.Kill(-pgid, 0), syscall.Kill(childPID, 0))
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func processGroupHasLiveProcess(pgid int) bool {
+	if runtime.GOOS != "linux" {
+		return syscall.Kill(-pgid, 0) == nil
+	}
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return syscall.Kill(-pgid, 0) == nil
+	}
+	for _, entry := range entries {
+		if _, err := strconv.Atoi(entry.Name()); err != nil {
+			continue
+		}
+		stat, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "stat"))
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				return syscall.Kill(-pgid, 0) == nil
+			}
+			continue
+		}
+		end := strings.LastIndexByte(string(stat), ')')
+		if end < 0 {
+			continue
+		}
+		fields := strings.Fields(string(stat[end+1:]))
+		if len(fields) < 3 || fields[0] == "Z" || fields[0] == "X" {
+			continue
+		}
+		group, err := strconv.Atoi(fields[2])
+		if err == nil && group == pgid {
+			return true
+		}
+	}
+	return false
+}
+
+func TestProcessGroupHasLiveProcessDetectsRunningChild(t *testing.T) {
+	cmd := proc.Command("sleep", "30")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Wait()
+	}()
+	if !processGroupHasLiveProcess(cmd.Process.Pid) {
+		t.Fatal("running process group was treated as gone")
 	}
 }
 

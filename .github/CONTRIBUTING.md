@@ -12,12 +12,12 @@ To test the kit itself, install the Go toolchain specified in [go.mod](../go.mod
 4. If you modified `.agents/*.md` prompts, verify prompt budgets and offline replay:
    - `sh tests/upkeep.test.sh | grep -E '^(prompt|WRONG) '`
    - `sh tests/replay.test.sh`
-   - `sh tests/context.test.sh`
+   - `go test ./acceptance -run '^Test(TicketPrompt|UnrelatedRepositoryNotes|ProjectAgentInstructions)' -count=1`
 
 ## Design rules
 
 - Every new lint or check must catch a real failure mode. Every new deny rule must protect against an irreversible action. Prefer deleting or simplifying over adding layers.
-- Keep `AGENTS.md`, `CLAUDE.md` and `.agents/*.md` concise. `tests/context.test.sh` measures what the ticket script sends. Clients can load additional files on their own. Read one section of a guide with the following command.
+- Keep `AGENTS.md`, `CLAUDE.md` and `.agents/*.md` concise. `acceptance/context_test.go` measures what the ticket script sends. Clients can load additional files on their own. Read one section of a guide with the following command.
 
 ```sh
 awk -v h='## Tickets' '$0 == h {on = found = 1; print; next} /^## / {on = 0} on; END {exit !found}' docs/setup.md

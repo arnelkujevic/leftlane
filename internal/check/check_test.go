@@ -75,17 +75,17 @@ func TestSuiteVerdicts(t *testing.T) {
 	}
 }
 
-func TestMigratedPolicyIsNotRequiredAsShellSuite(t *testing.T) {
+func TestMigratedStopAndPolicyAreNotRequiredAsShellSuites(t *testing.T) {
 	t.Chdir(t.TempDir())
-	for _, name := range []string{"verify", "land", "stop", "upkeep"} {
+	for _, name := range []string{"verify", "land", "upkeep"} {
 		write(t, "tests/"+name+".test.sh", "echo ok")
 	}
 	names, err := suites()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if slices.Contains(names, "policy") {
-		t.Fatalf("migrated policy shell suite is still required: %v", names)
+	if slices.Contains(names, "stop") || slices.Contains(names, "policy") {
+		t.Fatalf("migrated shell suites are still required: %v", names)
 	}
 }
 
