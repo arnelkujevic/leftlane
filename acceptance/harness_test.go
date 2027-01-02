@@ -72,7 +72,7 @@ func runAcceptanceSuite() int {
 
 func buildAcceptanceKit(executable string) (string, []byte, error) {
 	kit := executable + ".leftlane"
-	build := proc.Command("go", "build", "-trimpath", "-o", kit, "./cmd/leftlane")
+	build := proc.Command("go", "build", "-buildvcs=false", "-trimpath", "-o", kit, "./cmd/leftlane")
 	build.Dir = repoRoot()
 	out, err := build.CombinedOutput()
 	return kit, out, err
@@ -199,15 +199,22 @@ func (e entryPoint) command(ctx context.Context, name string, args ...string) *e
 		return proc.CommandContext(ctx, e.binary, append([]string{name}, args...)...)
 	}
 	paths := map[string]string{
-		"upkeep": "scripts/upkeep.sh",
-		"land":   "scripts/land.sh",
-		"verify": "verify.sh",
-		"try":    "scripts/try.sh",
-		"limit":  "scripts/limit",
+		"check":    "scripts/check.sh",
+		"upkeep":   "scripts/upkeep.sh",
+		"land":     "scripts/land.sh",
+		"stop":     "scripts/stop.sh",
+		"verify":   "verify.sh",
+		"try":      "scripts/try.sh",
+		"limit":    "scripts/limit",
+		"snapshot": "snapshot.sh",
+		"update":   "update.sh",
 	}
 	path, ok := paths[name]
 	if !ok {
 		return proc.CommandContext(ctx, "false")
+	}
+	if name == "limit" {
+		return proc.CommandContext(ctx, "perl", append([]string{filepath.Join(e.root, path)}, args...)...)
 	}
 	return proc.CommandContext(ctx, "sh", append([]string{filepath.Join(e.root, path)}, args...)...)
 }
@@ -228,7 +235,7 @@ func kitBinary(t *testing.T) string {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	kit = filepath.Join(dir, "leftlane")
-	cmd := proc.Command("go", "build", "-trimpath", "-o", kit, "./cmd/leftlane")
+	cmd := proc.Command("go", "build", "-buildvcs=false", "-trimpath", "-o", kit, "./cmd/leftlane")
 	cmd.Dir = repoRoot()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build leftlane: %v\n%s", err, out)
@@ -237,8 +244,12 @@ func kitBinary(t *testing.T) string {
 }
 
 func (e entryPoint) run(ctx context.Context, env map[string]string, name string, args ...string) ([]byte, error) {
+	return e.runFrom(ctx, e.root, env, name, args...)
+}
+
+func (e entryPoint) runFrom(ctx context.Context, dir string, env map[string]string, name string, args ...string) ([]byte, error) {
 	cmd := e.command(ctx, name, args...)
-	cmd.Dir = e.root
+	cmd.Dir = dir
 	cmd.Env = mergedEnv(os.Environ(), env)
 	return cmd.CombinedOutput()
 }

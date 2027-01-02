@@ -24,7 +24,7 @@ func suites() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	names := []string{"verify", "land", "stop", "upkeep"}
+	names := []string{"verify", "land", "upkeep"}
 	for _, f := range files {
 		name, ok := strings.CutSuffix(f.Name(), ".test.sh")
 		if !ok || name == "agents" || strings.HasPrefix(f.Name(), ".") {

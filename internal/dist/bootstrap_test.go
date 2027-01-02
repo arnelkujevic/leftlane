@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/arnelkujevic/leftlane/internal/proc"
+	"github.com/arnelkujevic/leftlane/internal/testutil"
 )
 
 func TestBootstrapChecksPinnedReleaseAndCache(t *testing.T) {
@@ -21,8 +22,8 @@ func TestBootstrapChecksPinnedReleaseAndCache(t *testing.T) {
 			if err != nil || strings.TrimSpace(string(out)) != f.version {
 				t.Fatalf("bootstrap install: %v, output=%q", err, out)
 			}
-			if got := lineCount(t, f.curlLog); got != 1 {
-				t.Fatalf("curl calls=%d, want one", got)
+			if data, err := os.ReadFile(f.curlLog); err != nil || strings.Count(string(data), "called\n") != 1 {
+				t.Fatalf("curl calls=%d, want one", strings.Count(string(data), "called\n"))
 			}
 
 			cached := filepath.Join(f.home, ".cache", "leftlane", f.digest, "leftlane")
@@ -33,8 +34,8 @@ func TestBootstrapChecksPinnedReleaseAndCache(t *testing.T) {
 			if err == nil || !strings.Contains(string(out), "cached binary checksum mismatch") {
 				t.Fatalf("changed cache accepted: err=%v output=%q", err, out)
 			}
-			if got := lineCount(t, f.curlLog); got != 1 {
-				t.Fatalf("tampered cache triggered a download: curl calls=%d", got)
+			if data, err := os.ReadFile(f.curlLog); err != nil || strings.Count(string(data), "called\n") != 1 {
+				t.Fatalf("tampered cache triggered a download: curl calls=%d", strings.Count(string(data), "called\n"))
 			}
 		})
 	}
@@ -91,7 +92,11 @@ type bootstrapFixture struct {
 
 func bootstrapShells(t *testing.T) []bootstrapShell {
 	t.Helper()
-	shells := []bootstrapShell{{name: "sh", args: []string{mustLookPath(t, "sh")}}}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shells := []bootstrapShell{{name: "sh", args: []string{sh}}}
 	if path, err := exec.LookPath("dash"); err == nil {
 		shells = append(shells, bootstrapShell{name: "dash", args: []string{path}})
 	}
@@ -99,15 +104,6 @@ func bootstrapShells(t *testing.T) []bootstrapShell {
 		shells = append(shells, bootstrapShell{name: "busybox", args: []string{path, "sh"}})
 	}
 	return shells
-}
-
-func mustLookPath(t *testing.T, name string) string {
-	t.Helper()
-	path, err := exec.LookPath(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return path
 }
 
 func newBootstrapFixture(t *testing.T) *bootstrapFixture {
@@ -122,8 +118,8 @@ func newBootstrapFixture(t *testing.T) *bootstrapFixture {
 	asset := []byte("#!/bin/sh\nprintf '%s\\n' '" + version + "'\n")
 	digest := sha256.Sum256(asset)
 	digestText := hex.EncodeToString(digest[:])
-	assetPath := filepath.Join(root, "release-asset")
-	if err := os.WriteFile(assetPath, asset, 0o755); err != nil {
+	assetPath, err := testutil.WriteExecutable(root, "release-asset", string(asset))
+	if err != nil {
 		t.Fatal(err)
 	}
 	curlLog := filepath.Join(root, "curl.log")
@@ -139,66 +135,36 @@ cp "$RELEASE_FILE" "$out"
 	un := `#!/bin/sh
 case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; *) exit 2 ;; esac
 `
-	if err := os.WriteFile(filepath.Join(bin, "curl"), []byte(curl), 0o755); err != nil {
+	if _, err := testutil.WriteExecutable(bin, "curl", curl); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(bin, "uname"), []byte(un), 0o755); err != nil {
+	if _, err := testutil.WriteExecutable(bin, "uname", un); err != nil {
 		t.Fatal(err)
 	}
 	bootstrap, err := os.ReadFile(filepath.Join("..", "..", "leftlane"))
 	if err != nil {
 		t.Fatalf("read bootstrap: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "leftlane"), bootstrap, 0o755); err != nil {
+	if _, err := testutil.WriteExecutable(root, "leftlane", string(bootstrap)); err != nil {
 		t.Fatal(err)
 	}
 	pin := fmt.Sprintf("version=%s\n", version)
 	for _, target := range releaseTargets {
 		pin += fmt.Sprintf("%s-%s=%s\n", target.OS, target.Arch, digestText)
 	}
-	if err := os.WriteFile(filepath.Join(root, "leftlane.pin"), []byte(pin), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	write(t, filepath.Join(root, "leftlane.pin"), []byte(pin))
 	return &bootstrapFixture{root: root, home: home, assetPath: assetPath, curlLog: curlLog, version: version, digest: digestText}
 }
 
 func (f *bootstrapFixture) run(shell []string, mode string) ([]byte, error) {
 	args := append(append([]string(nil), shell[1:]...), filepath.Join(f.root, "leftlane"), "version")
 	cmd := proc.Command(shell[0], args...)
-	cmd.Env = bootstrapEnv(os.Environ(), map[string]string{
-		"HOME":         f.home,
-		"CURL_LOG":     f.curlLog,
-		"CURL_MODE":    mode,
-		"RELEASE_FILE": f.assetPath,
-		"PATH":         filepath.Join(f.root, "bin") + string(os.PathListSeparator) + os.Getenv("PATH"),
-	})
+	cmd.Env = []string{
+		"HOME=" + f.home,
+		"CURL_LOG=" + f.curlLog,
+		"CURL_MODE=" + mode,
+		"RELEASE_FILE=" + f.assetPath,
+		"PATH=" + filepath.Join(f.root, "bin") + string(os.PathListSeparator) + os.Getenv("PATH"),
+	}
 	return cmd.CombinedOutput()
-}
-
-func bootstrapEnv(base []string, values map[string]string) []string {
-	result := append([]string(nil), base...)
-	for key, value := range values {
-		prefix := key + "="
-		found := false
-		for i, item := range result {
-			if strings.HasPrefix(item, prefix) {
-				result[i] = prefix + value
-				found = true
-				break
-			}
-		}
-		if !found {
-			result = append(result, prefix+value)
-		}
-	}
-	return result
-}
-
-func lineCount(t *testing.T, path string) int {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return len(strings.Fields(string(data)))
 }
