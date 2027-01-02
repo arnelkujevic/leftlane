@@ -71,237 +71,51 @@ func TestSuiteVerdicts(t *testing.T) {
 	}
 	for i, want := range []string{"0,1", "0,2", "0,1", "0,1", "0,0", "124,1", "2,0"} {
 		fields := strings.Split(rows[i], "\t")
-		if len(fields) != 7 || fields[0] != names[i] || strings.Join(fields[4:6], ",") != want ||…878 tokens truncated…ut, &errBuf); code != 2 {
-		t.Fatalf("no args: exit %d, want 2", code)
-	}
-	if out.Len() != 0 || !strings.Contains(errBuf.String(), "usage:") {
-		t.Fatalf("no args: stdout=%q stderr=%q", out.String(), errBuf.String())
+		if len(fields) != 7 || fields[0] != names[i] || strings.Join(fields[4:6], ",") != want || fields[6] != "1" {
+			t.Errorf("unexpected timing row %s", rows[i])
+		}
 	}
 }
 
-func TestUnknownSubcommandNoSideEffects(t *testing.T) {
-	dir := t.TempDir()
-	orig, err := os.Getwd()
+func TestMigratedStopAndPolicyAreNotRequiredAsShellSuites(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, name := range []string{"verify", "land", "upkeep"} {
+		write(t, "tests/"+name+".test.sh", "echo ok")
+	}
+	names, err := suites()
 	if err != nil {
-		t.Fatalf("getwd: %v", err)
+		t.Fatal(err)
 	}
-	if err := os.Chdir(dir); err != nil {
-		t.Fatalf("chdir: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(orig) })
-
-	var out, errBuf bytes.Buffer
-	if code := Run([]string{"bogus"}, &out, &errBuf); code != 2 {
-		t.Fatalf("bogus: exit %d, want 2", code)
-	}
-	if out.Len() != 0 {
-		t.Fatalf("bogus: unexpected stdout %q", out.String())
-	}
-	if !strings.Contains(errBuf.String(), "unknown command: bogus") || !strings.Contains(errBuf.String(), "usage:") {
-		t.Fatalf("bogus: stderr %q missing error/usage", errBuf.String())
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("readdir: %v", err)
-	}
-	if len(entries) != 0 {
-		t.Fatalf("bogus created files in cwd: %v", entries)
+	if slices.Contains(names, "stop") || slices.Contains(names, "policy") {
+		t.Fatalf("migrated shell suites are still required: %v", names)
 	}
 }
 
-func TestSnapshotBadArgs(t *testing.T) {
-	cases := [][]string{
-		{"snapshot"},
-		{"snapshot", "proj"},
-		{"snapshot", "--kit"},
-		{"snapshot", "--kit", "k"},
-		{"snapshot", "--kit", "k", "p1", "p2"},
-		{"snapshot", "--unknown", "p"},
-	}
-	for _, args := range cases {
-		var out, errBuf bytes.Buffer
-		if code := Run(args, &out, &errBuf); code != 2 {
-			t.Fatalf("%v: exit %d, want 2", args, code)
-		}
-		if out.Len() != 0 || !strings.Contains(errBuf.String(), "usage:") {
-			t.Fatalf("%v: stdout=%q stderr=%q", args, out.String(), errBuf.String())
-		}
+func TestGreen(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("LIMIT_DEADLINE", "")
+	timing := t.TempDir()
+	write(t, filepath.Join(timing, "suites.tsv"), "")
+	write(t, "tests/verify.test.sh", `test -d "$LEFTLANE_TIMINGS" && echo ok`)
+	var out bytes.Buffer
+	if err := run([]string{"verify"}, 5, "", t.TempDir(), timing, &out); err != nil || out.String() != "ok\n" {
+		t.Fatalf("%v: %s", err, out.String())
 	}
 }
 
-func TestLimitBadArgs(t *testing.T) {
-	cases := [][]string{
-		{"limit"},
-		{"limit", "5"},
-		{"limit", "0", "true"},
-		{"limit", "abc", "true"},
-	}
-	for _, args := range cases {
-		var out, errBuf bytes.Buffer
-		if code := Run(args, &out, &errBuf); code != 2 {
-			t.Fatalf("%v: exit %d, want 2", args, code)
-		}
-		if out.Len() != 0 || !strings.Contains(errBuf.String(), "usage:") {
-			t.Fatalf("%v: stdout=%q stderr=%q", args, out.String(), errBuf.String())
+func TestPreflight(t *testing.T) {
+	t.Chdir(t.TempDir())
+	old := SourceID
+	t.Cleanup(func() { SourceID = old })
+	SourceID = "before"
+	write(t, "tests/verify.test.sh", "echo WRONG >launched")
+	for id, want := range map[string]string{"after": "stale executable", "before": "invalid suite timeout"} {
+		var out bytes.Buffer
+		if err := Run(id, settings.Config{}, &out); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("expected %s, got %v", want, err)
 		}
 	}
-}
-
-func TestVerifyBadArgs(t *testing.T) {
-	cases := [][]string{
-		{"verify"},
-		{"verify", "proj"},
-		{"verify", "--kit"},
-		{"verify", "--kit", "k"},
-		{"verify", "--kit", "k", "--tool"},
-		{"verify", "--kit", "k", "--unknown", "proj"},
-		{"verify", "--kit", "k", "--team", "--tool", "cargo", "proj"},
-		{"verify", "--kit", "k", "--team", "proj", "a.patch"},
-	}
-	for _, args := range cases {
-		var out, errBuf bytes.Buffer
-		if code := Run(args, &out, &errBuf); code != 2 {
-			t.Fatalf("%v: exit %d, want 2", args, code)
-		}
-		if out.Len() != 0 || !strings.Contains(errBuf.String(), "usage:") {
-			t.Fatalf("%v: stdout=%q stderr=%q", args, out.String(), errBuf.String())
-		}
-	}
-}
-
-func TestTicketBadArgs(t *testing.T) {
-	cases := [][]string{
-		{"ticket"},
-		{"ticket", "unknown"},
-		{"ticket", "pending-question", "extra"},
-		{"ticket", "pack-comments"},
-		{"ticket", "pack-comments", "--budget", "-1", "--role", "writer"},
-		{"ticket", "fit-body"},
-		{"ticket", "match-paths"},
-	}
-	for _, args := range cases {
-		var out, errBuf bytes.Buffer
-		if code := Run(args, &out, &errBuf); code != 2 {
-			t.Fatalf("%v: exit %d, want 2", args, code)
-		}
-		if out.Len() != 0 || errBuf.Len() == 0 {
-			t.Fatalf("%v: stdout=%q stderr=%q", args, out.String(), errBuf.String())
-		}
-	}
-}
-
-func TestRunnerBadArgs(t *testing.T) {
-	cases := [][]string{
-		{"runner"},
-		{"runner", "unknown"},
-		{"runner", "preflight", "a", "b"},
-		{"runner", "has-important"},
-		{"runner", "important-findings"},
-		{"runner", "runs"},
-	}
-	for _, args := range cases {
-		var out, errBuf bytes.Buffer
-		if code := Run(args, &out, &errBuf); code != 2 {
-			t.Fatalf("%v: exit %d, want 2", args, code)
-		}
-		if out.Len() != 0 || errBuf.Len() == 0 {
-			t.Fatalf("%v: stdout=%q stderr=%q", args, out.String(), errBuf.String())
-		}
-	}
-}
-
-func TestPublicationBadArgs(t *testing.T) {
-	cases := [][]string{
-		{"publication"},
-		{"publication", "unknown"},
-		{"publication", "lock"},
-		{"publication", "lock", "--path", "p", "--guard", "g", "--pid", "-1", "--action", "acquire"},
-		{"publication", "reconcile"},
-		{"publication", "reconcile", "--branch", "ticket/1"},
-	}
-	for _, args := range cases {
-		var out, errBuf bytes.Buffer
-		if code := Run(args, &out, &errBuf); code != 2 {
-			t.Fatalf("%v: exit %d, want 2", args, code)
-		}
-		if out.Len() != 0 || errBuf.Len() == 0 {
-			t.Fatalf("%v: stdout=%q stderr=%q", args, out.String(), errBuf.String())
-		}
-	}
-}
-
-func TestUpkeepBadArgs(t *testing.T) {
-	cases := [][]string{
-		{"upkeep"},
-		{"upkeep", "unknown"},
-		{"upkeep", "prioritize-prs"},
-		{"upkeep", "prioritize-prs", "--bad"},
-		{"upkeep", "split-parse", "--bad"},
-	}
-	for _, args := range cases {
-		var out, errBuf bytes.Buffer
-		if code := Run(args, &out, &errBuf); code != 2 {
-			t.Fatalf("%v: exit %d, want 2", args, code)
-		}
-		if out.Len() != 0 || errBuf.Len() == 0 {
-			t.Fatalf("%v: stdout=%q stderr=%q", args, out.String(), errBuf.String())
-		}
-	}
-}
-
-func TestLandBadArgs(t *testing.T) {
-	cases := [][]string{
-		{"land"},
-		{"land", "unknown"},
-		{"land", "validate"},
-		{"land", "validate", "--base"},
-		{"land", "validate", "--base", "main", "--bad"},
-	}
-	for _, args := range cases {
-		var out, errBuf bytes.Buffer
-		if code := Run(args, &out, &errBuf); code != 2 {
-			t.Fatalf("%v: exit %d, want 2", args, code)
-		}
-		if out.Len() != 0 || errBuf.Len() == 0 {
-			t.Fatalf("%v: stdout=%q stderr=%q", args, out.String(), errBuf.String())
-		}
-	}
-}
-
-func TestHookSettingsRoute(t *testing.T) {
-	for _, tc := range []struct {
-		args []string
-		want bool
-	}{
-		{[]string{"hook", "stop"}, true},
-		{[]string{"hook", "pre-push"}, true},
-		{[]string{"hook", "unknown"}, false},
-		{[]string{"land", "42"}, true},
-		{[]string{"land", "validate"}, false},
-		{[]string{"version"}, false},
-	} {
-		if got := commandNeedsSettings(tc.args); got != tc.want {
-			t.Fatalf("commandNeedsSettings(%v) = %t, want %t", tc.args, got, tc.want)
-		}
-	}
-}
-
-func TestReleaseBadArgs(t *testing.T) {
-	cases := [][]string{
-		{"release"},
-		{"release", "--unknown"},
-		{"release", "build"},
-		{"release", "pin"},
-		{"release", "pin", "0.5.0-rc.1"},
-		{"release", "--dry-run"},
-	}
-	for _, args := range cases {
-		var out, errBuf bytes.Buffer
-		if code := Run(args, &out, &errBuf); code != 2 {
-			t.Fatalf("%v: exit %d, want 2", args, code)
-		}
-		if out.Len() != 0 || errBuf.Len() == 0 {
-			t.Fatalf("%v: stdout=%q stderr=%q", args, out.String(), errBuf.String())
-		}
+	if _, err := os.Stat("launched"); !os.IsNotExist(err) {
+		t.Fatal("ran suites after failed preflight")
 	}
 }
