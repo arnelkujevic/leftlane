@@ -25,7 +25,7 @@ func suites() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	names := []string{"verify", "land", "stop", "upkeep"}
+	names := []string{"verify", "land", "upkeep"}
 	for _, f := range files {
 		name, ok := strings.CutSuffix(f.Name(), ".test.sh")
 		if !ok || name == "agents" || strings.HasPrefix(f.Name(), ".") {
@@ -64,7 +64,6 @@ func run(names []string, seconds int, cli, dir, timing string, out io.Writer) er
 				env = append(env, "LEFTLANE_TIMINGS="+timing)
 			}
 			args := []string{"sh", "tests/" + name + ".test.sh"}
-			if name == "context" { env = append(env, "UPKEEP_CLI="+cli) }
 			if name == "drill" || name == "land" || name == "policy" || name == "upkeep" {
 				args = append(args, cli)
 			}

@@ -9,8 +9,13 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  check-platforms:
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,10 +66,16 @@ jobs:
       - name: Prepare check timings
         run: mkdir -p "$RUNNER_TEMP/leftlane-check-timings"
       - name: check
+        if: runner.os == 'Linux'
         env:
           LEFTLANE_TIMINGS: ${{ runner.temp }}/leftlane-check-timings
         run: sh scripts/check.sh
-      - run: sh scripts/try.sh
+      - name: Go tests
+        if: runner.os == 'macOS'
+        run: GOPROXY=off go test ./...
+      - name: try
+        if: runner.os == 'Linux'
+        run: sh scripts/try.sh
       - name: Summarize check timings
         if: always()
         continue-on-error: true
@@ -113,3 +124,13 @@ jobs:
             ${{ runner.temp }}/leftlane-check-timings/suites.tsv
           if-no-files-found: warn
           retention-days: 7
+  check:
+    name: check
+    needs: check-platforms
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require platform checks
+        env:
+          RESULT: ${{ needs.check-platforms.result }}
+        run: test "$RESULT" = success
