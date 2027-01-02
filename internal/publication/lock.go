@@ -1,22 +1,82 @@
 //go:build unix
 
-// Package publication preserves single-publication invariants across crashes,
-// restarts, and concurrent workers using flocked PID locks, atomic pending
-// receipts, strict scope revalidation, and full-history PR reconciliation.
 package publication
 
 import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
 )
 
-// ErrLocked indicates another live worker holds the ticket lock (exit 3).
+// ErrLocked indicates another run holds the ticket lock.
 var ErrLocked = errors.New("locked by another run")
+
+// TicketLock holds a kernel flock for the owner's lifetime on a stable empty file.
+type TicketLock struct {
+	path string
+	file *os.File
+}
+
+// AcquireTicketLock takes an exclusive nonblocking flock, released by the kernel on process exit.
+func AcquireTicketLock(path string) (*TicketLock, error) {
+	if path == "" {
+		return nil, fmt.Errorf("ticket lock path is required")
+	}
+	path = filepath.Clean(path)
+	fd, err := syscall.Open(path, syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, inspectMsg(path)
+		}
+		return nil, err
+	}
+	file := os.NewFile(uintptr(fd), path)
+	if file == nil {
+		_ = syscall.Close(fd)
+		return nil, fmt.Errorf("open ticket lock %s", path)
+	}
+	fail := func(err error) (*TicketLock, error) { _ = file.Close(); return nil, err }
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return fail(inspectMsg(path))
+	}
+	if err := file.Chmod(0o600); err != nil {
+		return fail(err)
+	}
+	for {
+		err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+			return fail(ErrLocked)
+		}
+		return fail(err)
+	}
+	return &TicketLock{path: path, file: file}, nil
+}
+
+// HeldFor reports whether this handle still owns path.
+func (l *TicketLock) HeldFor(path string) bool {
+	return l != nil && l.file != nil && l.path == filepath.Clean(path)
+}
+
+// Close releases the flock and descriptor while preserving the inode for contenders.
+func (l *TicketLock) Close() error {
+	if l == nil || l.file == nil {
+		return nil
+	}
+	file := l.file
+	l.file = nil
+	return errors.Join(syscall.Flock(int(file.Fd()), syscall.LOCK_UN), file.Close())
+}
 
 var pidRe = regexp.MustCompile(`^([1-9][0-9]{0,9})\n?$`)
 
@@ -50,9 +110,8 @@ func validatePIDFile(path string) (int, bool, error) {
 	return pid, true, nil
 }
 
-// AcquireLock serializes PID inspection and replacement using guardPath.
-// Returns ErrLocked if a live process holds path. Stale ESRCH locks are
-// atomically replaced. Symlinks, non-regular files, and corrupt PIDs fail closed.
+// AcquireLock is the legacy child-process bridge used by upkeep.sh. It remains
+// until the shell ticket entry point is replaced by the in-process Go route.
 func AcquireLock(path, guardPath string, selfPID int) error {
 	if selfPID <= 0 || selfPID > 2147483647 {
 		return fmt.Errorf("invalid self pid %d", selfPID)
@@ -96,7 +155,7 @@ func AcquireLock(path, guardPath string, selfPID int) error {
 	return nil
 }
 
-// ReleaseLock removes path only if it currently contains selfPID.
+// ReleaseLock is the legacy child-process bridge used by upkeep.sh.
 func ReleaseLock(path, guardPath string, selfPID int) error {
 	guard, err := os.OpenFile(guardPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {

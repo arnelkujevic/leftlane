@@ -22,9 +22,8 @@ type RemoteClient interface {
 // PublishOptions configures one idempotent single-publication attempt.
 type PublishOptions struct {
 	LockPath    string
-	GuardPath   string
+	Lock        *TicketLock
 	PendingPath string
-	SelfPID     int
 	Branch      string
 	Title       string
 	Body        string
@@ -52,6 +51,9 @@ type PublishResult struct {
 // workers. Any ambiguous remote outcome, scope violation, deleted branch, or
 // API failure retains the pending receipt and fails closed.
 func Publish(opts PublishOptions) (PublishResult, error) {
+	if opts.LockPath == "" || !opts.Lock.HeldFor(opts.LockPath) {
+		return PublishResult{}, fmt.Errorf("held ticket lock required before publication")
+	}
 	if !opts.Verified.Valid() {
 		return PublishResult{}, fmt.Errorf("verified check result required before publication")
 	}
@@ -59,11 +61,6 @@ func Publish(opts PublishOptions) (PublishResult, error) {
 		return PublishResult{}, fmt.Errorf("remote client is required")
 	}
 	base, revision := opts.Verified.Base(), opts.Verified.Candidate()
-	if err := AcquireLock(opts.LockPath, opts.GuardPath, opts.SelfPID); err != nil {
-		return PublishResult{}, err
-	}
-	defer func() { _ = ReleaseLock(opts.LockPath, opts.GuardPath, opts.SelfPID) }()
-
 	// If a pending receipt exists, always reconcile before pushing or creating.
 	if raw, err := os.ReadFile(opts.PendingPath); err == nil {
 		rec, err := ParsePending(raw)
@@ -121,6 +118,20 @@ func Publish(opts PublishOptions) (PublishResult, error) {
 	} else if !os.IsNotExist(err) {
 		return PublishResult{}, err
 	}
+	// A crash can happen after CreateDraft succeeds and after the pending
+	// receipt is removed but before the caller records completion. Reconcile
+	// even without a receipt before creating another draft.
+	pages, err := opts.Client.ListDraftHistory(opts.Branch)
+	if err != nil {
+		return PublishResult{}, fmt.Errorf("cannot reconcile pull requests for %s: %w", opts.Branch, err)
+	}
+	reconciled, err := ReconcileDraftHistory(pages, opts.Branch, revision)
+	if err != nil || reconciled.Outcome == ReconcileAmbiguous {
+		return PublishResult{}, fmt.Errorf("cannot reconcile pull requests for %s: %w", opts.Branch, err)
+	}
+	if reconciled.Outcome == ReconcilePublished {
+		return PublishResult{Status: StatusAlreadyPublished, PRNumber: reconciled.PRNumber}, nil
+	}
 
 	// Fresh publication: persist pending receipt BEFORE pushing.
 	if opts.StrictPaths {
@@ -142,7 +153,7 @@ func Publish(opts PublishOptions) (PublishResult, error) {
 		SavedStrict: opts.StrictPaths,
 		Body:        opts.Body,
 	}
-	if err := WritePending(opts.PendingPath, opts.SelfPID, rec); err != nil {
+	if err := WritePending(opts.PendingPath, os.Getpid(), rec); err != nil {
 		return PublishResult{}, err
 	}
 	lease := opts.Previous

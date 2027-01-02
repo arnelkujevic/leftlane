@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/arnelkujevic/leftlane/internal/runner"
@@ -32,11 +33,20 @@ type OpenPRItem struct {
 type PrioritizedPR struct {
 	Number   int
 	Head     string
+	Issue    int    // issue loaded for ticket/<number> repairs and review replies
 	Kind     string // "red" or "review"
 	Priority int    // 0 = red, 1 = review
 }
 
 var upkeepBranchRe = regexp.MustCompile(`^(ticket|upkeep)/`)
+
+func issueFromBranch(branch string) int {
+	if !strings.HasPrefix(branch, "ticket/") {
+		return 0
+	}
+	issue, _ := strconv.Atoi(strings.TrimPrefix(branch, "ticket/"))
+	return issue
+}
 
 // PrioritizePRs selects open non-cross-repo ticket/upkeep PRs needing repair
 // (priority 0) ahead of PRs with owner reviews and no pending checks (priority 1).
@@ -63,6 +73,7 @@ func PrioritizePRs(prs []OpenPRItem, owner string) []PrioritizedPR {
 			out = append(out, PrioritizedPR{
 				Number:   pr.Number,
 				Head:     pr.HeadRefName,
+				Issue:    issueFromBranch(pr.HeadRefName),
 				Kind:     "red",
 				Priority: 0,
 			})
@@ -82,6 +93,7 @@ func PrioritizePRs(prs []OpenPRItem, owner string) []PrioritizedPR {
 			out = append(out, PrioritizedPR{
 				Number:   pr.Number,
 				Head:     pr.HeadRefName,
+				Issue:    issueFromBranch(pr.HeadRefName),
 				Kind:     "review",
 				Priority: 1,
 			})

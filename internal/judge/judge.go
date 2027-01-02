@@ -44,6 +44,9 @@ func (v Verified) Base() string { return v.base }
 // Candidate returns the exact commit that passed every check.
 func (v Verified) Candidate() string { return v.candidate }
 
+// Checks returns a copy of the passing check results.
+func (v Verified) Checks() []CheckResult { return append([]CheckResult(nil), v.checks...) }
+
 // PathWarnings returns protected paths found when strict-path refusal is off.
 func (v Verified) PathWarnings() []string { return append([]string(nil), v.pathWarnings...) }
 
