@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/arnelkujevic/leftlane/internal/proc"
 	"github.com/arnelkujevic/leftlane/internal/testutil"
 )
 
