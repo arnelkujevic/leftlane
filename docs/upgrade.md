@@ -36,7 +36,7 @@ For rollbacks in another clone or after subsequent updates, inspect the update c
 | Host machine | Client versions, trusted folders, user-level settings (`~/.claude/settings.json`), `bubblewrap`/`socat`, cron schedules |
 | GitHub | Branch rulesets, required checks/approvals, environments/secrets, Dependabot, auto-merge |
 
-Verified end-to-end from `v0.1.0` to HEAD by `tests/upgrade.test.sh` (excluding `git revert` and the manual state table above).
+Verified end-to-end from `v0.1.0` to HEAD by `go test ./acceptance -run '^TestUpgrade' -count=1` (excluding `git revert` and the manual state table above).
 
 ## Offline CLI rollback
 
