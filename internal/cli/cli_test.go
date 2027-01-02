@@ -181,6 +181,7 @@ func TestRunnerBadArgs(t *testing.T) {
 		{"runner", "preflight", "a", "b"},
 		{"runner", "has-important"},
 		{"runner", "important-findings"},
+		{"runner", "review-verdict"},
 		{"runner", "runs"},
 	}
 	for _, args := range cases {
@@ -190,6 +191,73 @@ func TestRunnerBadArgs(t *testing.T) {
 		}
 		if out.Len() != 0 || errBuf.Len() == 0 {
 			t.Fatalf("%v: stdout=%q stderr=%q", args, out.String(), errBuf.String())
+		}
+	}
+}
+
+func TestRunnerReviewVerdictRejectsProseAndAcceptsJSON(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "review.json")
+	if err := os.WriteFile(path, []byte("Looks good, no findings."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errBuf bytes.Buffer
+	if code := Run([]string{"runner", "review-verdict", path}, &out, &errBuf); code != 1 {
+		t.Fatalf("prose review: exit %d, want 1", code)
+	}
+	if out.Len() != 0 || !strings.Contains(errBuf.String(), "review failed") {
+		t.Fatalf("prose review: stdout=%q stderr=%q", out.String(), errBuf.String())
+	}
+
+	if err := os.WriteFile(path, []byte(`{"findings":[{"severity":"important","message":"missing guard"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := Run([]string{"runner", "review-verdict", path}, &out, &errBuf); code != 0 {
+		t.Fatalf("JSON review: exit %d, want 0 (stderr=%q)", code, errBuf.String())
+	}
+	if got := out.String(); got != "{\"findings\":[{\"severity\":\"important\",\"message\":\"missing guard\"}]}\n" {
+		t.Fatalf("JSON review output = %q", got)
+	}
+	if errBuf.Len() != 0 {
+		t.Fatalf("JSON review: unexpected stderr %q", errBuf.String())
+	}
+}
+
+func TestRunnerFindingsReadOnlyLegacyEnvelope(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "review.json")
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("\n## Second look\n\n{\"findings\":[{\"severity\":\"important\",\"message\":\"rounding\"}]}")
+	var out, errBuf bytes.Buffer
+	if code := Run([]string{"runner", "has-important", path}, &out, &errBuf); code != 0 {
+		t.Fatalf("envelope important: exit %d: %s", code, errBuf.String())
+	}
+	if code := Run([]string{"runner", "important-findings", path}, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "rounding") {
+		t.Fatalf("envelope findings: exit %d stdout=%q stderr=%q", code, out.String(), errBuf.String())
+	}
+	write("\n## Second look\n\n{\"findings\":[]} extra")
+	if code := Run([]string{"runner", "has-important", path}, &out, &errBuf); code != 1 {
+		t.Fatalf("trailing prose: exit %d, want 1", code)
+	}
+}
+
+func TestRunnerReviewVerdictRejectsUnicodeCaseFoldDuplicates(t *testing.T) {
+	for _, data := range []string{
+		`{"findings":[{"severity":"important","message":"must fix"}],"findingſ":[]}`,
+		`{"findings":[{"severity":"important","ſeverity":"nit","message":"must fix"}]}`,
+	} {
+		path := filepath.Join(t.TempDir(), "review.json")
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errBuf bytes.Buffer
+		if code := Run([]string{"runner", "review-verdict", path}, &out, &errBuf); code != 1 || out.Len() != 0 || !strings.Contains(errBuf.String(), "review failed") {
+			t.Fatalf("Unicode duplicate %q: exit=%d stdout=%q stderr=%q", data, code, out.String(), errBuf.String())
 		}
 	}
 }
