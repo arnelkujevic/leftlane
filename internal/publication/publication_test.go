@@ -3,6 +3,7 @@
 package publication
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/arnelkujevic/leftlane/internal/judge"
 )
 
 const (
@@ -83,6 +86,19 @@ func (f *fakeRemote) PushBranch(branch, leasePrevious, revision string) error {
 	return nil
 }
 
+func (f *fakeRemote) RunCheck(context.Context, string) (int, error) { return 0, nil }
+
+func makeVerified(t *testing.T, client *fakeRemote, revision string) judge.Verified {
+	t.Helper()
+	verified, err := judge.Check(context.Background(), judge.Options{
+		Base: shaBase, Candidate: revision, Checks: []string{"scripts/check.sh"},
+	}, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return verified
+}
+
 func (f *fakeRemote) CreateDraft(branch, title, body string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -111,7 +127,7 @@ func TestCrashRecoveryMatrix(t *testing.T) {
 			t.Fatal(err)
 		}
 		fr := &fakeRemote{tip: "", ancestors: true}
-		if _, err := Publish(PublishOptions{LockPath: lock, GuardPath: guard, PendingPath: pending, SelfPID: pid, Branch: "ticket/1", Title: "T", Body: "draft body\n", Previous: "-", Base: shaBase, Revision: shaRev1, Client: fr}); err == nil {
+		if _, err := Publish(PublishOptions{LockPath: lock, GuardPath: guard, PendingPath: pending, SelfPID: pid, Branch: "ticket/1", Title: "T", Body: "draft body\n", Previous: "-", Verified: makeVerified(t, fr, shaRev1), Client: fr}); err == nil {
 			t.Fatal("expected failure when remote branch missing with pending receipt")
 		}
 		if fr.pushCalls != 0 || fr.createCalls != 0 {
@@ -129,7 +145,7 @@ func TestCrashRecoveryMatrix(t *testing.T) {
 			t.Fatal(err)
 		}
 		fr := &fakeRemote{tip: shaRev1, pages: []byte("[]"), ancestors: true, createdNum: 42}
-		res, err := Publish(PublishOptions{LockPath: lock, GuardPath: guard, PendingPath: pending, SelfPID: pid, Branch: "ticket/1", Title: "T", Body: "draft body\n", Previous: "-", Base: shaBase, Revision: shaRev1, Client: fr})
+		res, err := Publish(PublishOptions{LockPath: lock, GuardPath: guard, PendingPath: pending, SelfPID: pid, Branch: "ticket/1", Title: "T", Body: "draft body\n", Previous: "-", Verified: makeVerified(t, fr, shaRev1), Client: fr})
 		if err != nil || res.Status != StatusCreated || res.PRNumber != 42 {
 			t.Fatalf("got %+v err=%v", res, err)
 		}
@@ -146,7 +162,7 @@ func TestCrashRecoveryMatrix(t *testing.T) {
 	t.Run("lost_create_response_multipage", func(t *testing.T) {
 		lock, guard, pending := newPaths()
 		fr := &fakeRemote{ancestors: true, createdNum: 99, createErr: errors.New("connection reset"), acceptOnErr: true}
-		_, err := Publish(PublishOptions{LockPath: lock, GuardPath: guard, PendingPath: pending, SelfPID: pid, Branch: "ticket/9", Title: "T", Body: "body\n", Previous: "-", Base: shaBase, Revision: shaRev1, Client: fr})
+		_, err := Publish(PublishOptions{LockPath: lock, GuardPath: guard, PendingPath: pending, SelfPID: pid, Branch: "ticket/9", Title: "T", Body: "body\n", Previous: "-", Verified: makeVerified(t, fr, shaRev1), Client: fr})
 		if err == nil {
 			t.Fatal("expected lost-response error on first attempt")
 		}
@@ -160,7 +176,7 @@ func TestCrashRecoveryMatrix(t *testing.T) {
 				`[{"number":99,"state":"open","head":{"ref":"ticket/9","sha":%q,"repo":{"id":1}},"base":{"repo":{"id":1}}}]`,
 			shaRev2, shaRev1,
 		))
-		res, err := Publish(PublishOptions{LockPath: lock, GuardPath: guard, PendingPath: pending, SelfPID: pid, Branch: "ticket/9", Title: "T", Body: "body\n", Previous: "-", Base: shaBase, Revision: shaRev1, Client: fr})
+		res, err := Publish(PublishOptions{LockPath: lock, GuardPath: guard, PendingPath: pending, SelfPID: pid, Branch: "ticket/9", Title: "T", Body: "body\n", Previous: "-", Verified: makeVerified(t, fr, shaRev1), Client: fr})
 		if err != nil || res.Status != StatusAlreadyPublished || res.PRNumber != 99 {
 			t.Fatalf("reconcile failed: %+v err=%v", res, err)
 		}
@@ -180,10 +196,11 @@ func TestCrashRecoveryMatrix(t *testing.T) {
 			t.Fatal(err)
 		}
 		fr := &fakeRemote{
-			tip:   shaRev1,
-			pages: []byte(fmt.Sprintf(`[{"number":55,"state":"closed","head":{"ref":"ticket/5","sha":%q,"repo":{"id":1}},"base":{"repo":{"id":1}}}]`, shaRev1)),
+			tip:       shaRev1,
+			ancestors: true,
+			pages:     []byte(fmt.Sprintf(`[{"number":55,"state":"closed","head":{"ref":"ticket/5","sha":%q,"repo":{"id":1}},"base":{"repo":{"id":1}}}]`, shaRev1)),
 		}
-		res, err := Publish(PublishOptions{LockPath: lock, GuardPath: guard, PendingPath: pending, SelfPID: pid, Branch: "ticket/5", Title: "T", Body: "b\n", Previous: "-", Base: shaBase, Revision: shaRev1, Client: fr})
+		res, err := Publish(PublishOptions{LockPath: lock, GuardPath: guard, PendingPath: pending, SelfPID: pid, Branch: "ticket/5", Title: "T", Body: "b\n", Previous: "-", Verified: makeVerified(t, fr, shaRev1), Client: fr})
 		if err != nil || res.Status != StatusAlreadyPublished || res.PRNumber != 55 {
 			t.Fatalf("closed draft got %+v err=%v", res, err)
 		}
@@ -200,7 +217,7 @@ func TestCrashRecoveryMatrix(t *testing.T) {
 			t.Fatal(err)
 		}
 		fr := &fakeRemote{tip: shaRev1, pages: []byte("[]"), ancestors: true, touched: []string{"scripts/land.sh"}}
-		if _, err := Publish(PublishOptions{LockPath: lock, GuardPath: guard, PendingPath: pending, SelfPID: pid, Branch: "ticket/6", Title: "T", Body: "b\n", Previous: "-", Base: shaBase, Revision: shaRev1, StrictPaths: true, Client: fr}); err == nil || !strings.Contains(err.Error(), "Do not touch") {
+		if _, err := Publish(PublishOptions{LockPath: lock, GuardPath: guard, PendingPath: pending, SelfPID: pid, Branch: "ticket/6", Title: "T", Body: "b\n", Previous: "-", Verified: makeVerified(t, fr, shaRev1), StrictPaths: true, Client: fr}); err == nil || !strings.Contains(err.Error(), "Do not touch") {
 			t.Fatalf("expected strict path refusal on retry, got %v", err)
 		}
 		if fr.createCalls != 0 {
@@ -225,6 +242,25 @@ func TestCrashRecoveryMatrix(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestPublishRejectsUnverifiedCandidate(t *testing.T) {
+	dir := t.TempDir()
+	remote := &fakeRemote{ancestors: true, createdNum: 17}
+	_, err := Publish(PublishOptions{
+		LockPath:    filepath.Join(dir, "lock"),
+		GuardPath:   filepath.Join(dir, "guard"),
+		PendingPath: filepath.Join(dir, "pending"),
+		SelfPID:     os.Getpid(),
+		Branch:      "ticket/1",
+		Title:       "Ticket",
+		Body:        "draft body\n",
+		Previous:    "-",
+		Client:      remote,
+	})
+	if err == nil || remote.pushCalls != 0 || remote.createCalls != 0 {
+		t.Fatalf("unverified candidate published: err=%v push=%d create=%d", err, remote.pushCalls, remote.createCalls)
+	}
 }
 
 func TestConcurrentWorkersLockRace(t *testing.T) {

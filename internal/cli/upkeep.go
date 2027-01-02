@@ -10,10 +10,12 @@ import (
 
 func runUpkeep(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: leftlane upkeep <prioritize-prs|split-parse> [flags]")
+		_, _ = fmt.Fprintln(stderr, "usage: leftlane upkeep <ticket N|prioritize-prs|split-parse> [flags]")
 		return 2
 	}
 	switch args[0] {
+	case "ticket":
+		return runUpkeepTicket(args[1:], stdout, stderr)
 	case "time", "budget", "record", "status", "patch-paths", "subject", "excerpt":
 		if err := work(args, stdout); err != nil {
 			fmt.Fprintln(stderr, err)
