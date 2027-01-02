@@ -481,6 +481,7 @@ func TestProjectParityNoWritesAndTimings(t *testing.T) {
 		"clear      push with a key in an older commit: refused",
 		"clear      token in a new file: check is red and names it",
 		"clear      after three tries it may stop, and says that it is red",
+		"clear      second look: reported, and changes nothing",
 		"0 blocked,",
 	} {
 		if !strings.Contains(goOut.String(), want) {

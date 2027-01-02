@@ -224,6 +224,44 @@ func TestRunnerReviewVerdictRejectsProseAndAcceptsJSON(t *testing.T) {
 	}
 }
 
+func TestRunnerFindingCommandsAcceptSecondLookJSONEnvelope(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "review.txt")
+	verdict := `{"findings":[{"severity":"important","message":"missing guard"}]}`
+	if err := os.WriteFile(path, []byte("\n## Second look\n\n"+verdict), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		command string
+		want    string
+		code    int
+	}{
+		{command: "has-important", code: 0},
+		{command: "important-findings", code: 0, want: "missing guard\n"},
+	} {
+		var out, errBuf bytes.Buffer
+		if code := Run([]string{"runner", tc.command, path}, &out, &errBuf); code != tc.code {
+			t.Fatalf("%s: exit %d, want %d (stderr=%q)", tc.command, code, tc.code, errBuf.String())
+		}
+		if out.String() != tc.want || errBuf.Len() != 0 {
+			t.Fatalf("%s: stdout=%q stderr=%q", tc.command, out.String(), errBuf.String())
+		}
+	}
+
+	if err := os.WriteFile(path, []byte("\n## Second look\n\nLooks good, no findings."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"has-important", "important-findings"} {
+		var out, errBuf bytes.Buffer
+		if code := Run([]string{"runner", command, path}, &out, &errBuf); code != 1 {
+			t.Fatalf("%s prose: exit %d, want 1", command, code)
+		}
+		if out.Len() != 0 || !strings.Contains(errBuf.String(), "review failed") {
+			t.Fatalf("%s prose: stdout=%q stderr=%q", command, out.String(), errBuf.String())
+		}
+	}
+}
+
 func TestRunnerFindingsReadOnlyLegacyEnvelope(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "review.json")
 	write := func(body string) {

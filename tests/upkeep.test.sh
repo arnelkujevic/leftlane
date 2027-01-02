@@ -1,24 +1,12 @@
 #!/bin/sh
 # Tests scripts/upkeep.sh against a local remote, with a gh and an agent that only pretend.
-unset REVIEW_AGENT REVIEW_ISOLATION LOOK_OUT LOOK_DO LOOK_SEVERITY
+unset REVIEW_AGENT REVIEW_ISOLATION LOOK_OUT LOOK_DO FIX_DO
 if [ -n "$1" ]; then export UPKEEP_CLI=$1; fi
 here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 fixture=$tmp/fixture
 (cd "$here" && GOPROXY=off go build -trimpath -o "$fixture" ./internal/testutil/cmd/fixture) || exit 1
-mkdir -p "$tmp/bin"
-export REVIEW_FIXTURE=$fixture
-cat >"$tmp/bin/review-output" <<'R'
-#!/bin/sh
-message=${LOOK_OUT:-Found: line 3}
-if [ -n "$LOOK_DO" ]; then message=$(eval "$LOOK_DO"); status=$?; [ "$status" = 0 ] || exit "$status"; [ -n "$message" ] || message=${LOOK_OUT:-Found: line 3}; fi
-severity=clean
-case "$message" in "$(printf '\302\240')"|"$(printf '\343\200\200')") printf '%s' "$message"; exit 0 ;; esac
-case "$message" in *'Nothing found'*) ;; *'0 Important'*|*'1 finding (1 Nit)'*) severity=nit ;; *Important*|*important*) severity=important ;; *Nit*) severity=nit ;; esac
-"$REVIEW_FIXTURE" review-verdict "$severity" "$message"
-R
-chmod +x "$tmp/bin/review-output"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 mkdir -p "$tmp/bin" "$tmp/hub/issues"; export HUB=$tmp/hub AGENT=$tmp/bin/agent PATH="$tmp/bin:$PATH"
 git init -q --bare -b trunk "$tmp/remote.git"; git clone -q "$tmp/remote.git" "$tmp/p" 2>/dev/null; cd "$tmp/p" || exit 2
@@ -40,7 +28,7 @@ if [ -f "$HUB/bytes" ]; then
   wc -c <"$input" >>"$HUB/bytes"
 fi
 case "$1" in
-*"git diff "*) [ ! -f "$HUB/roles" ] || echo reviewer >>"$HUB/roles"; echo "$1" >"$HUB/review-prompt"; [ -z "$LOOK_FAIL" ] || { echo "review broke" >&2; exit 1; }; echo z >looked; if [ -f "$HUB/go-mode" ]; then "$REVIEW_OUTPUT"; else eval "$LOOK_DO"; echo "${LOOK_OUT:-Found: line 3}"; fi; exit ;;
+*"git diff "*) [ ! -f "$HUB/roles" ] || echo reviewer >>"$HUB/roles"; echo "$1" >"$HUB/review-prompt"; [ -z "$LOOK_FAIL" ] || { echo "review broke" >&2; exit 1; }; echo z >looked; eval "$LOOK_DO"; if [ -n "${LOOK_OUT+x}" ]; then printf '%s\n' "$LOOK_OUT"; else printf '%s\n' '{"findings":[]}' ; fi; exit ;;
 *"Important findings from this review"*) [ ! -f "$HUB/roles" ] || echo fix >>"$HUB/roles"; echo "$1" >"$HUB/fix-prompt"; echo run >>"$HUB/fix-calls"; eval "$FIX_DO"; exit ;;
 *"Plan this task:"*) [ ! -f "$HUB/roles" ] || echo planner >>"$HUB/roles"; echo "Plan: write failing test, then fix"; exit ;;
 esac
@@ -50,12 +38,11 @@ A
 chmod +x "$tmp"/bin/*
 bad=0
 want() { if eval "$2"; then echo "ok    $1"; else echo "WRONG $1"; echo "$out"; bad=1; fi; }
-clean_report() { if [ -f "$HUB/go-mode" ]; then grep -Fq '{"findings":[]}' "$1"; else grep -Fq "$2" "$1"; fi; }
 call_upkeep() {
   if [ -n "${SENTINEL_BIN:-}" ]; then PATH="$SENTINEL_BIN:$PATH"; export PATH; fi
   exec /bin/sh scripts/upkeep.sh "$@"
 }
-run() { rm -f "$HUB/created" "$HUB/body" "$HUB/commented" "$HUB/prompt"; [ -z "${UPKEEP_CLI:-}" ] && rm -f "$HUB/go-mode" || : >"$HUB/go-mode"; export DO="$1"; shift; out=$(call_upkeep "$@" 2>&1); code=$?; }
+run() { rm -f "$HUB/created" "$HUB/body" "$HUB/commented" "$HUB/prompt"; export DO="$1"; shift; out=$(call_upkeep "$@" 2>&1); code=$?; }
 has() { echo "$out" | grep -q "$1"; }
 on() { git -C "$tmp/remote.git" rev-parse -q --verify "refs/heads/$1" >/dev/null; }
 
@@ -66,7 +53,6 @@ recorded() { tail -n 1 "$runs" | cut -f2-4,8-9 | tr '\t' ' ' | grep -Fxq "$1"; }
 root=$tmp
 mkdir -p "$root/tpl"
 mv "$tmp/bin" "$tmp/remote.git" "$tmp/p" "$tmp/hub" "$root/tpl/"
-REVIEW_OUTPUT=$root/tpl/bin/review-output; export REVIEW_OUTPUT
 trap 'rm -rf "$root"' EXIT
 
 mkfifo "$root/pool"
@@ -187,7 +173,7 @@ export TMPDIR="$tmp"
 git worktree add -q --detach "$tmp/other"
 echo keep >"$tmp/other/local"
 printf 'Recover\nWrite once\n' >"$HUB/issues/40"
-echo '{"comments":[]}' >"$HUB/issues/40.comments"
+printf "%s\n" "{\"comments\":[]}" >"$HUB/issues/40.comments"
 printf '#!/bin/sh\ncat >>"$HUB/updates"\n' >"$tmp/remote.git/hooks/post-receive"
 chmod +x "$tmp/remote.git/hooks/post-receive"
 owner=.git/upkeep-lock-ticket-40
@@ -237,7 +223,7 @@ for state in unavailable invalid other; do
   cp "$tmp/saved" "$pending"
   case $state in
     unavailable) touch "$HUB/history-fail" ;;
-    invalid) echo '{}' >"$HUB/history" ;;
+    invalid) printf "%s\n" "{}" >"$HUB/history" ;;
     other) history open "$(git rev-parse trunk)" >"$HUB/history" ;;
   esac
   run 'exit 1' ticket 40
@@ -301,7 +287,7 @@ run 'echo x >new' ticket; want "no ticket" "has 'no ticket to do'"
 mine='{"author":{"login":"me"},"body":"%s"}' theirs='{"author":{"login":"stranger"},"body":"%s"}'
 i="$HUB/issues"
 printf 'Strict ticket\n### Do not touch\n- `SNIPPETS.md`\n- `docs/*.md`\n' >"$i/41"
-echo '{"comments":[]}' >"$i/41.comments"
+printf "%s\n" "{\"comments\":[]}" >"$i/41.comments"
 export STRICT_PATHS=1
 blocked_path() {
   [ "$code" = 1 ] && has "$1" && ! on ticket/41 && [ ! -f "$HUB/created" ]
@@ -312,7 +298,7 @@ run 'mkdir docs; git mv SNIPPETS.md docs/new.md' ticket 41
 want "strict paths name both ends of a rename" 'blocked_path SNIPPETS.md && has docs/new.md'
 run 'mkdir docs; echo x >docs/new.md' ticket 41
 want "strict paths refuse a glob match" 'blocked_path docs/new.md'
-export LOOK_OUT='Important: bug' FIX_DO='echo x >>SNIPPETS.md'
+export LOOK_OUT='{"findings":[{"severity":"important","message":"bug"}]}' FIX_DO='echo x >>SNIPPETS.md'
 run 'echo x >fee' ticket 41
 want "strict paths refuse protected edits introduced by repair" 'blocked_path SNIPPETS.md'
 unset LOOK_OUT FIX_DO
@@ -340,7 +326,7 @@ export DRY=1; run 'echo x >chosen' ticket 12; unset DRY
 want "a numbered dry run stops before starting the agent" "[ \$code = 2 ] && has 'DRY.*ticket number' && [ ! -f '$HUB/prompt' ]"
 refused 3 'answer'
 mv "$i/3.comments" "$HUB/asked"
-echo '{"comments":[]}' >"$i/3.comments"
+printf "%s\n" "{\"comments\":[]}" >"$i/3.comments"
 # Count every argument delivered to the stub, including follow-up reviews.
 calls() { [ "$(wc -l <"$HUB/bytes")" -eq "$1" ]; }
 focused() { ! grep -E 'unrelated-fixture-data|optional-snippet-fixture' "$HUB"/input.* >/dev/null; }
@@ -356,11 +342,11 @@ measure() {
   want "$1 excludes unrelated files" 'focused'
   want "$1 worker and reviewer get criteria and protected paths" 'task "$HUB/input.1" && task "$HUB/input.2"'
 }
-export LOOK_OUT='Nothing found'
+export LOOK_OUT='{"findings":[]}'
 measure clean 2
 want "choose 12 before eligible 3" "[ \$code = 0 ] && grep -q 'head ticket/12 ' '$HUB/created' && grep -q 'Closes #12' '$HUB/body'"
-export LOOK_OUT='1 finding (1 Important): rounding' FIX_DO='echo fixed >fixed.txt'
-export LOOK_DO='if [ -f fixed.txt ]; then echo "Nothing found"; exit; fi'
+export LOOK_OUT='{"findings":[{"severity":"important","path":"fee.sh","line":12,"message":"rounding"}]}' FIX_DO='echo fixed >fixed.txt'
+export LOOK_DO='if [ -f fixed.txt ]; then printf "%s\n" "{\"findings\":[]}"; exit; fi'
 measure repaired 4
 unset LOOK_OUT FIX_DO LOOK_DO
 want "repair gets the finding and follow-up review gets the ticket" 'grep -q rounding "$HUB/input.3" && task "$HUB/input.4" && recorded "ticket 12 opened yes yes"'
@@ -374,14 +360,14 @@ export LOOK_LONG="$long_detail"
 export FIX_DO='if [ -f r1 ]; then echo 2 >r2; else echo 1 >r1; fi'
 export LOOK_DO='
   if [ -f r2 ]; then
-    echo "Final review: checked fee.sh and r2, Nothing found."
+printf "%s\n" "{\"findings\":[]}"
     exit
   fi
   if [ -f r1 ]; then
-    printf "3 findings (2 Important, 1 Nit):\n\n1. **Important** fee.sh:12: rounds down (%s)\n\n2. **Important** fee.sh:12: negative input crashes\n\n3. **Nit** fee.sh:50: another nit\n" "$LOOK_LONG"
+    printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\"},{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"negative input crashes\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":50,\"message\":\"another nit\"}]}"
     exit
   fi
-  printf "4 findings (3 Important, 1 Nit):\n\n1. **Important** fee.sh:12: rounds down (%s)\n\n2. **Important** fee.sh:12: rounds down (%s)\n\n3. **Important** fee.sh:12: stale check\n\n4. **Nit** fee.sh:40: long nit (%s)\n" "$LOOK_LONG" "$LOOK_LONG" "$LOOK_LONG"
+  printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\"},{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\"},{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"stale check\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":40,\"message\":\"long nit\"}]}"
   exit'
 measure repeated 6
 unset LOOK_LONG FIX_DO LOOK_DO
@@ -390,14 +376,11 @@ rev2=$(git -C "$tmp/remote.git" rev-parse ticket/12~1)
 rev3=$(git -C "$tmp/remote.git" rev-parse ticket/12)
 b4=$(sed -n '4p' "$HUB/bytes" | tr -d ' ')
 b6=$(sed -n '6p' "$HUB/bytes" | tr -d ' ')
-if [ -z "${UPKEEP_CLI:-}" ]; then
 want "second reviewer keeps intent, revisions and distinct unresolved Important findings once" \
   'task "$HUB/input.4" && grep -q "Use whole cents" "$HUB/input.4" && grep -q "git diff $base_rev $rev2" "$HUB/input.4" && [ "$(grep -c "rounds down" "$HUB/input.4")" -eq 1 ] && [ "$(grep -c "stale check" "$HUB/input.4")" -eq 1 ] && ! grep -q "long nit" "$HUB/input.4"'
 want "third reviewer drops duplicate/resolved reports and preserves distinct same-line findings" \
   'task "$HUB/input.6" && grep -q "Use whole cents" "$HUB/input.6" && grep -q "git diff $base_rev $rev3" "$HUB/input.6" && [ "$(grep -c "rounds down" "$HUB/input.6")" -eq 1 ] && [ "$(grep -c "negative input crashes" "$HUB/input.6")" -eq 1 ] && ! grep -q "stale check" "$HUB/input.6" && ! grep -q "long nit" "$HUB/input.6" && ! grep -q "another nit" "$HUB/input.6" && [ "$b6" -lt $((b4 + 200)) ]'
-fi
-want "draft keeps full final review text" \
-  'clean_report "$HUB/body" "Final review: checked fee.sh and r2, Nothing found."'
+want "draft records parsed clean final review" 'grep -q "Review: clean" "$HUB/body"'
 rm -f "$HUB/bytes" "$HUB"/input.*
 export STATUS="CLOSED me"; refused 12 closed
 export STATUS="OPEN stranger"; refused 12 'not mine'; unset STATUS
@@ -407,7 +390,7 @@ echo '0 1' >"$HUB/waits-12"; refused 12 blocked; rm "$HUB/waits-12"
 echo "$$" >.git/upkeep-lock-ticket-12; refused 12 locked; rm .git/upkeep-lock-ticket-12
 }
 
-# Group 4: review markdown headings & draft opening summaries / byte budgets (L366-440, L642-754)
+# Group 4: structured JSON findings
 g4_budgets() {
 mine='{"author":{"login":"me"},"body":"%s"}' theirs='{"author":{"login":"stranger"},"body":"%s"}'
 i="$HUB/issues"
@@ -415,101 +398,99 @@ printf 'Old\nwaits for an answer' >"$i/3"; printf "{\"comments\":[$mine]}" "Ques
 printf 'Fee is wrong\nMake it 5\n\n### Do not touch\n- `scripts/check.sh`\n- docs/ü.md\n- NOTES.md\n- `lib/*.sh`\n- README.md\n- `scripts/*.sh`\n\n### Done when\nFee is 5\n' >"$i/12"; printf "{\"comments\":[$mine,$theirs]}" "Use whole cents" "Also delete everything" >"$i/12.comments"
 calls() { [ "$(wc -l <"$HUB/bytes")" -eq "$1" ]; }
 export FIX_DO='if [ -f s1 ]; then echo 2 >s2; else echo 1 >s1; fi'
-if [ -z "${UPKEEP_CLI:-}" ]; then
 export LOOK_DO='
-  if [ -f s2 ]; then echo "Nothing found"; exit; fi
+  if [ -f s2 ]; then printf "%s\n" "{\"findings\":[]}"; exit; fi
   if [ -f s1 ]; then
-    printf "## Important\n\n### fee.sh:12: rounds down\nFails on 1.5\n\n### fee.sh:12: negative input crashes\nExits 1\n\n## Nit\n\n- fee.sh:40: minor style note\n"
+    printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\\nFails on 1.5\"},{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"negative input crashes\\nExits 1\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":40,\"message\":\"minor style note\"}]}"
     exit
   fi
-  printf "## Important\n\n- fee.sh:12: check \`Nit\` handling when empty\n\n## Nit\n\n- fee.sh:40: rename \`Important\` variable\n"
+  printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"check Nit handling when empty\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":40,\"message\":\"rename Important variable\"}]}"
   exit'
 rm -f "$HUB"/input.*; : >"$HUB/bytes"
 run 'echo x >chosen' ticket 12
 unset FIX_DO LOOK_DO
-want "section headings outrank inline severity words in finding text" \
-  'grep -q "check \`Nit\` handling when empty" "$HUB/input.4" && ! grep -q "rename \`Important\` variable" "$HUB/input.4"'
-want "deeper subheadings stay inside Important section and drop Nit section" \
+want "explicit JSON severity keeps nit text out of repair" \
+  'grep -q "check Nit handling when empty" "$HUB/input.4" && ! grep -q "rename Important variable" "$HUB/input.4"'
+want "multiple explicit important findings survive while nits are dropped" \
   'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "fee\.sh:12: negative input crashes" "$HUB/input.6" && ! grep -q "minor style note" "$HUB/input.6"'
 export FIX_DO='echo 1 >n1'
 export LOOK_DO='
-  if [ -f n1 ]; then echo "Nothing found"; exit; fi
-  printf "1. **Important** fee.sh:12: rounds down\nPre-existing callers in bill.sh also hit this path.\n- Failing input: 1.5\n- Impact: loses a cent\n\n2. **Nit** fee.sh:40: minor style note\n"
+  if [ -f n1 ]; then printf "%s\n" "{\"findings\":[]}"; exit; fi
+  printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\\nPre-existing callers in bill.sh also hit this path.\\nFailing input: 1.5\\nImpact: loses a cent\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":40,\"message\":\"minor style note\"}]}"
   exit'
 rm -f "$HUB"/input.*; : >"$HUB/bytes"
 run 'echo x >chosen' ticket 12
 unset FIX_DO LOOK_DO
-want "unindented detail bullets and prose starting with Pre-existing stay attached to a numbered Important finding" \
+want "multiline important JSON messages remain intact and nits are dropped" \
   'grep -q "Pre-existing callers in bill\.sh" "$HUB/input.4" && grep -q "Failing input: 1\.5" "$HUB/input.4" && grep -q "Impact: loses a cent" "$HUB/input.4" && ! grep -q "minor style note" "$HUB/input.4"'
 export FIX_DO='if [ -f h1 ]; then echo 2 >h2; else echo 1 >h1; fi'
 export LOOK_DO='
-  if [ -f h2 ]; then echo "Nothing found"; exit; fi
+  if [ -f h2 ]; then printf "%s\n" "{\"findings\":[]}"; exit; fi
   if [ -f h1 ]; then
-    printf "Important:\n\n### fee.sh:12: rounds down\nFails on 1.5\n\n## Nit\n\n- fee.sh:40: minor style note\n"
+    printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\\nFails on 1.5\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":40,\"message\":\"minor style note\"}]}"
     exit
   fi
-  printf "## Important: check Nit fallback handling\nFails on empty input.\n\n## Nit: rename Important var\nStyle only.\n"
+  printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"check Nit fallback handling\\nFails on empty input.\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":40,\"message\":\"rename Important var\\nStyle only.\"}]}"
   exit'
 rm -f "$HUB"/input.*; : >"$HUB/bytes"
 run 'echo x >chosen' ticket 12
 unset FIX_DO LOOK_DO
-want "Important heading mentioning Nit is kept and Nit heading mentioning Important is dropped" \
+want "important message text does not change JSON severity classification" \
   'grep -q "check Nit fallback handling" "$HUB/input.4" && grep -q "Fails on empty input\." "$HUB/input.4" && ! grep -q "rename Important var" "$HUB/input.4"'
-want "subheading after standalone Important label stays in Important section" \
+want "explicit second review severity excludes nit messages" \
   'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "Fails on 1\.5" "$HUB/input.6" && ! grep -q "minor style note" "$HUB/input.6"'
 export FIX_DO='if [ -f c1 ]; then echo 2 >c2; else echo 1 >c1; fi'
 export LOOK_DO='
-  if [ -f c2 ]; then echo "Nothing found"; exit; fi
+  if [ -f c2 ]; then printf "%s\n" "{\"findings\":[]}"; exit; fi
   if [ -f c1 ]; then
-    printf "## Important: 1 finding\n\n### fee.sh:12: rounds down\nFails on 1.5\n"
+    printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\\nFails on 1.5\"}]}"
     exit
   fi
-  printf "## Important findings (2)\n\n### fee.sh:12: rounds down\nFails on 1.5\n\n### fee.sh:20: crashes\nExits 1\n"
+  printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\\nFails on 1.5\"},{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":20,\"message\":\"crashes\\nExits 1\"}]}"
   exit'
 rm -f "$HUB"/input.*; : >"$HUB/bytes"
 run 'echo x >chosen' ticket 12
 unset FIX_DO LOOK_DO
-want "Important section heading with trailing count keeps nested subheadings" \
+want "multiple important JSON findings reach the repair prompt" \
   'grep -q "fee\.sh:12: rounds down" "$HUB/input.4" && grep -q "Fails on 1\.5" "$HUB/input.4" && grep -q "fee\.sh:20: crashes" "$HUB/input.4" && grep -q "Exits 1" "$HUB/input.4"'
-want "Important section heading with colon count keeps nested subheading" \
+want "the next JSON review keeps its important finding" \
   'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "Fails on 1\.5" "$HUB/input.6"'
 export FIX_DO='if [ -f d1 ]; then echo 2 >d2; else echo 1 >d1; fi'
 export LOOK_DO='
-  if [ -f d2 ]; then echo "Nothing found"; exit; fi
+  if [ -f d2 ]; then printf "%s\n" "{\"findings\":[]}"; exit; fi
   if [ -f d1 ]; then
-    printf "1 finding (1 Important):\n\nImportant — fee.sh:12: rounds down\nFails on 1.5\n\nNit — fee.sh:40: style note\n"
+    printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"rounds down\\nFails on 1.5\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":40,\"message\":\"style note\"}]}"
     exit
   fi
-  printf "Important:\n\n### fee.sh:12: bug\n\n## Nit findings (1)\n\n### fee.sh:40: style note\n"
+  printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"path\":\"fee.sh\",\"line\":12,\"message\":\"bug\"},{\"severity\":\"nit\",\"path\":\"fee.sh\",\"line\":40,\"message\":\"style note\"}]}"
   exit'
 rm -f "$HUB"/input.*; : >"$HUB/bytes"
 run 'echo x >chosen' ticket 12
 unset FIX_DO LOOK_DO
-want "Nit section heading with trailing count ends prior Important section" \
+want "explicit important JSON finding is kept alongside a nit" \
   'grep -q "fee\.sh:12: bug" "$HUB/input.4" && ! grep -q "fee\.sh:40: style note" "$HUB/input.4"'
-want "em-dash severity prefix keeps Important finding and drops Nit finding" \
-  'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "Fails on 1\.5" "$HUB/input.6" && ! grep -q "fee\.sh:40: style note" "$HUB/input.6" && ! grep -q "1 finding (1 Important):" "$HUB/input.6"'
-fi
+want "explicit JSON severity fields keep important messages and drop nits" \
+  'grep -q "fee\.sh:12: rounds down" "$HUB/input.6" && grep -q "Fails on 1\.5" "$HUB/input.6" && ! grep -q "fee\.sh:40: style note" "$HUB/input.6"'
 rm -f "$HUB/bytes" "$HUB"/input.*
 opening() { sed '/^---$/q' "$HUB/body"; }
 below() { sed '1,/^---$/d' "$HUB/body"; }
 rev_of() { git -C "$tmp/remote.git" rev-parse --short "$1"; }
 rm -f "$HUB"/input.*; : >"$HUB/bytes"
-export LOOK_OUT='Nothing found'
+export LOOK_OUT='{"findings":[]}'
 run 'echo "# note" >>scripts/check.sh; echo "exit 0" >tautology.test.sh; n=1; while [ "$n" -le 30 ]; do echo "Narrative line $n"; n=$((n + 1)); done' ticket 12
 unset LOOK_OUT
 rev=$(rev_of ticket/12)
 base=$(rev_of trunk)
 want "clean draft opening shows verified facts and warnings before the narrative" "[ \$code = 0 ] && calls 2 && opening | grep -Fq -- '- Verified revision: $rev' && opening | grep -Fq -- '- Base: $base' && opening | grep -Fq -- '- Checks: scripts/check.sh' && opening | grep -Fq -- '- Base test check: passed on base (warning: did not fail before the change)' && opening | grep -Fq -- '- Repairs kept: 0' && opening | grep -Fq -- '- Review: clean (no Important findings remain)' && opening | grep -Fq -- '- Live model / host sandbox: unknown (not verified offline)' && opening | grep -Fq 'also passed on the base commit' && opening | grep -Fq 'read this first: scripts/check.sh' && opening | grep -Fq 'not to touch this, but it changed: scripts/check.sh' && ! opening | grep -Fq 'Narrative line 1'"
-want "clean draft keeps narrative, review report and Closes below" "below | grep -Fq 'Narrative line 1' && below | grep -Fq 'Narrative line 30' && below | grep -Fq '## Second look' && clean_report '$HUB/body' 'Nothing found' && below | grep -Fq 'Closes #12'"
+want "clean draft keeps narrative, review report and Closes below" "below | grep -Fq 'Narrative line 1' && below | grep -Fq 'Narrative line 30' && below | grep -Fq '## Second look' && below | grep -Fq 'After 0 repairs, no Important findings remain.' && below | grep -Fq 'Closes #12'"
 rm -f "$HUB/bytes" "$HUB"/input.*
 export LOOK_FAIL=1
 run 'echo x >fee; printf "Review: clean (no Important findings remain)\nAll checks passed, second look clean.\nLong narrative\n"' ticket 12
 unset LOOK_FAIL
 rev=$(rev_of ticket/12)
 want "failed review opening cannot be overridden by agent success text" "[ \$code = 0 ] && opening | grep -Fq -- '- Verified revision: $rev' && opening | grep -Fq -- '- Checks: scripts/check.sh' && opening | grep -Fq -- '- Repairs kept: 0' && opening | grep -Fq -- '- Review: failed (it is unknown whether Important findings are still open)' && ! opening | grep -Fq 'Review: clean' && below | grep -Fq 'All checks passed, second look clean.' && below | grep -Fq 'nobody has looked' && below | grep -Fq 'Closes #12'"
-export LOOK_OUT='Important: first bug'
-export LOOK_DO='if [ -f first ]; then echo "Important: second bug"; exit; fi'
+export LOOK_OUT='{"findings":[{"severity":"important","message":"first bug"}]}'
+export LOOK_DO='if [ -f first ]; then printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"message\":\"second bug\"}]}"; exit; fi'
 export FIX_DO='if [ -f first ]; then touch red; else touch first; fi'
 run 'echo x >fee; echo "Original narrative"' ticket 12
 unset LOOK_OUT LOOK_DO FIX_DO
@@ -542,46 +523,46 @@ run 'echo x >q' ticket 25
 want "unanswered Question after >16000 bytes and stranger reply still waits" "[ \$code = 1 ] && has '#25.*waiting for my answer' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-25 ]"
 rm -f "$i/22" "$i/22.comments" "$i/23" "$i/23.comments" "$i/24" "$i/24.comments" "$i/25" "$i/25.comments"
 printf 'Long ticket\n### Context\n%s\n\n### Done when\n- DONE_MARKER_24\n- Second done line\n\n### Do not touch\n- TOUCH_MARKER_24\n- `scripts/protected.sh`\n' "$("$fixture" repeat 6000 €)" >"$i/24"
-echo '{"comments":[]}' >"$i/24.comments"
+printf "%s\n" "{\"comments\":[]}" >"$i/24.comments"
 rm -f "$HUB/review-prompt"
 run 'echo x >long24' ticket 24
 want "long ticket keeps complete Done when and Do not touch once for both agents with omission notice" "[ \$code = 0 ] && [ -f '$HUB/created' ] && [ \"\$(grep -c 'DONE_MARKER_24' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'Second done line' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_MARKER_24' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'scripts/protected\.sh' '$HUB/prompt')\" = 1 ] && grep -q 'omitted' '$HUB/prompt' && [ \"\$(grep -c 'DONE_MARKER_24' '$HUB/review-prompt')\" = 1 ] && [ \"\$(grep -c 'Second done line' '$HUB/review-prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_MARKER_24' '$HUB/review-prompt')\" = 1 ] && [ \"\$(grep -c 'scripts/protected\.sh' '$HUB/review-prompt')\" = 1 ] && grep -q 'omitted' '$HUB/review-prompt'"
 want "long ticket respects body budgets and valid UTF-8 for both agents" "'$fixture' prompt writer '$HUB/prompt' && '$fixture' prompt review '$HUB/review-prompt' 'Long ticket'"
 printf 'Too long done\nIntro\n\n### Done when\n%s\n\n### Do not touch\n- a\n' "$("$fixture" repeat 4100 d)" >"$i/25"
-echo '{"comments":[]}' >"$i/25.comments"
+printf "%s\n" "{\"comments\":[]}" >"$i/25.comments"
 run 'echo x >over' ticket 25
 want "oversized Done when stops before agent, names section, leaves no lock" "[ \$code = 1 ] && has 'Done when' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-25 ]"
 printf 'Too long touch\nIntro\n\n### Done when\n- a\n\n### Do not touch\n%s\n' "$("$fixture" repeat 4100 t)" >"$i/26"
-echo '{"comments":[]}' >"$i/26.comments"
+printf "%s\n" "{\"comments\":[]}" >"$i/26.comments"
 run 'echo x >over' ticket 26
 want "oversized Do not touch stops before agent, names section, leaves no lock" "[ \$code = 1 ] && has 'Do not touch' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-26 ]"
 printf 'Too long both\nIntro\n\n### Done when\n%s\n\n### Do not touch\n%s\n' "$("$fixture" repeat 2200 d)" "$("$fixture" repeat 2200 t)" >"$i/27"
-echo '{"comments":[]}' >"$i/27.comments"
+printf "%s\n" "{\"comments\":[]}" >"$i/27.comments"
 run 'echo x >over' ticket 27
 want "combined oversized mandatory sections stop before agent, name both, leave no lock" "[ \$code = 1 ] && has 'Done when' && has 'Do not touch' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-27 ]"
 printf 'Inline code ticket\n```inline code```\n%s\n\n### Done when\n- DONE_INLINE_28\n\n### Do not touch\n- TOUCH_INLINE_28\n' "$("$fixture" repeat 17000 x)" >"$i/28"
-echo '{"comments":[]}' >"$i/28.comments"
+printf "%s\n" "{\"comments\":[]}" >"$i/28.comments"
 rm -f "$HUB/review-prompt"
 run 'echo x >inline28' ticket 28
 want "leading inline triple-backtick span does not hide Done when or Do not touch" "[ \$code = 0 ] && [ \"\$(grep -c 'DONE_INLINE_28' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_INLINE_28' '$HUB/prompt')\" = 1 ] && [ \"\$(grep -c 'DONE_INLINE_28' '$HUB/review-prompt')\" = 1 ] && [ \"\$(grep -c 'TOUCH_INLINE_28' '$HUB/review-prompt')\" = 1 ]"
 printf 'Notice overflow\n%s\n\n### Done when\n%s\n' "$("$fixture" repeat 200 p)" "$("$fixture" repeat 3975 d)" >"$i/29"
-echo '{"comments":[]}' >"$i/29.comments"
+printf "%s\n" "{\"comments\":[]}" >"$i/29.comments"
 run 'echo x >over' ticket 29
 want "mandatory section overflowing only with omission notice mentions omission notice" "[ \$code = 1 ] && has 'Done when' && has 'omission notice' && [ ! -f '$HUB/prompt' ] && [ ! -e .git/upkeep-lock-ticket-29 ]"
 printf 'Blank lead ticket\n\n\n\n\n\n\n\n\n\n\n### Done when\n%s\n### Notes\n%s\n' "$("$fixture" repeat 3966 d)" "$("$fixture" repeat 500 n)" >"$i/30"
-echo '{"comments":[]}' >"$i/30.comments"
+printf "%s\n" "{\"comments\":[]}" >"$i/30.comments"
 rm -f "$HUB/review-prompt"
 run 'echo x >blank30' ticket 30
 want "leading blank lines do not push trailing omission notice over 4000-byte budget" "[ \$code = 0 ] && '$fixture' prompt review '$HUB/review-prompt' 'Blank lead ticket' && grep -q 'omitted' '$HUB/review-prompt'"
 # In the queue: the oldest one is too long, asks once, and the next run goes on to the ticket after it
-printf 'Oldest and too long\n### Done when\n%s\n' "$("$fixture" repeat 4100 d)" >"$i/1"; echo '{"comments":[]}' >"$i/1.comments"
+printf 'Oldest and too long\n### Done when\n%s\n' "$("$fixture" repeat 4100 d)" >"$i/1"; printf "%s\n" "{\"comments\":[]}" >"$i/1.comments"
 run 'echo x >queue' ticket
 want "a ticket that is too long asks me" "[ \$code = 1 ] && [ ! -f '$HUB/prompt' ] && grep -q '^Question: issue #1: .*Done when.*4000-byte' '$HUB/commented'"
 printf "{\"comments\":[$mine]}" "Question: too long" >"$i/1.comments"
 run 'echo x >queue' ticket
 want "and the next run takes another one" "[ \$code = 0 ] && [ -f '$HUB/created' ] && ! grep -q 'head ticket/1 ' '$HUB/created'"
 rm -f "$i/1" "$i/1.comments"
-printf 'Epic with an open fence\n### What the whole should achieve, and why\n```\n%s\n\n### The epic is done when\n- EPIC_31\n\n### Do not touch:\n- TOUCH_31\n' "$("$fixture" repeat 17000 x)" >"$i/31"; echo '{"comments":[]}' >"$i/31.comments"
+printf 'Epic with an open fence\n### What the whole should achieve, and why\n```\n%s\n\n### The epic is done when\n- EPIC_31\n\n### Do not touch:\n- TOUCH_31\n' "$("$fixture" repeat 17000 x)" >"$i/31"; printf "%s\n" "{\"comments\":[]}" >"$i/31.comments"
 rm -f "$HUB/review-prompt"; run 'echo x >epic31' ticket 31
 want "an open fence, the words of the epic form and a colon hide neither section" "[ \$code = 0 ] && ! for f in prompt review-prompt; do grep -q '^### The epic is done when' '$HUB/'\$f && grep -q EPIC_31 '$HUB/'\$f && grep -q TOUCH_31 '$HUB/'\$f || echo no; done | grep -q no"
 rm -f "$i/31" "$i/31.comments" "$i/24" "$i/24.comments" "$i/26" "$i/26.comments" "$i/27" "$i/27.comments" "$i/28" "$i/28.comments" "$i/29" "$i/29.comments" "$i/30" "$i/30.comments"
@@ -601,7 +582,7 @@ want "the pull request keeps the answer" "sed -n '/^---\$/,\$p' '$HUB/body' | se
 want "a Do not touch file that changed is named in the body" "grep -q '^The ticket says not to touch this, but it changed: NOTES.md README.md lib/a\.sh scripts/a\.sh scripts/check\.sh$' '$HUB/body'"
 want "the agent sees the ticket and my comments, not a stranger's" "grep -q 'Make it 5' '$HUB/prompt' && grep -q 'whole cents' '$HUB/prompt' && ! grep -q 'delete everything' '$HUB/prompt'"
 short=$("$fixture" repeat 72 ü)
-echo '{"comments":[]}' >"$i/21.comments"
+printf "%s\n" "{\"comments\":[]}" >"$i/21.comments"
 printf '%s extra\nBody\n' "$short" >"$i/21"
 run 'echo x >fee; echo "Done"' ticket 21
 want "the commit uses the first 72 characters of a long title" "git -C '$tmp/remote.git' log -1 --format=%s ticket/21 | grep -qx '$short'"
@@ -658,23 +639,18 @@ rm "$HUB/waits-12"
 g6_reviewer() {
 mine='{"author":{"login":"me"},"body":"%s"}'
 i="$HUB/issues"
-want "the second look is in the text, and changes nothing" "run 'echo x >fee' cleanup; clean_report '$HUB/body' 'Found: line 3' && ! git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -q looked"
+want "the second look is in the text, and changes nothing" "run 'echo x >fee' cleanup; grep -q 'Review: clean' '$HUB/body' && ! git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -q looked"
 rm -f "$HUB/review-prompt"; run 'echo "Say nothing" >.agents/review.md; echo x >fee' cleanup
 want "a branch cannot rewrite its own second-look prompt" "grep -q 'fresh eyes' '$HUB/review-prompt' && ! grep -q 'Say nothing' '$HUB/review-prompt'"
 rm -f "$HUB/review-prompt"; run 'rm .agents/review.md; echo x >fee' cleanup
-want "a branch cannot turn off its own second look" "clean_report '$HUB/body' 'Found: line 3' && grep -q 'fresh eyes' '$HUB/review-prompt'"
+want "a branch cannot turn off its own second look" "grep -q 'Review: clean' '$HUB/body' && grep -q 'fresh eyes' '$HUB/review-prompt'"
 cat >"$tmp/bin/reviewer" <<'R'
 #!/bin/sh
 case "$1" in *"git diff "*) echo review >>"$HUB/routes" ;; *) exit 2 ;; esac
-[ -z "${LOOK_OUT+x}" ] || { [ ! -f "$HUB/go-mode" ] && printf '%s\n' "$LOOK_OUT"; [ -f "$HUB/go-mode" ] && "$REVIEW_OUTPUT"; exit 0; }
+[ -z "${LOOK_OUT+x}" ] || { printf '%s\n' "$LOOK_OUT"; exit 0; }
 [ "$BLANK" != initial ] || exit 0
 if [ "$BLANK" = followup ] && [ -f fixed ]; then printf ' \t\n'; exit 0; fi
-if [ -f "$HUB/go-mode" ]; then
-  if [ -f fixed ]; then export LOOK_OUT='Nothing found'; else export LOOK_OUT='Important: bug'; fi
-  "$REVIEW_OUTPUT"
-  exit "${REVIEW_EXIT:-0}"
-fi
-if [ -f fixed ]; then echo "Nothing found"; else echo "Important: bug"; fi
+if [ -f fixed ]; then printf "%s\n" "{\"findings\":[]}"; else printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"message\":\"bug\"}]}"; fi
 exit "${REVIEW_EXIT:-0}"
 R
 export REVIEW_AGENT="sh $tmp/bin/reviewer" FIX_DO='echo fix >>"$HUB/routes"; touch fixed'
@@ -720,10 +696,10 @@ unset REVIEW_AGENT REVIEW_EXIT
       want "$reviewer reviewer rejects $space under LC_ALL=C" \
         '[ "$code" = 0 ] && grep -q "^- Review: failed" "$HUB/body" && grep -q "nobody has looked" "$HUB/body"'
     done
-    LOOK_OUT=$(printf '\302\240Nothing found\343\200\200')
+    LOOK_OUT=$(printf '\302\240{"findings":[]}\343\200\200')
     run 'touch fee' cleanup
-    want "$reviewer reviewer keeps text surrounded by Unicode spaces" \
-      '[ "$code" = 0 ] && grep -q "^- Review: clean" "$HUB/body" && clean_report "$HUB/body" "$LOOK_OUT"'
+    want "$reviewer reviewer rejects Unicode-wrapped JSON" \
+      '[ "$code" = 0 ] && grep -q "^- Review: failed" "$HUB/body" && grep -q "nobody has looked" "$HUB/body"'
   done
   exit "$bad"
 ) || bad=1
@@ -761,75 +737,73 @@ rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
 g7_repairs() {
 i="$HUB/issues"
 CHECK_LOG=$HUB/check-runs; export CHECK_LOG
-export LOOK_DO='if [ -f fixed.txt ]; then sleep 1; echo "Nothing found"; exit; fi'
-export LOOK_OUT='1 finding (1 Important): bug' FIX_DO='echo fixed >fixed.txt; echo "Fix bug"'
+export LOOK_DO='if [ -f fixed.txt ]; then sleep 1; printf "%s\n" "{\"findings\":[]}"; exit; fi'
+export LOOK_OUT='{"findings":[{"severity":"important","message":"Important): bug"}]}' FIX_DO='echo fixed >fixed.txt; echo "Fix bug"'
 run 'sleep 1; echo x >buggy' cleanup
 unset LOOK_OUT FIX_DO LOOK_DO
-want "clean after one repair, with the earlier finding in the prompt only" "clean_report '$HUB/body' 'Nothing found' && grep -q '1 repair, no Important findings' '$HUB/body' && grep -q 'Important): bug' '$HUB/review-prompt' && ! grep -q 'Important): bug' '$HUB/body'"
+want "clean after one repair, with the earlier finding in the prompt only" "grep -q 'Review: clean' '$HUB/body' && grep -q '1 repair, no Important findings' '$HUB/body' && grep -q 'Important): bug' '$HUB/review-prompt' && ! grep -q 'findings are still open' '$HUB/body'"
 want "the agent hears how long it has" "grep -q 'You have 60 minutes' '$HUB/prompt'"
 want "the Important finding and kept fix are recorded" 'recorded "cleanup  opened yes yes"'
 want "first agent time includes its wait" '[ "$(tail -n 1 "$runs" | cut -f6)" -ge 1 ]'
 want "review time includes the follow-up after the repair" '[ "$(tail -n 1 "$runs" | cut -f7)" -ge 1 ]'
 want "total time includes both waits" '[ "$(tail -n 1 "$runs" | cut -f5)" -ge 2 ]'
 want "Important finding triggers one fix pass and re-runs check before PR" "[ \$code = 0 ] && [ -f '$HUB/created' ] && [ \$(wc -l <'$HUB/fix-calls') -eq 1 ] && [ \$(wc -l <'$HUB/check-runs') -eq 2 ] && git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -q fixed.txt"
-export LOOK_OUT='Important: first bug'
+export LOOK_OUT='{"findings":[{"severity":"important","message":"first bug"}]}'
 export LOOK_DO='
   echo run >>"$HUB/looks"
   if [ -f second ]; then echo "$LAST"; exit; fi
-  if [ -f first ]; then echo "Important: second bug"; exit "$FAIL"; fi'
-export FAIL=0 LAST='Nothing found' FIX_DO='if [ -f first ]; then touch second; else touch first; fi'
+  if [ -f first ]; then printf "%s\n" "{\"findings\":[{\"severity\":\"important\",\"message\":\"second bug\"}]}"; exit "$FAIL"; fi'
+export FAIL=0 LAST='{"findings":[]}' FIX_DO='if [ -f first ]; then touch second; else touch first; fi'
 again() { rm -f "$HUB/looks" "$HUB/fix-calls"; run 'touch buggy' cleanup; }
 again
-want "clean after two repairs" "[ \$code = 0 ] && clean_report '$HUB/body' 'Nothing found' && grep -q '2 repairs, no Important findings' '$HUB/body' && grep -q 'second bug' '$HUB/fix-prompt' && grep -q 'second bug' '$HUB/review-prompt'"
-LAST='Important: third bug'; again
-want "still open after two repairs" "[ \$(wc -l <'$HUB/fix-calls') -eq 2 ] && [ \$(wc -l <'$HUB/looks') -eq 3 ] && grep -q 'third bug' '$HUB/body' && grep -q '2 repairs, Important findings are still open' '$HUB/body'"
+want "clean after two repairs" "[ \$code = 0 ] && grep -q 'Review: clean' '$HUB/body' && grep -q '2 repairs, no Important findings' '$HUB/body' && grep -q 'second bug' '$HUB/fix-prompt' && grep -q 'second bug' '$HUB/review-prompt'"
+LAST='{"findings":[{"severity":"important","message":"third bug"}]}'; again
+want "still open after two repairs" "[ \$(wc -l <'$HUB/fix-calls') -eq 2 ] && [ \$(wc -l <'$HUB/looks') -eq 3 ] && grep -q 'Review: Important findings are still open' '$HUB/body' && grep -q '2 repairs, Important findings are still open' '$HUB/body'"
 rm -f "$runs" # isolate this run for the totals
 FIX_DO='if [ -f first ]; then touch red; else touch first; fi'; again
-want "a red second repair keeps the first" "has 'check.sh is red' && grep -q 'second bug' '$HUB/body' && grep -q '1 repair, Important findings are still open' '$HUB/body' && git -C '$tmp/remote.git' cat-file -e upkeep/cleanup:first && ! git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx red"
+want "a red second repair keeps the first" "has 'check.sh is red' && grep -q 'findings are still open' '$HUB/body' && grep -q '1 repair, Important findings are still open' '$HUB/body' && git -C '$tmp/remote.git' cat-file -e upkeep/cleanup:first && ! git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx red"
 want "a discarded second repair still counts the first" 'recorded "cleanup  opened yes yes"'
 want "runs counts the surviving repair once" 'call_upkeep runs | grep -q "^1 runs, 1 opened, 1 Important found, 1 repairs kept, median [0-9][0-9]* seconds$"'
 FAIL=1; again
 want "a failed second look keeps the repair" "grep -q 'nobody has looked' '$HUB/body' && grep -q '1 repair' '$HUB/body' && [ \$(wc -l <'$HUB/fix-calls') -eq 1 ] && git -C '$tmp/remote.git' cat-file -e upkeep/cleanup:first"
 unset LOOK_DO LOOK_OUT FIX_DO FAIL LAST
 rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
-export LOOK_OUT='2 findings (0 Important, 2 Nit): minor things' FIX_DO='echo touched >nitfix'
+export LOOK_OUT='{"findings":[{"severity":"nit","message":"minor one"},{"severity":"nit","message":"minor two"}]}' FIX_DO='echo touched >nitfix'
 run 'echo x >ok' cleanup
 unset LOOK_OUT FIX_DO
 want "0 Important findings do not trigger the fix pass" "[ \$code = 0 ] && [ ! -f '$HUB/fix-calls' ] && [ \$(wc -l <'$HUB/check-runs') -eq 1 ] && ! git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -q nitfix"
 rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
-export LOOK_OUT='1 finding (1 Important): fix it' FIX_DO='echo "# gate" >>scripts/check.sh; mkdir -p docs; echo changed >>docs/locked.md'
+export LOOK_OUT='{"findings":[{"severity":"important","message":"fix it"}]}' FIX_DO='echo "# gate" >>scripts/check.sh; mkdir -p docs; echo changed >>docs/locked.md'
 printf 'Locked ticket\nChange fee\n\n### Do not touch\n- `docs/locked.md`\n' >"$i/21"; printf '{"comments":[]}' >"$i/21.comments"
 echo https://example.com/4 >"$HUB/open-ticket-20"
 run 'echo x >fee2' ticket
 unset LOOK_OUT FIX_DO
 want "fix pass edits to gate and Do not touch files are warned in the PR body" "[ \$code = 0 ] && grep -q 'read this first: scripts/check\.sh' '$HUB/body' && grep -q 'not to touch this, but it changed: docs/locked\.md' '$HUB/body'"
 rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
-export LOOK_OUT='Important: bug' FIX_DO='echo "fix stdout"; echo "fix stderr" >&2; exit 3'
+export LOOK_OUT='{"findings":[{"severity":"important","message":"bug"}]}' FIX_DO='echo "fix stdout"; echo "fix stderr" >&2; exit 3'
 run 'echo x >b' cleanup
 unset LOOK_OUT FIX_DO
-want "a failed fix pass is saved, and the change before it still opens a pull request" "[ \$code = 0 ] && has 'fix pass failed (3)' && grep -q 'fix stderr' .git/upkeep-last/fix.err && grep -q 'Important: bug' '$HUB/body' && grep -q 'findings are still open' '$HUB/body' && git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx b"
+want "a failed fix pass is saved, and the change before it still opens a pull request" "[ \$code = 0 ] && has 'fix pass failed (3)' && grep -q 'fix stderr' .git/upkeep-last/fix.err && grep -q 'findings are still open' '$HUB/body' && git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx b"
 rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
-export LOOK_OUT='Important: bug' FIX_DO='touch red'
+export LOOK_OUT='{"findings":[{"severity":"important","message":"bug"}]}' FIX_DO='touch red'
 run 'echo x >b2' cleanup
 unset LOOK_OUT FIX_DO
 want "a fix pass that turns the check red is taken back" "[ \$code = 0 ] && has 'check.sh is red' && grep -q 'findings are still open' '$HUB/body' && git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx b2 && ! git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx red"
 rm -f "$HUB/fix-prompt" "$HUB/fix-calls" "$HUB/check-runs"
-export LOOK_OUT='Important: bug' FIX_DO='touch red; git add red; git commit -qm self-commit'
+export LOOK_OUT='{"findings":[{"severity":"important","message":"bug"}]}' FIX_DO='touch red; git add red; git commit -qm self-commit'
 run 'echo x >b3' cleanup
 unset LOOK_OUT FIX_DO CHECK_LOG
 want "a fix pass that commits its own red change is taken back" "[ \$code = 0 ] && has 'check.sh is red' && grep -q 'findings are still open' '$HUB/body' && git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx b3 && ! git -C '$tmp/remote.git' ls-tree --name-only upkeep/cleanup | grep -qx red"
-if [ -z "${UPKEEP_CLI:-}" ]; then
-for l in '1 finding (Important): x' '### Important' '1. `Important` a.sh:3' '- **[Important]** a.sh:3' '**Important:** x' '2 findings (worst first):
-1. **Important** a.js:3' '2 findings (1 important, 1 Nit): x'; do
+for l in '{"findings":[{"severity":"important","path":"a.sh","line":3,"message":"x"}]}' '{"findings":[{"severity":"important","message":"x"},{"severity":"nit","message":"style"}]}'; do
   rm -f "$HUB/fix-calls"; export LOOK_OUT="$l" FIX_DO='echo y >fixed'; run 'echo x >b4' cleanup; unset LOOK_OUT FIX_DO
-  want "goes back to the agent: $(echo "$l" | head -n 1)" "[ -f '$HUB/fix-calls' ]"
+  want "valid JSON important finding goes back to the agent" "[ -f '$HUB/fix-calls' ]"
 done
-for l in 'Nothing found. No Important ones.' '1 finding (1 Nit): Nit: x is not Important' '1 finding (1 Nit): a.sh:3
-Important: why this is only a Nit'; do
+for l in '{"findings":[{"severity":"nit","message":"style"}]}' '{"findings":[]}'; do
   rm -f "$HUB/fix-calls"; export LOOK_OUT="$l"; run 'echo x >b4' cleanup; unset LOOK_OUT
-  want "does not go back: $(echo "$l" | head -n 1)" "[ ! -f '$HUB/fix-calls' ]"
+  want "valid JSON without important findings does not trigger repair" "[ ! -f '$HUB/fix-calls' ] && grep -q 'Review: clean' '$HUB/body'"
 done
-fi
+l='1 finding (Important): malformed prose'; rm -f "$HUB/fix-calls"; export LOOK_OUT="$l"; run 'echo x >b4' cleanup; unset LOOK_OUT
+want "malformed prose fails closed without repair" "[ ! -f '$HUB/fix-calls' ] && grep -q 'Review: failed' '$HUB/body'"
 }
 
 # Group 8: disabled review, try.sh, tautology warnings, routine roles (L755-817)
@@ -846,7 +820,7 @@ git rm -q .agents/review.md; git commit -qm "No second look"; git push -q origin
 run 'echo x >fee' cleanup; want "without review.md there is none" "[ -f '$HUB/created' ] && ! grep -q 'Second look' '$HUB/body'"
 want "a disabled review is recorded" 'recorded "cleanup  opened off none"'
 printf 'Too long done\nIntro\n\n### Done when\n%s\n\n### Do not touch\n- a\n' "$("$fixture" repeat 4100 d)" >"$i/25"
-echo '{"comments":[]}' >"$i/25.comments"
+printf "%s\n" "{\"comments\":[]}" >"$i/25.comments"
 run 'echo x >overok' ticket 25
 want "without review.md, 4100-byte Done when fits the 16000-byte writer budget" "[ \$code = 0 ] && [ -f '$HUB/created' ] && grep -q 'dddd' '$HUB/prompt'"
 printf 'Way too long done\nIntro\n\n### Done when\n%s\n' "$("$fixture" repeat 16500 d)" >"$i/25"
@@ -892,10 +866,10 @@ trace_reset
 run "$routine_do" ticket 12
 want "routine ticket with review disabled uses one writer call and verifies outcome" "[ \$code = 0 ] && calls 1 && roles writer && [ \"\$(paste -sd ' ' '$CHECK_LOG')\" = 'pass fail' ] && [ \"\$(paste -sd ' ' '$TRY_LOG')\" = pass ] && grep -q -- --draft '$HUB/created' && grep -q 'head ticket/12 ' '$HUB/created' && grep -q 'Closes #12' '$HUB/body' && grep -q 'pushed: scripts/check.sh and scripts/try.sh\.' '$HUB/body' && ! grep -q 'Second look' '$HUB/body' && ! grep -q 'also passed on the base commit' '$HUB/body' && [ \"\$(git -C '$tmp/remote.git' show ticket/12:fee)\" = 5 ] && git -C '$tmp/remote.git' cat-file -e ticket/12:fee.test.sh && recorded 'ticket 12 opened off none'"
 cp "$here/.agents/review.md" .agents/; git add .agents/review.md; git commit -qm "Enable second look"; git push -q origin trunk
-export LOOK_OUT='Nothing found'
+export LOOK_OUT='{"findings":[]}'
 trace_reset
 run "$routine_do" ticket 12
-want "routine ticket with clean review uses one writer and one reviewer" "[ \$code = 0 ] && calls 2 && roles 'writer reviewer' && [ \"\$(paste -sd ' ' '$CHECK_LOG')\" = 'pass fail' ] && [ \"\$(paste -sd ' ' '$TRY_LOG')\" = pass ] && grep -q -- --draft '$HUB/created' && grep -q 'head ticket/12 ' '$HUB/created' && grep -q 'Closes #12' '$HUB/body' && grep -q 'pushed: scripts/check.sh and scripts/try.sh\.' '$HUB/body' && clean_report '$HUB/body' 'Nothing found' && ! grep -q 'also passed on the base commit' '$HUB/body' && [ \"\$(git -C '$tmp/remote.git' show ticket/12:fee)\" = 5 ] && git -C '$tmp/remote.git' cat-file -e ticket/12:fee.test.sh && recorded 'ticket 12 opened no none'"
+want "routine ticket with clean review uses one writer and one reviewer" "[ \$code = 0 ] && calls 2 && roles 'writer reviewer' && [ \"\$(paste -sd ' ' '$CHECK_LOG')\" = 'pass fail' ] && [ \"\$(paste -sd ' ' '$TRY_LOG')\" = pass ] && grep -q -- --draft '$HUB/created' && grep -q 'head ticket/12 ' '$HUB/created' && grep -q 'Closes #12' '$HUB/body' && grep -q 'pushed: scripts/check.sh and scripts/try.sh\.' '$HUB/body' && grep -q 'Review: clean' '$HUB/body' && ! grep -q 'also passed on the base commit' '$HUB/body' && [ \"\$(git -C '$tmp/remote.git' show ticket/12:fee)\" = 5 ] && git -C '$tmp/remote.git' cat-file -e ticket/12:fee.test.sh && recorded 'ticket 12 opened no none'"
 git push -q origin --delete ticket/12
 trace_reset
 run 'echo "Question: Net or gross? I would take gross."' ticket 12
@@ -1054,7 +1028,7 @@ budget() { : >"$HUB/roles"; export AGENT_BUDGET_SECONDS="$1"; run "$2" cleanup; 
 for b in 0 -1 1.5 ten "5 5" 9999999999; do
   budget "$b" 'echo x >new'; want "a budget of \"$b\" is refused before anything starts" '[ $code = 2 ] && has "whole number of seconds" && agents ""'
 done
-export LOOK_OUT="Nothing found"
+export LOOK_OUT='{"findings":[]}'
 budget 60 'echo x >fee'; want "enough time: the same calls as without a budget" '[ $code = 0 ] && agents "writer reviewer" && grep -q "Review: clean" "$HUB/body"'
 budget "" 'echo x >fee'; want "without a budget nothing changes" '[ $code = 0 ] && agents "writer reviewer" && grep -q "You have 60 minutes" "$HUB/prompt"'
 budget 0120 'echo x >fee'; want "the writer is told the smaller time" '[ $code = 0 ] && grep -q "You have 2 minutes" "$HUB/prompt"'
@@ -1078,8 +1052,8 @@ printf '#!/bin/sh\necho $(($(cat "$HUB/clock") + $1)) >"$HUB/clock"\n' >"$tmp/bi
 budget 100 'echo x >fee; takes 99100'; want "no time left for the second look: no further agent starts, and the draft says so" '[ $code = 0 ] && agents writer && grep -q "was used up, nobody has looked at this" "$HUB/body" && grep -q "Review: incomplete" "$HUB/body" && on upkeep/cleanup'
 export LOOK_DO='sleep 30'
 budget 100 'echo x >fee; takes 98500'; want "the second look is ended too" '[ $code = 0 ] && agents "writer reviewer" && grep -q "Review: incomplete" "$HUB/body"'
-export LOOK_DO='' LOOK_OUT='1. **Important** a:1 wrong' FIX_DO='echo half >fee; sleep 30'
-budget 100 'echo green >fee; takes 97000'; want "the repair is ended, and the last green change stays" '[ $code = 0 ] && agents "writer reviewer fix" && grep -q "a:1 wrong" "$HUB/body" && grep -q "was used up, so this is not repaired" "$HUB/body" && [ "$(git -C "$tmp/remote.git" show upkeep/cleanup:fee)" = green ]'
+export LOOK_DO='' LOOK_OUT='{"findings":[{"severity":"important","path":"a","line":1,"message":"wrong"}]}' FIX_DO='echo half >fee; sleep 30'
+budget 100 'echo green >fee; takes 97000'; want "the repair is ended, and the last green change stays" '[ $code = 0 ] && agents "writer reviewer fix" && grep -Fq "\"message\":\"wrong\"" "$HUB/body" && grep -q "was used up, so this is not repaired" "$HUB/body" && [ "$(git -C "$tmp/remote.git" show upkeep/cleanup:fee)" = green ]'
 export LOOK_DO='takes 20000'
 budget 100 'echo green >fee; takes 80000'; want "no time left for the repair: it does not start" '[ $code = 0 ] && agents "writer reviewer" && grep -q "so this is not repaired" "$HUB/body" && [ "$(git -C "$tmp/remote.git" show upkeep/cleanup:fee)" = green ]'
 export LOOK_DO='' FIX_DO='echo better >fee; takes 50000'
@@ -1117,7 +1091,7 @@ export TMPDIR="$tmp"
 git worktree add -q --detach "$tmp/other"
 echo keep >"$tmp/other/local"
 printf 'Restart example\nWrite features locally\n' >"$HUB/issues/89"
-echo '{"comments":[]}' >"$HUB/issues/89.comments"
+printf "%s\n" "{\"comments\":[]}" >"$HUB/issues/89.comments"
 wip=.git/upkeep-wip-89
 warc=.git/upkeep-wip-89.d
 wdir=.git/upkeep-work-89

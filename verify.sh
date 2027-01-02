@@ -390,7 +390,7 @@ git -C "$c" push -q --no-verify --force "$tmp/remote.git" "HEAD:refs/heads/$defa
 git -C "$c" remote set-url origin "$tmp/remote.git"
 if [ -f "$c/scripts/upkeep.sh" ]; then
   # Asked for the second look, it changes something too, which must not stay
-  printf '#!/bin/sh\ncase "$1" in *"git diff "*) echo x >verify-look.txt; echo verify-found ;; *) echo "$1" >"%s"; echo x >verify-upkeep.txt ;; esac\n' "$tmp/asked" >"$tmp/agent"; chmod +x "$tmp/agent"
+  printf '#!/bin/sh\ncase "$1" in *"git diff "*) echo x >verify-look.txt; printf "%%s\\n" "%s" ;; *) echo "$1" >"%s"; echo x >verify-upkeep.txt ;; esac\n' '{\"findings\":[{\"severity\":\"nit\",\"message\":\"verify-found\"}]}' "$tmp/asked" >"$tmp/agent"; chmod +x "$tmp/agent"
   (cd "$c" && unset REVIEW_AGENT REVIEW_ISOLATION AGENT_BUDGET_SECONDS STRICT_PATHS CHECK_LIMIT TESTS && DRY=1 AGENT="$tmp/agent" perl "$here/scripts/limit" "${LIMIT:-600}" sh scripts/upkeep.sh cleanup) >"$tmp/out" 2>&1
   if grep -q 'verify-upkeep.txt' "$tmp/out" && [ -z "$(git -C "$c" status --porcelain)" ]; then ok "cleanup: a trial run would open a pull request"
   else fail "cleanup: a trial run does not get to a pull request" "$tmp/out"; fi

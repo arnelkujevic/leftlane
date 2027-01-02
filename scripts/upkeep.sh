@@ -200,6 +200,7 @@ run_review() {
   # U+2000..U+200A, U+2028, U+2029, U+202F, U+205F, U+3000.
   review_space=$(printf '[[:space:]]|\302[\205\240]|\341\232\200|\342\200[\200-\212\250\251\257]|\342\201\237|\343\200\200')
   LC_ALL=C grep -aEqvx "($review_space)*" "$tmp/review.answer" || { echo "reviewer returned no review" >&2; return 1; }
+  [ -z "${UPKEEP_CLI:-}" ] || "$UPKEEP_CLI" runner review-verdict "$tmp/review.answer" >/dev/null || return 1
   cat "$tmp/review.answer"
 }
 export GIT_TERMINAL_PROMPT=0
