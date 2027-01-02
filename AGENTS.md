@@ -1,6 +1,6 @@
 ```sh
 sh scripts/check.sh
-sh tests/stop.test.sh
+go test ./acceptance -run '^(TestStopAcceptance|TestCheckAcceptance)' -count=1
 ```
 
 - Stop-hook or agent-config changes: also run `sh tests/agents.test.sh` (requires all 5 agent CLIs).
