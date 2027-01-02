@@ -115,7 +115,7 @@ func Setup(kit, project string) error {
 	var add []addition
 	for _, rel := range inventory {
 		switch strings.SplitN(rel, "/", 2)[0] {
-		case "scripts", ".agents", ".githooks", ".github":
+		case "leftlane", "leftlane.pin", "leftlane.json", "scripts", ".agents", ".githooks", ".github":
 		default:
 			continue
 		}

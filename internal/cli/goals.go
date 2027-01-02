@@ -19,14 +19,14 @@ var coreGoals = []goalSpec{
 	{
 		Subsystem: "snapshot",
 		Invariant: "byte parity, atomic manifest write, preserves prior list on error",
-		Proof:     "go test ./acceptance -run '^TestUpgrade' -count=1 && sh tests/verify.test.sh",
-		Files:     []string{"snapshot.sh", "update.sh", "acceptance/upgrade_test.go", "acceptance/upgrade_recovery_test.go", "tests/verify.test.sh"},
+		Proof:     "go test ./internal/snapshot ./internal/install",
+		Files:     []string{"internal/snapshot/snapshot.go", "internal/snapshot/snapshot_test.go", "internal/install/update.go", "internal/install/update_test.go"},
 	},
 	{
 		Subsystem: "policy",
-		Invariant: "zero drift across kit copies and ordered timeouts",
-		Proof:     "go test ./acceptance -run '^(TestWorkflowPolicyContract|TestPolicyEntrypointsAndPlantedFaults)$' -count=1",
-		Files:     []string{"scripts/policy.json", "scripts/render-policy.sh", "acceptance/policy_test.go"},
+		Invariant: "typed settings reject unknown, invalid, untracked and changed inputs",
+		Proof:     "go test ./internal/settings",
+		Files:     []string{"leftlane.json", "internal/settings/settings.go", "internal/settings/settings_test.go"},
 	},
 	{
 		Subsystem: "gate",

@@ -14,7 +14,7 @@ import (
 
 func TestStopAcceptancePinnedHooksUseInstalledCLI(t *testing.T) {
 	kit, version, store, trusted, installed := installPinnedTestCLI(t)
-	f, entry, env, old := newPinnedStopProject(t, kit, store, version, trusted)
+	f, entry, env, old := newPinnedStopProject(t, kit, store, version, trusted, installed)
 	runStop(t, entry, env, "pin")
 	runStop(t, entry, env, "pin")
 	if got := stopCheckCount(t, env["CHECK_LOG"]); got != 1 {
@@ -60,9 +60,24 @@ func installPinnedTestCLI(t *testing.T) (string, string, string, string, string)
 	return kit, version, store, trusted, strings.TrimSpace(string(installedOutput))
 }
 
-func newPinnedStopProject(t *testing.T, kit, store, version, trusted string) (*fixture, entryPoint, map[string]string, string) {
+func newPinnedStopProject(t *testing.T, kit, store, version, trusted, installed string) (*fixture, entryPoint, map[string]string, string) {
 	t.Helper()
 	f := newFixture(t, "main")
+	config, err := os.ReadFile(filepath.Join(repoRoot(), "leftlane.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings map[string]any
+	if err := json.Unmarshal(config, &settings); err != nil {
+		t.Fatal(err)
+	}
+	settings["check"] = []string{"sh", "scripts/check.sh"}
+	settings["try"] = []string{"sh", "scripts/try.sh"}
+	config, err = json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.project, "leftlane.json", string(config), 0o644)
 	for _, name := range []string{"stop.sh", "limit"} {
 		source := filepath.Join(repoRoot(), "scripts", name)
 		data, err := os.ReadFile(source)
@@ -75,6 +90,8 @@ func newPinnedStopProject(t *testing.T, kit, store, version, trusted string) (*f
 printf 'run\n' >>"$CHECK_LOG"
 exit 0
 `, 0o755)
+	writeFile(t, f.project, "scripts/try.sh", "#!/bin/sh\nexit 0\n", 0o755)
+	copyFile(t, installed, filepath.Join(f.project, "leftlane"))
 	copyFile(t, filepath.Join(repoRoot(), ".githooks", "pre-push"), filepath.Join(f.project, ".git", "hooks", "pre-push"))
 	gitRun(t, f.project, "add", "-A")
 	gitRun(t, f.project, "commit", "-qm", "base")

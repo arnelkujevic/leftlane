@@ -124,21 +124,19 @@ func Write(kitDir, projectDir string) error {
 	return nil
 }
 
+var inventoryPatterns = []string{
+	"leftlane", "leftlane.pin", "leftlane.json",
+	"scripts/limit", "scripts/stop.sh", "scripts/agent", "scripts/land.sh", "scripts/upkeep.sh", "scripts/resolve-cli.sh",
+	".githooks/*", ".agents/*.md", ".github/PULL_REQUEST_TEMPLATE.md",
+	".github/workflows/copilot-setup-steps.yml", ".github/agents/maintainer.agent.md", ".github/copilot-instructions.md",
+	".github/ISSUE_TEMPLATE/task.yml", ".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/epic.yml",
+	".claude/settings.json", ".codex/config.toml", ".codex/hooks.json", ".codex/rules/*", ".gemini/settings.json", "opencode.json",
+}
+
 // Inventory expands the copied defaults in manifest order, including optional clients.
 func Inventory(kitAbs string) ([]string, error) {
-	// The legacy launcher travels with even a source-free kit. Read its literal
-	// list as data so both entry points expand the same defaults without a shell.
-	script, err := os.ReadFile(filepath.Join(kitAbs, "snapshot.sh"))
-	if err != nil {
-		return nil, err
-	}
-	_, tail, found := strings.Cut(string(script), "\ninventory='\n")
-	body, _, end := strings.Cut(tail, "\n'\n")
-	if !found || !end || body == "" {
-		return nil, errors.New("missing kit inventory in snapshot.sh")
-	}
 	var files []string
-	for _, entry := range strings.Fields(body) {
+	for _, entry := range inventoryPatterns {
 		if !fs.ValidPath(entry) || entry == "." || strings.Contains(filepath.Dir(entry), "*") {
 			return nil, fmt.Errorf("unsafe kit inventory entry %q", entry)
 		}

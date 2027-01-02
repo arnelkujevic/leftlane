@@ -33,8 +33,6 @@ func main() {
 		prompt(os.Args[2:])
 	case "timestamp":
 		timestamp(os.Args[2])
-	case "policy":
-		policy()
 	case "log":
 		logSample(os.Args[2])
 	case "mockmodel":

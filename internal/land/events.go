@@ -14,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/arnelkujevic/leftlane/internal/proc"
 )
 
 // EventWakeup describes one wakeup returned by an event listener.
@@ -108,7 +110,7 @@ func (g *GHEventListener) Listen(ctx context.Context, prURL string, events []str
 			close(errCh)
 		}()
 
-		cmd := exec.Command(ghBin, args...)
+		cmd := proc.Command(ghBin, args...)
 		if g.Env != nil {
 			cmd.Env = g.Env
 		}

@@ -39,7 +39,7 @@ func TestGoalsFailsClosedOnMissingProofFile(t *testing.T) {
 	dir := t.TempDir()
 	for _, g := range coreGoals {
 		for _, rel := range g.Files {
-			if rel == "scripts/render-policy.sh" {
+			if rel == "internal/settings/settings.go" {
 				continue
 			}
 			full := filepath.Join(dir, filepath.FromSlash(rel))
@@ -65,7 +65,7 @@ func TestGoalsFailsClosedOnMissingProofFile(t *testing.T) {
 	if code := Run([]string{"goals", dir}, &out, &errBuf); code != 1 {
 		t.Fatalf("goals missing proof: exit %d, want 1 (out=%q err=%q)", code, out.String(), errBuf.String())
 	}
-	if !strings.Contains(out.String(), "policy\tmissing:scripts/render-policy.sh\t") {
+	if !strings.Contains(out.String(), "policy\tmissing:internal/settings/settings.go\t") {
 		t.Fatalf("goals did not report missing file:\n%s", out.String())
 	}
 	if !strings.Contains(out.String(), "AGENTS.md_bytes\t5\n") {

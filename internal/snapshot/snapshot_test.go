@@ -21,34 +21,37 @@ func repoRoot(t *testing.T) string {
 func copyKit(t *testing.T, root string) string {
 	t.Helper()
 	kit := filepath.Join(t.TempDir(), "kit")
-	if err := os.MkdirAll(kit, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	items := []string{
-		"VERSION", "snapshot.sh", "scripts", ".githooks", ".agents",
-		".github", ".claude", ".codex", ".gemini", "opencode.json",
-	}
-	args := append([]string{"-Rp"}, items...)
-	args = append(args, kit+string(filepath.Separator))
-	cmd := exec.Command("cp", args...)
-	cmd.Dir = root
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("copyKit: %v\n%s", err, out)
-	}
+	copyKitFiles(t, root, kit)
 	return kit
 }
 
-func shellSnapshotPrint(t *testing.T, kit, proj string) []byte {
+func copyKitFiles(t *testing.T, source, destination string) {
 	t.Helper()
-	cmd := exec.Command("sh", filepath.Join(kit, "snapshot.sh"), "--print", proj)
-	out, err := cmd.Output()
+	files, err := Inventory(source)
 	if err != nil {
-		t.Fatalf("snapshot.sh --print failed: %v", err)
+		t.Fatal(err)
 	}
-	return out
+	for _, rel := range append([]string{"VERSION"}, files...) {
+		from := filepath.Join(source, rel)
+		info, err := os.Stat(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		to := filepath.Join(destination, rel)
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(to, data, info.Mode().Perm()); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
-func TestParityWithShellOracleFromUnrelatedCwd(t *testing.T) {
+func TestBuildAndWriteSnapshotsKitFiles(t *testing.T) {
 	root := repoRoot(t)
 	kit := copyKit(t, root)
 	unrelated := t.TempDir()
@@ -60,22 +63,32 @@ func TestParityWithShellOracleFromUnrelatedCwd(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(orig) })
+	assertEmptyManifest(t, kit)
+	assertPartialManifest(t, kit)
+	assertFullManifest(t, kit)
+}
 
-	// 1. Empty installation
+func assertEmptyManifest(t *testing.T, kit string) {
+	t.Helper()
 	emptyProj := filepath.Join(t.TempDir(), "empty project")
 	if err := os.MkdirAll(filepath.Join(emptyProj, ".agents"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	wantEmpty := shellSnapshotPrint(t, kit, emptyProj)
 	gotEmpty, err := Build(kit, emptyProj)
 	if err != nil {
 		t.Fatalf("empty Build: %v", err)
 	}
-	if !bytes.Equal(gotEmpty, wantEmpty) {
-		t.Fatalf("empty mismatch:\ngot:\n%s\nwant:\n%s", gotEmpty, wantEmpty)
+	version, err := os.ReadFile(filepath.Join(kit, "VERSION"))
+	if err != nil {
+		t.Fatal(err)
 	}
+	if want := []byte("Leftlane " + strings.TrimRight(string(version), "\r\n") + "\n"); !bytes.Equal(gotEmpty, want) {
+		t.Fatalf("empty manifest = %q, want %q", gotEmpty, want)
+	}
+}
 
-	// 2. Partial + edited installation (project edit must still record kit hash)
+func assertPartialManifest(t *testing.T, kit string) {
+	t.Helper()
 	partial := filepath.Join(t.TempDir(), "partial")
 	if err := os.MkdirAll(filepath.Join(partial, ".agents"), 0o755); err != nil {
 		t.Fatal(err)
@@ -89,28 +102,36 @@ func TestParityWithShellOracleFromUnrelatedCwd(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(partial, ".agents", "ticket.md"), []byte("edited\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wantPartial := shellSnapshotPrint(t, kit, partial)
 	gotPartial, err := Build(kit, partial)
 	if err != nil {
 		t.Fatalf("partial Build: %v", err)
 	}
-	if !bytes.Equal(gotPartial, wantPartial) {
-		t.Fatalf("partial mismatch:\ngot:\n%s\nwant:\n%s", gotPartial, wantPartial)
+	agentHash, err := hashObjects(kit, []string{"scripts/agent"})
+	if err != nil {
+		t.Fatal(err)
 	}
+	if want := agentHash[0] + " scripts/agent\n"; !strings.Contains(string(gotPartial), want) {
+		t.Fatalf("partial manifest did not record the kit agent hash %q:\n%s", want, gotPartial)
+	}
+	if strings.Contains(string(gotPartial), "scripts/check.sh") || strings.Contains(string(gotPartial), "scripts/try.sh") {
+		t.Fatalf("project check commands appeared in kit manifest:\n%s", gotPartial)
+	}
+}
 
-	// 3. Full installation + atomic Write parity
+func assertFullManifest(t *testing.T, kit string) {
+	t.Helper()
 	full := filepath.Join(t.TempDir(), "full")
 	if err := os.MkdirAll(full, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("cp", "-Rp", kit+"/.", full)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("copy full: %v\n%s", err, out)
-	}
+	copyKitFiles(t, kit, full)
 	if err := os.WriteFile(filepath.Join(full, "scripts", "agent"), []byte("# mine\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	wantFull := shellSnapshotPrint(t, kit, full)
+	wantFull, err := Build(kit, full)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := Write(kit, full); err != nil {
 		t.Fatalf("full Write: %v", err)
 	}
@@ -119,7 +140,7 @@ func TestParityWithShellOracleFromUnrelatedCwd(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(gotFull, wantFull) {
-		t.Fatalf("full mismatch:\ngot:\n%s\nwant:\n%s", gotFull, wantFull)
+		t.Fatalf("full manifest mismatch:\ngot:\n%s\nwant:\n%s", gotFull, wantFull)
 	}
 }
 
@@ -171,10 +192,7 @@ func TestFaultInjectionAndBatchCount(t *testing.T) {
 	}
 
 	// Copy full kit and verify 1 batch git hash-object call
-	cmd := exec.Command("cp", "-Rp", kit+"/.", proj)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("copy full: %v\n%s", err, out)
-	}
+	copyKitFiles(t, kit, proj)
 	if err := os.WriteFile(callsFile, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}

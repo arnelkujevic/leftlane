@@ -7,11 +7,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 
-	"github.com/arnelkujevic/leftlane/internal/policy"
+	"github.com/arnelkujevic/leftlane/internal/settings"
 )
 
 var (
@@ -22,10 +21,11 @@ var (
 
 // PrePushOptions configures a pre-push hook run.
 type PrePushOptions struct {
-	Dir    string
-	Remote string
-	Stdin  io.Reader
-	Stderr io.Writer
+	Dir      string
+	Remote   string
+	Settings settings.Config
+	Stdin    io.Reader
+	Stderr   io.Writer
 }
 
 type keyMatcher struct {
@@ -33,11 +33,11 @@ type keyMatcher struct {
 	pemRe   *regexp.Regexp
 }
 
-func loadKeyMatcher(dir string) keyMatcher {
+func loadKeyMatcher(config settings.Config) keyMatcher {
 	km := keyMatcher{tokenRe: defaultTokenRe, pemRe: defaultPemRe}
-	if cfg, err := policy.LoadHookConfig(filepath.Join(dir, "scripts", "policy.json")); err == nil && cfg.Key != "" {
+	if config.Key != "" {
 		// Split on the trailing private-key lookahead pattern used by Perl so RE2 matches identically.
-		parts := strings.Split(cfg.Key, "|-----BEGIN ")
+		parts := strings.Split(config.Key, "|-----BEGIN ")
 		if len(parts) == 2 {
 			if re, err := regexp.Compile(parts[0]); err == nil {
 				km.tokenRe = re
@@ -133,7 +133,7 @@ func RunPrePush(opts PrePushOptions) int {
 		defaultBranch = defaultBranch[idx+1:]
 	}
 
-	km := loadKeyMatcher(dir)
+	km := loadKeyMatcher(opts.Settings)
 	sc := bufio.NewScanner(stdin)
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())

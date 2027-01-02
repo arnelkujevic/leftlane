@@ -28,13 +28,19 @@ func fixture(t *testing.T) (string, string) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(kit, "VERSION"), "0.1.0\n")
-	write(t, filepath.Join(kit, "snapshot.sh"), "#!/bin/sh\ninventory='\nscripts/limit scripts/stop.sh .agents/*.md\n'\n")
-	for _, name := range []string{"scripts/limit", "scripts/stop.sh", ".agents/ticket.md"} {
+	for _, name := range []string{
+		"leftlane", "leftlane.pin", "leftlane.json", "scripts/limit", "scripts/stop.sh", "scripts/agent", "scripts/land.sh", "scripts/upkeep.sh", "scripts/resolve-cli.sh",
+		".githooks/pre-push", ".agents/ticket.md", ".github/PULL_REQUEST_TEMPLATE.md",
+		".github/workflows/copilot-setup-steps.yml", ".github/agents/maintainer.agent.md", ".github/copilot-instructions.md",
+		".github/ISSUE_TEMPLATE/task.yml", ".github/ISSUE_TEMPLATE/bug.yml", ".github/ISSUE_TEMPLATE/epic.yml",
+		".claude/settings.json", ".codex/config.toml", ".codex/hooks.json", ".codex/rules/default.rules", ".gemini/settings.json", "opencode.json",
+	} {
 		write(t, filepath.Join(kit, name), "old "+name)
 	}
 	if err := Setup(kit, root); err != nil {
 		t.Fatal(err)
 	}
+	check(t, filepath.Join(root, "leftlane.json"), "old leftlane.json")
 	write(t, filepath.Join(kit, "VERSION"), "0.3.0\n")
 	write(t, filepath.Join(kit, "scripts/limit"), "new limit")
 	write(t, filepath.Join(kit, "scripts/stop.sh"), "new stop")
@@ -46,6 +52,34 @@ func check(t *testing.T, path, want string) {
 	got, err := os.ReadFile(path)
 	if err != nil || string(got) != want {
 		t.Fatalf("%s: got %q, want %q (%v)", path, got, want, err)
+	}
+}
+
+func removeInstalled(t *testing.T, root string, paths ...string) {
+	t.Helper()
+	manifest := filepath.Join(root, list)
+	data, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		remove := false
+		for _, rel := range paths {
+			if strings.HasSuffix(line, " "+rel) {
+				remove = true
+				if err := os.Remove(filepath.Join(root, rel)); err != nil {
+					t.Fatal(err)
+				}
+				break
+			}
+		}
+		if !remove {
+			kept = append(kept, line)
+		}
+	}
+	if err := os.WriteFile(manifest, []byte(strings.Join(kept, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -145,16 +179,7 @@ func TestUpdateAddsAndUndoRemovesCopilotArtifacts(t *testing.T) {
 		".github/agents/maintainer.agent.md",
 		".github/copilot-instructions.md",
 	}
-	inventory := filepath.Join(kit, "snapshot.sh")
-	data, err := os.ReadFile(inventory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := strings.Replace(string(data), "scripts/limit scripts/stop.sh .agents/*.md", "scripts/limit scripts/stop.sh .agents/*.md .github/workflows/copilot-setup-steps.yml .github/agents/maintainer.agent.md .github/copilot-instructions.md", 1)
-	if text == string(data) {
-		t.Fatal("fixture inventory not updated")
-	}
-	write(t, inventory, text)
+	removeInstalled(t, root, paths...)
 	for _, rel := range paths {
 		write(t, filepath.Join(kit, rel), "new "+rel)
 	}
@@ -177,16 +202,7 @@ func TestUpdateAddsAndUndoRemovesCopilotArtifacts(t *testing.T) {
 func TestUndoPreservesEditedAddedCopilotArtifact(t *testing.T) {
 	kit, root := fixture(t)
 	rel := ".github/copilot-instructions.md"
-	inventory := filepath.Join(kit, "snapshot.sh")
-	data, err := os.ReadFile(inventory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := strings.Replace(string(data), "scripts/limit scripts/stop.sh .agents/*.md", "scripts/limit scripts/stop.sh .agents/*.md .github/copilot-instructions.md", 1)
-	if text == string(data) {
-		t.Fatal("fixture inventory not updated")
-	}
-	write(t, inventory, text)
+	removeInstalled(t, root, rel)
 	write(t, filepath.Join(kit, rel), "new template")
 	if err := Update(kit, root, false, io.Discard); err != nil {
 		t.Fatal(err)

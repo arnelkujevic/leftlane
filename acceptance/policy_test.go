@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/arnelkujevic/leftlane/internal/proc"
 )
 
 func TestWorkflowPolicyContract(t *testing.T) {
@@ -68,34 +66,34 @@ func TestWorkflowPolicyContract(t *testing.T) {
 	}
 }
 
-func TestPolicyEntrypointsAndPlantedFaults(t *testing.T) {
-	if out, err := proc.Command("sh", filepath.Join(repoRoot(), "scripts/render-policy.sh"), "--check").CombinedOutput(); err != nil {
-		t.Fatalf("render policy check: %v\n%s", err, out)
+func TestCLIRequiresCommittedSettings(t *testing.T) {
+	f := newFixture(t, "main")
+	config := `{
+  "files": ["leftlane.json"],
+  "directories": ["internal"],
+  "tests": "*.test.sh",
+  "key": "leftlane",
+  "deny": ["forbidden"],
+  "seconds": {"suite": 1, "stop": 2, "hook": 3, "check": 1, "agent": 1, "checks": 1, "ci": 60},
+  "check": ["true"],
+  "try": ["true"]
+}
+`
+	writeFile(t, f.project, "leftlane.json", config, 0o644)
+	entry := binaryEntryPoint(f.project, kitBinary(t))
+	out, err := entry.run(context.Background(), f.baseEnv(nil), "stop")
+	if shellStatus(err) != 1 || !strings.Contains(string(out), "leftlane.json is not tracked") {
+		t.Fatalf("untracked settings returned status %d and output %q", shellStatus(err), out)
 	}
-	kit := kitBinary(t)
-	if out, err := binaryEntryPoint(repoRoot(), kit).run(context.Background(), nil, "policy", "--check"); err != nil {
-		t.Fatalf("CLI policy check: %v\n%s", err, out)
+	gitRun(t, f.project, "add", "leftlane.json")
+	gitRun(t, f.project, "commit", "-qm", "add settings")
+	if out, err := entry.run(context.Background(), f.baseEnv(nil), "stop"); err != nil {
+		t.Fatalf("committed settings: %v\n%s", err, out)
 	}
-
-	root := t.TempDir()
-	copyFile(t, kit, filepath.Join(root, "leftlane"))
-	for _, name := range []string{
-		"scripts/check.sh", "scripts/stop.sh", "scripts/upkeep.sh", "scripts/land.sh", "scripts/policy.json",
-		".githooks/pre-push", ".github/workflows/check.yml", ".claude/settings.json", ".codex/hooks.json",
-		".gemini/settings.json", "opencode.json",
-	} {
-		copyFile(t, filepath.Join(repoRoot(), name), filepath.Join(root, name))
-	}
-	fixture := filepath.Join(t.TempDir(), "fixture")
-	build := proc.Command("go", "build", "-buildvcs=false", "-trimpath", "-o", fixture, "./internal/testutil/cmd/fixture")
-	build.Dir = repoRoot()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build policy fixture: %v\n%s", err, out)
-	}
-	cmd := proc.Command(fixture, "policy")
-	cmd.Dir = root
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("policy planted-fault fixture: %v\n%s", err, out)
+	writeFile(t, f.project, "leftlane.json", config+"\n", 0o644)
+	out, err = entry.run(context.Background(), f.baseEnv(nil), "stop")
+	if shellStatus(err) != 1 || !strings.Contains(string(out), "leftlane.json differs from the committed version") {
+		t.Fatalf("changed settings returned status %d and output %q", shellStatus(err), out)
 	}
 }
 

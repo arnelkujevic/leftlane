@@ -31,8 +31,8 @@ func git(root string, args ...string) (string, error) {
 }
 
 type change struct {
-	rel, old, new string
-	before, after file
+	rel, old, new             string
+	before, after             file
 	beforeExists, afterExists bool
 }
 
@@ -78,7 +78,7 @@ func Update(kit, project string, undo bool, out io.Writer) error {
 		return u.undo(kit)
 	}
 	if _, err := os.Lstat(filepath.Join(save, "unfinished")); err == nil {
-		return fmt.Errorf("the last update broke off, take it back first: sh %q --undo %q", filepath.Join(kit, "update.sh"), root)
+		return fmt.Errorf("the last update broke off, take it back first: leftlane update --undo --kit %q %q", kit, root)
 	} else if !os.IsNotExist(err) {
 		return err
 	}
@@ -175,7 +175,7 @@ func Update(kit, project string, undo bool, out io.Writer) error {
 	}
 	for _, c := range changes {
 		if err := u.replace(c); err != nil {
-			return fmt.Errorf("%w; broke off, take it back: sh %q --undo %q", err, filepath.Join(kit, "update.sh"), root)
+			return fmt.Errorf("%w; broke off, take it back: leftlane update --undo --kit %q %q", err, kit, root)
 		}
 		if c.rel != list {
 			fmt.Fprintf(out, "updated  %s\n", c.rel)

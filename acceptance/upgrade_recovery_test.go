@@ -187,7 +187,9 @@ func TestUpgradeBrokenHookBlocksPushUntilRollback(t *testing.T) {
 		t.Fatalf("broken installed hook allowed a branch push: %s", out)
 	}
 	runUpgrade(t, f, "--undo")
-	if got := strings.TrimSpace(string(gitRun(t, f.project, "rev-parse", "HEAD"))); got != updatedHead { t.Fatal("rollback changed the update commit") }
+	if got := strings.TrimSpace(string(gitRun(t, f.project, "rev-parse", "HEAD"))); got != updatedHead {
+		t.Fatal("rollback changed the update commit")
+	}
 	if out, err := pushHookBranch(f.project, "topic"); err != nil {
 		t.Fatalf("restored hook rejected a branch push: %v\n%s", err, out)
 	}
@@ -443,7 +445,7 @@ func copyUpgradeKit(t *testing.T) string {
 	if err := os.MkdirAll(kit, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"-Rp", "VERSION", "snapshot.sh", "update.sh", "scripts", ".githooks", ".agents", ".github", ".claude", ".codex", ".gemini", "opencode.json", kit + string(filepath.Separator)}
+	args := []string{"-Rp", "VERSION", "leftlane", "leftlane.pin", "leftlane.json", "snapshot.sh", "update.sh", "scripts", ".githooks", ".agents", ".github", ".claude", ".codex", ".gemini", "opencode.json", kit + string(filepath.Separator)}
 	cmd := proc.Command("cp", args...)
 	cmd.Dir = repoRoot()
 	if out, err := cmd.CombinedOutput(); err != nil {

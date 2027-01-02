@@ -30,6 +30,7 @@ project=$(cd "$1" && pwd) && cd "$(dirname "$0")" || exit 2
 set --
 # Shared with internal/snapshot. Keep this a literal list of kit-relative patterns.
 inventory='
+leftlane leftlane.pin leftlane.json
 scripts/limit scripts/stop.sh scripts/agent scripts/land.sh scripts/upkeep.sh scripts/resolve-cli.sh .githooks/* .agents/*.md
   .github/PULL_REQUEST_TEMPLATE.md
   .github/workflows/copilot-setup-steps.yml .github/agents/maintainer.agent.md .github/copilot-instructions.md

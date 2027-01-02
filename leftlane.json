@@ -13,8 +13,7 @@
     "CODEOWNERS",
     "docs/CODEOWNERS",
     "REVIEW.md",
-    "scripts/policy.json",
-    "scripts/render-policy.sh"
+    "leftlane.json"
   ],
   "directories": [
     ".github",
@@ -70,5 +69,7 @@
     "agent": 3600,
     "checks": 1800,
     "ci": 600
-  }
+  },
+  "check": ["go", "test", "./..."],
+  "try": ["go", "test", "./..."]
 }

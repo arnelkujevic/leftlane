@@ -88,7 +88,7 @@ var (
 )
 
 var requiredProjectFiles = []string{
-	"scripts/check.sh", "scripts/try.sh", "scripts/stop.sh", "scripts/limit",
+	"leftlane", "leftlane.pin", "leftlane.json", "scripts/check.sh", "scripts/try.sh", "scripts/stop.sh", "scripts/limit",
 	"scripts/agent", "scripts/land.sh", "scripts/upkeep.sh", ".githooks/pre-push",
 	".agents/cleanup.md", ".agents/ticket.md", ".github/workflows/check.yml",
 	".github/workflows/copilot-setup-steps.yml", ".github/agents/maintainer.agent.md", ".github/copilot-instructions.md",
@@ -98,7 +98,7 @@ var requiredProjectFiles = []string{
 }
 
 var lfCheckFiles = []string{
-	"scripts/check.sh", "scripts/try.sh", "scripts/stop.sh", "scripts/limit",
+	"leftlane", "leftlane.pin", "leftlane.json", "scripts/check.sh", "scripts/try.sh", "scripts/stop.sh", "scripts/limit",
 	"scripts/agent", "scripts/land.sh", "scripts/upkeep.sh", ".githooks/pre-push",
 }
 
@@ -343,7 +343,7 @@ func (s *session) phaseFiles() {
 	kitVerBytes, _ := os.ReadFile(filepath.Join(s.kit, "VERSION"))
 	kitVer := strings.TrimSpace(string(kitVerBytes))
 	if fi, err := os.Stat(instPath); err != nil || fi.Size() == 0 {
-		s.fail(fmt.Sprintf("snapshot: .agents/installed is missing. sh %s/snapshot.sh %s", s.kit, s.project), "")
+		s.fail(fmt.Sprintf("snapshot: .agents/installed is missing. Run leftlane snapshot --kit %q %q", s.kit, s.project), "")
 	} else {
 		instBytes, _ := os.ReadFile(instPath)
 		firstLine := strings.SplitN(string(instBytes), "\n", 2)[0]
@@ -352,7 +352,7 @@ func (s *session) phaseFiles() {
 			s.note(fmt.Sprintf("snapshot: installed was %s, this is %s. Not compared", firstLine, kitVer))
 		} else if printed, err := snapshot.Build(s.kit, s.clone); err != nil {
 			_ = os.WriteFile(s.outFile, []byte(err.Error()+"\n"), 0o600)
-			s.fail(fmt.Sprintf("snapshot: cannot rebuild the list. Check the kit and run sh %s/snapshot.sh --print %s", s.kit, s.project), s.outFile)
+			s.fail(fmt.Sprintf("snapshot: cannot rebuild the list. Check the kit and run leftlane snapshot --kit %q --print %q", s.kit, s.project), s.outFile)
 		} else if !bytes.Equal(printed, instBytes) {
 			wrong := diffSnapshotPaths(instBytes, printed)
 			if wrong == "" {
@@ -500,7 +500,7 @@ func stopOf(path, event string) string {
 	}
 	for _, group := range doc.Hooks[event] {
 		for _, h := range group.Hooks {
-			if strings.Contains(h.Command, "stop.sh") {
+			if h.Command == "./leftlane hook stop" || strings.Contains(h.Command, "stop.sh") {
 				return h.Command
 			}
 		}
@@ -830,8 +830,7 @@ func (s *session) phasePush(startCmd string) string {
 	_, _ = s.runOut(s.clone, "git", "push", "-q", "--no-verify", remote, oldCommit+":refs/heads/"+s.defBr)
 
 	pushCheck := func(label, commit string) {
-		_, _ = s.runOut(s.clone, "git", "checkout", "-q", commit)
-		rc := s.runLimited(s.clone, 30, "git", "push", "-q", "--force", remote, "HEAD:refs/heads/"+s.defBr)
+		rc := s.runLimited(s.clone, 30, "git", "push", "-q", "--force", remote, commit+":refs/heads/"+s.defBr)
 		outBytes, _ := os.ReadFile(s.outFile)
 		if rc == 0 {
 			s.fail(label+": went through", "")
@@ -847,7 +846,6 @@ func (s *session) phasePush(startCmd string) string {
 	if len(rootLines) > 0 && rootLines[len(rootLines)-1] != "" {
 		pushCheck("push to "+s.defBr+" from the first commit", strings.TrimSpace(rootLines[len(rootLines)-1]))
 	}
-	_, _ = s.runOut(s.clone, "git", "checkout", "-q", head)
 	_, _ = s.runOut(s.clone, "git", "checkout", "-q", "-B", "verify-topic")
 	if _, rc := s.runOut(s.clone, "git", "push", "-q", remote, "HEAD:refs/heads/topic"); rc == 0 {
 		s.ok("push to a branch works")

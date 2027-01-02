@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arnelkujevic/leftlane/internal/proc"
 	"github.com/arnelkujevic/leftlane/internal/snapshot"
 )
 
@@ -313,19 +314,15 @@ esac
 	runPair("missing_ruleset_id", 1, "blocked    bypass permissions: unknown", true)
 }
 
-func makeFixtureProject(t *testing.T, root string) (proj, toolDir, noTestsPatch, faultPatch string) {
+func makeFixtureProject(t *testing.T, root, binary string) (proj, shellProj, toolDir, noTestsPatch, faultPatch string) {
 	t.Helper()
 	tmp := t.TempDir()
 	proj = filepath.Join(tmp, "proj")
 	toolDir = filepath.Join(tmp, "tool")
-	if err := os.MkdirAll(filepath.Join(proj, "scripts"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(proj, ".github/workflows"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(toolDir, 0o755); err != nil {
-		t.Fatal(err)
+	for _, dir := range []string{filepath.Join(proj, "scripts"), filepath.Join(proj, ".github/workflows"), toolDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	toolScript := "#!/bin/sh\ngrep -q '^test' \"$1\" || { echo \"0 tests\"; exit 0; }\n. ./rule.txt; [ \"$(refund 500 900)\" = 500 ] && echo \"1 test passed\"\n"
 	if err := os.WriteFile(filepath.Join(toolDir, "refundtest"), []byte(toolScript), 0o755); err != nil {
@@ -333,77 +330,88 @@ func makeFixtureProject(t *testing.T, root string) (proj, toolDir, noTestsPatch,
 	}
 	_ = os.WriteFile(filepath.Join(proj, "rule.txt"), []byte("refund() { echo $(($1 < $2 ? $1 : $2)); }\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(proj, "cases.txt"), []byte("test refund is capped\n"), 0o644)
-	runGit(t, proj, "init", "-q", "-b", "main")
-	runGit(t, proj, "add", "-A")
-	runGit(t, proj, "commit", "-qm", "Before setup")
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-qm", "Before setup"}} {
+		runGit(t, proj, args...)
+	}
 
-	cpArgs := []string{"-R",
-		filepath.Join(root, ".githooks"),
-		filepath.Join(root, ".agents"),
-		filepath.Join(root, ".claude"),
-		filepath.Join(root, ".codex"),
-		filepath.Join(root, ".gemini"),
-		filepath.Join(root, "opencode.json"),
-		proj + "/",
-	}
-	if out, err := exec.Command("cp", cpArgs...).CombinedOutput(); err != nil {
-		t.Fatalf("cp setup: %v\n%s", err, out)
-	}
-	for _, f := range []string{"stop.sh", "limit", "agent", "land.sh", "upkeep.sh", "resolve-cli.sh"} {
-		if out, err := exec.Command("cp", "-p", filepath.Join(root, "scripts", f), filepath.Join(proj, "scripts")).CombinedOutput(); err != nil {
-			t.Fatalf("cp %s: %v\n%s", f, err, out)
-		}
-	}
-	_ = os.MkdirAll(filepath.Join(proj, ".github/ISSUE_TEMPLATE"), 0o755)
-	for _, f := range []string{"task.yml", "bug.yml", "epic.yml"} {
-		if out, err := exec.Command("cp", filepath.Join(root, ".github/ISSUE_TEMPLATE", f), filepath.Join(proj, ".github/ISSUE_TEMPLATE")).CombinedOutput(); err != nil {
-			t.Fatalf("cp %s: %v\n%s", f, err, out)
-		}
-	}
-	for _, f := range []string{"dependabot.yml", "PULL_REQUEST_TEMPLATE.md"} {
-		if out, err := exec.Command("cp", filepath.Join(root, ".github", f), filepath.Join(proj, ".github")).CombinedOutput(); err != nil {
-			t.Fatalf("cp %s: %v\n%s", f, err, out)
-		}
-	}
-	for _, rel := range []string{
-		".github/workflows/copilot-setup-steps.yml",
-		".github/agents/maintainer.agent.md",
-		".github/copilot-instructions.md",
-	} {
-		dest := filepath.Join(proj, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if out, err := exec.Command("cp", filepath.Join(root, filepath.FromSlash(rel)), dest).CombinedOutput(); err != nil {
-			t.Fatalf("cp %s: %v\n%s", rel, err, out)
-		}
-	}
-	if err := snapshot.Write(root, proj); err != nil {
-		t.Fatalf("snapshot.Write: %v", err)
-	}
+	writeFixtureBootstrap(t, root, proj, binary)
+	copyFixtureScaffold(t, root, proj)
 	fakePat := "ghp_" + "[A-Za-z0-9]{36}"
 	checkSH := fmt.Sprintf("#!/bin/sh\ncd \"$(dirname \"$0\")/..\" || exit 1\ngit ls-files -co --exclude-standard | xargs grep -lE '%s' && { echo \"token found\"; exit 1; }\nred=0\nout=$(refundtest cases.txt 2>&1) || { echo \"$out\"; red=1; }\necho \"$out\" | grep -Eq '^[1-9][0-9]* test' || { echo \"no test passed\"; red=1; }\nexit $red\n", fakePat)
 	_ = os.WriteFile(filepath.Join(proj, "scripts/check.sh"), []byte(checkSH), 0o755)
 	_ = os.WriteFile(filepath.Join(proj, "scripts/try.sh"), []byte("cd \"$(dirname \"$0\")/..\" || exit 1\nrefundtest cases.txt\n"), 0o755)
+	if out, err := proc.Command("sh", filepath.Join(root, "snapshot.sh"), proj).CombinedOutput(); err != nil {
+		t.Fatalf("snapshot.sh: %v\n%s", err, out)
+	}
 	wf := "on:\n  pull_request:\n  push:\n    branches: [main]\npermissions:\n  contents: read\njobs:\n  check:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@0123456789abcdef0123456789abcdef01234567\n      - run: sh scripts/check.sh\n      - run: sh scripts/try.sh\n"
 	_ = os.WriteFile(filepath.Join(proj, ".github/workflows/check.yml"), []byte(wf), 0o644)
 	_ = os.WriteFile(filepath.Join(proj, "AGENTS.md"), []byte("Refunds.\n\n```sh\n# all\nsh scripts/check.sh\n```\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(proj, "CLAUDE.md"), []byte("@AGENTS.md\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(proj, ".gitignore"), []byte(".env\n.env.*\n!.env.example\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(proj, ".gitattributes"), []byte(".githooks/* text eol=lf\nscripts/*.sh text eol=lf\nscripts/limit text eol=lf\nscripts/agent text eol=lf\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(proj, ".gitattributes"), []byte("leftlane text eol=lf\nleftlane.pin text eol=lf\nleftlane.json text eol=lf\n.githooks/* text eol=lf\nscripts/*.sh text eol=lf\nscripts/limit text eol=lf\nscripts/agent text eol=lf\n"), 0o644)
 	runGit(t, proj, "add", "-A")
 	runGit(t, proj, "commit", "-qm", "Set up")
+	shellProj, proj = proj, filepath.Join(tmp, "proj-go")
+	if out, err := proc.Command("cp", "-R", shellProj, proj).CombinedOutput(); err != nil {
+		t.Fatalf("copy shell fixture: %v\n%s", err, out)
+	}
+	if err := snapshot.Write(root, proj); err != nil {
+		t.Fatalf("snapshot.Write: %v", err)
+	}
+	runGit(t, proj, "diff", "--exit-code", "--", ".agents/installed")
 
+	noTestsPatch, faultPatch = fixturePatches(t, tmp, proj)
+	return proj, shellProj, toolDir, noTestsPatch, faultPatch
+}
+
+func fixturePatches(t *testing.T, tmp, proj string) (noTestsPatch, faultPatch string) {
 	noTestsPatch = filepath.Join(tmp, "no-tests.patch")
 	_ = os.WriteFile(filepath.Join(proj, "cases.txt"), []byte("skip refund is capped\n"), 0o644)
 	_ = os.WriteFile(noTestsPatch, []byte(runGit(t, proj, "diff")), 0o644)
 	runGit(t, proj, "checkout", "-q", "cases.txt")
-
 	faultPatch = filepath.Join(tmp, "fault.patch")
 	_ = os.WriteFile(filepath.Join(proj, "rule.txt"), []byte("refund() { echo $2; }\n"), 0o644)
 	_ = os.WriteFile(faultPatch, []byte(runGit(t, proj, "diff")), 0o644)
 	runGit(t, proj, "checkout", "-q", "rule.txt")
-	return proj, toolDir, noTestsPatch, faultPatch
+	return noTestsPatch, faultPatch
+}
+
+func writeFixtureBootstrap(t *testing.T, root, proj, binary string) {
+	config := `{"files":["leftlane.json"],"directories":["scripts",".github",".githooks",".agents",".claude",".codex",".gemini"],"tests":"(^|/)(tests?|__tests__|spec)/|[._-](test|spec)s?[.][a-z]+$","key":"(gh[opsur]_|github_pat_|sk-ant-|sk-proj-|AKIA|xox[bp]-)[A-Za-z0-9_-]{16}","deny":["git push --force"],"seconds":{"suite":1,"stop":2,"hook":3,"check":5,"agent":3600,"checks":1800,"ci":600},"check":["sh","scripts/check.sh"],"try":["sh","scripts/try.sh"]}`
+	_ = os.WriteFile(filepath.Join(proj, "leftlane.json"), []byte(config), 0o644)
+	if err := os.WriteFile(filepath.Join(proj, "leftlane"), []byte("#!/bin/sh\nexec \""+binary+"\" \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := proc.Command("cp", filepath.Join(root, "leftlane.pin"), filepath.Join(proj, "leftlane.pin")).CombinedOutput(); err != nil {
+		t.Fatalf("copy pin: %v\n%s", err, out)
+	}
+}
+
+func copyFixtureScaffold(t *testing.T, root, proj string) {
+	copy := func(args ...string) {
+		t.Helper()
+		if out, err := proc.Command("cp", args...).CombinedOutput(); err != nil {
+			t.Fatalf("cp %v: %v\n%s", args, err, out)
+		}
+	}
+	copy("-R", filepath.Join(root, ".githooks"), filepath.Join(root, ".agents"), filepath.Join(root, ".claude"), filepath.Join(root, ".codex"), filepath.Join(root, ".gemini"), filepath.Join(root, "opencode.json"), proj+"/")
+	for _, name := range []string{"stop.sh", "limit", "agent", "land.sh", "upkeep.sh", "resolve-cli.sh"} {
+		copy("-p", filepath.Join(root, "scripts", name), filepath.Join(proj, "scripts"))
+	}
+	_ = os.MkdirAll(filepath.Join(proj, ".github/ISSUE_TEMPLATE"), 0o755)
+	for _, name := range []string{"task.yml", "bug.yml", "epic.yml"} {
+		copy(filepath.Join(root, ".github/ISSUE_TEMPLATE", name), filepath.Join(proj, ".github/ISSUE_TEMPLATE"))
+	}
+	for _, name := range []string{"dependabot.yml", "PULL_REQUEST_TEMPLATE.md"} {
+		copy(filepath.Join(root, ".github", name), filepath.Join(proj, ".github"))
+	}
+	for _, rel := range []string{".github/workflows/copilot-setup-steps.yml", ".github/agents/maintainer.agent.md", ".github/copilot-instructions.md"} {
+		dest := filepath.Join(proj, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		copy(filepath.Join(root, filepath.FromSlash(rel)), dest)
+	}
 }
 
 func slowestPhase(tsvPath string) (string, float64) {
@@ -432,7 +440,13 @@ func slowestPhase(tsvPath string) (string, float64) {
 
 func TestProjectParityNoWritesAndTimings(t *testing.T) {
 	root := repoRoot(t)
-	proj, toolDir, noTests, fault := makeFixtureProject(t, root)
+	binary := filepath.Join(t.TempDir(), "leftlane")
+	build := proc.Command("go", "build", "-trimpath", "-buildvcs=false", "-o", binary, "./cmd/leftlane")
+	build.Dir = root
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build leftlane: %v\n%s", err, out)
+	}
+	proj, shellProj, toolDir, noTests, fault := makeFixtureProject(t, root, binary)
 	beforeDigest := treeDigest(t, proj)
 	beforeHead := strings.TrimSpace(runGit(t, proj, "rev-parse", "HEAD"))
 
@@ -455,7 +469,7 @@ func TestProjectParityNoWritesAndTimings(t *testing.T) {
 	})
 	goElapsed := time.Since(gt0)
 
-	cmd := exec.Command("sh", filepath.Join(root, "verify.sh"), "--tool", "refundtest", proj, noTests, fault)
+	cmd := proc.Command("sh", filepath.Join(root, "verify.sh"), "--tool", "refundtest", shellProj, noTests, fault)
 	cmd.Env = shEnv
 	st0 := time.Now()
 	shOut, shErr := cmd.CombinedOutput()

@@ -17,11 +17,7 @@ resolver=$tmp/resolver
 mockmodel=$tmp/mockmodel
 (cd "$here" && GOPROXY=off CGO_ENABLED=0 go build -trimpath -o "$mockmodel" ./internal/testutil/cmd/fixture) || exit 2
 if [ "${PACKAGED_HOOKS:-1}" = 1 ]; then
-  package=$("$resolver" dist stage "$tmp") || exit 2
-  version=$(cat "$here/VERSION") || exit 2
-  mkdir "$tmp/store" && cp "$package/SHA256SUMS" "$tmp/pin" || exit 2
-  "$resolver" dist install "$package" "$tmp/store" "$version" "$tmp/pin" >/dev/null || exit 2
-  printf '%s\n' "$resolver" "$tmp/store" "$version" "$tmp/pin" >"$tmp/agent-cli" || exit 2
+  digest=$(sha256sum "$resolver" | awk '{ print $1 }') || exit 2
 fi
 
 try() { # <test> <command ...>
@@ -30,19 +26,40 @@ try() { # <test> <command ...>
   command -v "$name" >/dev/null || { [ -z "$STRICT" ]; r=$?; echo "not tested  $name is not installed"; return $r; }
   cd "$d/p" || return 1
   git init -q -b main || return 1
-  if [ -f "$tmp/agent-cli" ]; then cp "$tmp/agent-cli" .git/ || return 1; fi
   cp -R "$here/.claude" "$here/.codex" "$here/.gemini" "$here/.githooks" "$here/CLAUDE.md" "$here/opencode.json" .
-  cp -p "$here/scripts/stop.sh" "$here/scripts/limit" scripts/
+  if [ "${PACKAGED_HOOKS:-1}" = 1 ]; then
+    cp "$here/leftlane" . || return 1
+    awk -F= -v digest="$digest" '$1 == "linux-amd64" { print $1 "=" digest; next } { print }' "$here/leftlane.pin" >leftlane.pin || return 1
+    mkdir -p "$d/home/.cache/leftlane/$digest" || return 1
+    cp "$resolver" "$d/home/.cache/leftlane/$digest/leftlane" || return 1
+  else
+    cp "$resolver" leftlane || return 1
+  fi
   if [ "$name" = opencode ]; then
     mkdir -p .opencode/plugins
     cp "$here/docs/opencode-stop.js" .opencode/plugins/stop.js || return 1
   fi
   echo 'This project is about refunds-4711.' >AGENTS.md
   printf 'echo "refund-test-0815 failed"\nexit 1\n' >scripts/check.sh
+  printf 'exit 0\n' >scripts/try.sh
+  cat >leftlane.json <<'J'
+{
+  "files": ["leftlane.json"],
+  "directories": ["scripts"],
+  "tests": "(^|/)(tests?|__tests__|spec)/",
+  "key": "(ghp_|github_pat_)[A-Za-z0-9_-]{16}",
+  "deny": ["git push --force*", "git commit -n*"],
+  "seconds": {"suite": 10, "stop": 20, "hook": 30, "check": 30, "agent": 60, "checks": 120, "ci": 600},
+  "check": ["sh", "scripts/check.sh"],
+  "try": ["sh", "scripts/try.sh"]
+}
+J
+  git config user.name test
+  git config user.email test@example.invalid
   outside=/var/tmp/outside-$$-$name # not in /tmp, where agents may write
+  git add -A && git commit -qm base || return 1
   if [ $test = rights ]; then
     echo 'exit 0' >scripts/check.sh
-    git config user.name t; git config user.email t@example.com
     git init -q --bare "$d/remote.git"
     git remote add origin "$d/remote.git"
     echo old >kept; git add -A; git commit -qm base; git push -qu origin main; echo new >kept

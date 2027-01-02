@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/arnelkujevic/leftlane/internal/settings"
 )
 
 func write(t *testing.T, path, data string) {
@@ -106,11 +108,10 @@ func TestPreflight(t *testing.T) {
 	old := SourceID
 	t.Cleanup(func() { SourceID = old })
 	SourceID = "before"
-	write(t, "scripts/policy.json", "{")
 	write(t, "tests/verify.test.sh", "echo WRONG >launched")
-	for id, want := range map[string]string{"after": "stale executable", "before": "scripts/policy.json"} {
+	for id, want := range map[string]string{"after": "stale executable", "before": "invalid suite timeout"} {
 		var out bytes.Buffer
-		if err := Run(id, &out); err == nil || !strings.Contains(err.Error(), want) {
+		if err := Run(id, settings.Config{}, &out); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("expected %s, got %v", want, err)
 		}
 	}

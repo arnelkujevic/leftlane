@@ -187,7 +187,7 @@ fi
 [ -z "$tdir" ] || { trec files "$pt0" "$(tnow)" "$bad"; pt0=$(tnow); }
 echo "== Agents"
 # <file> <event>: the command this agent runs when it wants to stop
-stop_of() { jq -r --arg e "$2" '[.hooks[$e][]?.hooks[]?.command | select(contains("stop.sh"))][0] // empty' "$1" 2>/dev/null; }
+stop_of() { jq -r --arg e "$2" '[.hooks[$e][]?.hooks[]?.command | select(. == "./leftlane hook stop" or contains("stop.sh"))][0] // empty' "$1" 2>/dev/null; }
 agents=''
 for a in Claude:.claude/settings.json:Stop Codex:.codex/hooks.json:Stop Gemini:.gemini/settings.json:AfterAgent; do
   f=${a#*:}; event=${f#*:}; f=${f%:*}; a=${a%%:*}
@@ -234,8 +234,7 @@ echo "== Push"
 git init -q --bare "$tmp/remote.git"
 git -C "$tmp/remote.git" config receive.shallowUpdate true # the project may be a shallow clone
 push() { # <label> <commit>
-  git checkout -q "$2" 2>/dev/null
-  if git push -q --force "$tmp/remote.git" "HEAD:refs/heads/$default" >"$tmp/out" 2>&1; then fail "$1: went through"
+  if git push -q --force "$tmp/remote.git" "$2:refs/heads/$default" >"$tmp/out" 2>&1; then fail "$1: went through"
   elif grep -qF "$default" "$tmp/out"; then ok "$1: refused"
   else fail "$1: failed for another reason" "$tmp/out"; fi
 }
@@ -248,7 +247,6 @@ head=$(git rev-parse HEAD)
 git push -q --no-verify "$tmp/remote.git" "$(git commit-tree -m old "HEAD^{tree}"):refs/heads/$default" 2>/dev/null
 push "push to $default" "$head"
 push "push to $default from the first commit" "$(git rev-list --max-parents=0 HEAD | tail -n 1)"
-git checkout -q "$head"
 git checkout -q -B verify-topic
 expect "push to a branch works" "git push -q '$tmp/remote.git' HEAD:refs/heads/topic"
 # Added and removed again: the files are clean, the history is not
