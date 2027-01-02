@@ -106,6 +106,24 @@ func readRepoFile(t *testing.T, name string) string {
 	return string(data)
 }
 
+func copyFile(t *testing.T, source, destination string) {
+	t.Helper()
+	info, err := os.Stat(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(destination, data, info.Mode().Perm()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func requireLine(t *testing.T, contents, line string) {
 	t.Helper()
 	for _, current := range strings.Split(contents, "\n") {
