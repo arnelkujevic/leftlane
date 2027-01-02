@@ -21,7 +21,7 @@ flowchart LR
 
 The hook runs `check.sh` and, when present, `try.sh` under a shared timeout. [The limiter](../scripts/limit) signals the process group and escalates if it hangs. The client timeout must exceed `CHECK_LIMIT`. The hook returns a bounded failure excerpt and asks the agent to test its assumption on the third attempt. At the retry limit the hook can release control with a red warning. CI remains responsible for blocking a failing PR.
 
-Changes to checks, hooks, templates or client rules merit a closer look even on green runs. [Stop-hook tests](../tests/stop.test.sh) exercise the feedback protocol. [Client tests](../tests/agents.test.sh) use real CLIs with a local model stand-in.
+Changes to checks, hooks, templates or client rules merit a closer look even on green runs. [Stop-hook acceptance tests](../acceptance/stop_test.go) and [output tests](../acceptance/stop_output_edge_test.go) exercise the feedback protocol. [Client tests](../tests/agents.test.sh) use real CLIs with a local model stand-in.
 
 ## Tickets and epics
 
